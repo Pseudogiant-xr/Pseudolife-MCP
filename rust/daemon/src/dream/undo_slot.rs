@@ -104,7 +104,7 @@ pub(super) enum Contender {
     None,
     Restored(String),
     /// Every note it came from was forgotten: left as it was (#2387).
-    Declined(String),
+    Declined,
 }
 
 /// The undone run's time.
@@ -346,8 +346,15 @@ impl<'a> SlotUndo<'a> {
                 && (r.status != "superseded"
                     || r.kind != "scalar"
                     || row.kind != "scalar"
-                    || norm_value(r.superseded_by_value.as_deref().unwrap_or(""))
-                        == norm_value(row.written()))
+                    || match &row.new_value {
+                        Some(value) => {
+                            norm_value(r.superseded_by_value.as_deref().unwrap_or(""))
+                                == norm_value(value)
+                        }
+                        // Only the displacement at this very write can
+                        // supply the sources of a surviving predecessor.
+                        None => at == row.at,
+                    })
         }))
     }
 
@@ -666,7 +673,7 @@ impl<'a> SlotUndo<'a> {
             ) {
                 Ok(Some(i)) => return Contender::Restored(self.rec(i).value.clone()),
                 Ok(None) => {}
-                Err(value) => return Contender::Declined(value),
+                Err(_) => return Contender::Declined,
             }
         }
         Contender::None
@@ -738,22 +745,22 @@ impl<'a> SlotUndo<'a> {
         }
     }
 
+    fn removed_by_hand_since(&self, row: &Slot) -> bool {
+        self.store
+            .records
+            .iter()
+            .any(|r| r.removed_by_hand_at().is_some_and(|at| at > row.at))
+    }
+
     /// A value the dream put in place of another.
     fn put_back(&mut self, row: &Slot) -> String {
         match self.scalar(row) {
             None if self.is_set(row) => CHANGED_LATER.into(),
             None if self.deleted_since(row) => DELETED_LATER.into(),
-            None if self
-                .store
-                .records
-                .iter()
-                .any(|r| r.removed_by_hand_at().is_some_and(|at| at > row.at)) =>
-            {
-                REMOVED_BY_HAND.into()
-            }
+            None if self.removed_by_hand_since(row) => REMOVED_BY_HAND.into(),
             // A forget of the dream's note took its value.
             None => self.rewrite_prev(row, None),
-            Some(i) if self.holds(i, row.written()) => {
+            Some(i) if row.new_value.as_deref().is_some_and(|v| self.holds(i, v)) => {
                 if self.somebody_elses(i, row) {
                     return WRITTEN_ELSEWHERE.into();
                 }
@@ -824,7 +831,7 @@ impl<'a> SlotUndo<'a> {
             return CHANGED_LATER.into();
         }
         let mut outcome = REVERTED;
-        match self.member(row, row.written()) {
+        match row.new_value.as_deref().and_then(|v| self.member(row, v)) {
             Some(i) if self.somebody_elses(i, row) => return WRITTEN_ELSEWHERE.into(),
             Some(_) => {
                 self.store
@@ -901,6 +908,26 @@ impl<'a> SlotUndo<'a> {
     /// One journal row's reversal.
     pub fn reverse(&mut self, row: &Slot) -> (String, Contender) {
         let scalar = row.kind == "scalar";
+        // An erased predecessor still has its status. Never pass a
+        // missing value through the empty-string fallback to a writer.
+        let erased = row.prev_status.is_some() && row.prev_value.is_none();
+        let replacement =
+            scalar && matches!(row.action.as_str(), "superseded" | "quarantine_promoted");
+        let conversion = row.action == "member_added" && row.prev_kind.as_deref() == Some("scalar");
+        if erased && row.action == "member_removed" {
+            return (SOURCE_FORGOTTEN.into(), Contender::None);
+        }
+        if row.new_value.is_none() {
+            if !(replacement || conversion) || row.prev_value.is_none() {
+                return ("skipped:source_forgotten".into(), Contender::None);
+            }
+            if self.displaced(row).is_none() {
+                return ("skipped:history_gone".into(), Contender::None);
+            }
+        }
+        if erased && matches!(row.action.as_str(), "confirmed" | "member_confirmed") {
+            return ("skipped:source_forgotten".into(), Contender::None);
+        }
         // Compaction used to discard the history of runs behind a failed
         // dream. The journal alone cannot tell whether a forget took the
         // previous value's only source. Check before changing the slot.
@@ -915,7 +942,13 @@ impl<'a> SlotUndo<'a> {
         {
             return ("skipped:history_gone".into(), Contender::None);
         }
-        let (outcome, settles) = match row.action.as_str() {
+        let (mut outcome, settles) = match row.action.as_str() {
+            _ if erased && replacement => {
+                if self.scalar(row).is_none() && self.removed_by_hand_since(row) {
+                    return (REMOVED_BY_HAND.into(), Contender::None);
+                }
+                (self.retire(row), row.action == "superseded")
+            }
             "contested" => (self.unpark(row), false),
             "confirmed" | "member_confirmed" => (self.restore_confirmed_tiers(row), false),
             "inserted" if scalar && row.prev_status.is_none() => (self.retire(row), true),
@@ -930,9 +963,12 @@ impl<'a> SlotUndo<'a> {
             "member_removed" if !scalar => (self.add_removed(row), false),
             _ => ("skipped:no_reversal".into(), false),
         };
+        if erased && (replacement || conversion) && outcome == REVERTED {
+            outcome = SOURCE_FORGOTTEN.into();
+        }
         // What was left alone keeps its contender as it is.
         let left = outcome.starts_with("skipped:") && outcome != ALREADY_GONE;
-        let contender = if settles && !left {
+        let contender = if settles && !left && row.new_value.is_some() {
             self.restore_contender(row)
         } else {
             Contender::None

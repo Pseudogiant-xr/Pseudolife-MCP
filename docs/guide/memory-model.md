@@ -591,9 +591,11 @@ its limits are deliberate trade-offs, not guarantees:
   so a restored value the dream had consolidated is protected from later
   dream claims until it is changed directly. A value, member or contender
   whose every note was forgotten, with no direct write backing it since, is
-  not restored: the rollback reports
-  `partial:source_forgotten` for it (a contender under
-  `contender_not_restored`).
+  left out. Forgetting a note can also clear a value of unknown origin
+  from the record that a dream keeps for its undo, even when the fact
+  itself stays. Rollback reports `partial:source_forgotten` or
+  `skipped:source_forgotten` for affected changes. It gives the reason
+  for declining a contender without quoting the value.
 
 **A dream claim never replaces a value a direct write set.** When the
 current value's `user` or `action` tier comes from a direct write

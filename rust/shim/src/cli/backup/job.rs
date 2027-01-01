@@ -483,6 +483,8 @@ enum Plan {
     AlreadyOn,
     /// The user disabled the job where the scheduler keeps it.
     Disabled,
+    /// The job is there, and this login cannot ask whether it runs.
+    Unseen,
     /// Somebody else's entry has the job's name.
     NameTaken,
     /// Something this user can see runs a backup of ours: where.
@@ -504,6 +506,7 @@ fn plan(
     let standing = standing();
     match wanted {
         _ if standing == Standing::Foreign => return Plan::NameTaken,
+        _ if standing == Standing::Unseen => return Plan::Unseen,
         Wanted::On | Wanted::Unset if standing == Standing::Active => return Plan::AlreadyOn,
         Wanted::On if standing == Standing::Disabled => return Plan::Disabled,
         // Missing from the scheduler, or on a client that has moved.
@@ -518,6 +521,8 @@ fn plan(
         None => Plan::Schedule,
     }
 }
+
+const UNSEEN: &str = "its timer is there, but whether it runs could not be checked, because systemctl --user does not answer in this login, as after su or sudo";
 
 const NOT_SET_UP: &str = "the daily job could not be set up: ";
 
@@ -629,6 +634,11 @@ fn give(ledger: &mut Ledger, script: Option<u64>) -> SetUp {
         Plan::Disabled => said(format!(
             "Daily backup: disabled in this computer's scheduler; nothing changed. To switch it on again: {TURN_ON}. To keep it off, without the reminder that backups have stopped: {TURN_OFF}"
         )),
+        Plan::Unseen => unseen(
+            docker_backup::last_good()
+                .map(unix)
+                .filter(|made| lately(*made, now())),
+        ),
         Plan::AlreadyOn => {
             record.wanted = Wanted::On;
             said("Daily backup: already on; nothing changed".to_owned())
@@ -664,10 +674,32 @@ fn give(ledger: &mut Ledger, script: Option<u64>) -> SetUp {
                     reason: format!("{NOT_SET_UP}{message}"),
                 });
                 SetUp {
-                    text: format!("Daily backup: NOT set up: {message}. Then run: {TURN_ON}"),
+                    text: format!(
+                        "Daily backup: NOT set up: {message}. Then run: {TURN_ON}. Until then, back up by hand or from a scheduler of your own: pseudolife-mcp backup. To do without a daily backup for good: {TURN_OFF}"
+                    ),
                     failed: true,
                 }
             }
+        },
+    }
+}
+
+/// `UNSEEN` and what the backups themselves say. `good`: the last good one,
+/// if it is from the last day.
+fn unseen(good: Option<u64>) -> SetUp {
+    match good {
+        Some(made) => SetUp {
+            text: format!(
+                "Daily backup: {UNSEEN}; nothing changed. The last good backup was made {}",
+                ago(now().saturating_sub(made) / 3600)
+            ),
+            failed: false,
+        },
+        None => SetUp {
+            text: format!(
+                "Daily backup: NOT checked: {UNSEEN}, and there is no good backup from the last day. Log in to this computer directly, then run: {TURN_ON}"
+            ),
+            failed: true,
         },
     }
 }
@@ -692,10 +724,14 @@ fn ago(hours: u64) -> String {
 /// `doctor`'s line: `/health`'s `last_backup`, and the reason this computer
 /// knows when there is none lately.
 pub(in crate::cli) fn doctor_line(last_backup: Option<&Value>) -> String {
-    line(last_backup, load().as_ref())
+    line(last_backup, load().as_ref(), scheduler::standing)
 }
 
-fn line(last_backup: Option<&Value>, record: Option<&Record>) -> String {
+fn line(
+    last_backup: Option<&Value>,
+    record: Option<&Record>,
+    standing: impl FnOnce() -> Standing,
+) -> String {
     const LATE_HOURS: f64 = 48.0;
     let age = last_backup.and_then(|last| last["age_hours"].as_f64());
     let mut said = match age {
@@ -715,9 +751,13 @@ fn line(last_backup: Option<&Value>, record: Option<&Record>) -> String {
     };
     match record.wanted {
         Wanted::Off => said.push_str("; the daily job is switched off here"),
-        Wanted::On if scheduler::standing() != Standing::Active => said.push_str(&format!(
-            "; the daily job is missing or switched off in this computer's scheduler; to put it back: {TURN_ON}"
-        )),
+        Wanted::On => match standing() {
+            Standing::Active => {}
+            Standing::Unseen => said.push_str(&format!("; the daily job: {UNSEEN}")),
+            _ => said.push_str(&format!(
+                "; the daily job is missing or switched off in this computer's scheduler; to put it back: {TURN_ON}"
+            )),
+        },
         _ => {}
     }
     if let Some(lost) = &record.shrunk

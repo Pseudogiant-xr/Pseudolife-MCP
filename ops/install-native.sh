@@ -7,8 +7,8 @@
 # Python client is retired, and ops/install.sh refuses
 # PSEUDOLIFE_SHIM_ENGINE=python and a recorded Python choice.
 #
-# One-shot idempotent installer for the Pseudolife-MCP stack (issue #13
-# tier 2). Everything downstream of Docker: provider selection -> preflight ->
+# One-shot idempotent installer for the Pseudolife-MCP stack.
+# Everything downstream of Docker: provider selection -> preflight ->
 # extractor choice -> compose up -> client hooks -> standing instructions ->
 # MCP registration -> health. Re-running is safe; re-running with a different
 # --extractor is the supported way to switch modes.
@@ -63,12 +63,15 @@
 #                                    unattended runs skip it and print the
 #                                    command)
 #   --instructions append|skip|auto  standing memory block (default: auto -
-#                                    prompts only where no briefing hook exists)
-#   --claude-md append|skip          compatibility alias for --instructions
+#                                    prompts only where no briefing hook exists).
+#                                    Claude Code's file is left alone while its
+#                                    plugin is switched on for all projects
+#   --claude-md append|skip          compatibility alias for --instructions,
+#                                    with the same rule for Claude Code's file
 #   --agents-file <path>             standing-file target for generic agents
 #   --no-art                         plain output (no banner, no color)
-#   --no-token                       open-loopback install: mint no bearer
-#                                    token, so the agent board stays off
+#   --no-token                       refused: it asked for an install without a
+#                                    bearer token, and the daemon needs one
 #   --no-token=0                     clear a --no-token an earlier run
 #                                    recorded, so this run mints a token
 #   --engine rust                    the Docker daemon: the release's published
@@ -138,9 +141,8 @@
 # per-client attribution on the board, run the installer once per client,
 # each run with that client's own token file.
 #
-# Extractor modes (spec: docs/superpowers/specs/
-# 2026-07-14-installer-extractor-choice-design.md; the modes and models:
-# docs/guide/dreaming.md, "Extractor modes and dreamer models"):
+# Extractor modes (the modes and models: docs/guide/dreaming.md,
+# "Extractor modes and dreamer models"):
 #   claude-only      Claude CLI shim only — the sidecar and its 5.3 GB model are
 #                    never downloaded; dreams pause while the shim is down
 #   claude-fallback  Claude CLI shim primary, sidecar as automatic fallback
@@ -239,7 +241,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 if [ -n "$NO_TOKEN" ] && [ -n "$NO_TOKEN_CLEARED" ]; then
-    echo "--no-token and --no-token=0 contradict each other: pass --no-token to install without a bearer token, or --no-token=0 to clear a recorded one. Nothing was changed." >&2
+    echo "--no-token and --no-token=0 contradict each other. The daemon needs a bearer token: pass only --no-token=0, which clears a recorded --no-token. Nothing was changed." >&2
     exit 2
 fi
 if [ -n "$TUNNEL" ]; then
@@ -1020,7 +1022,12 @@ native_user_path() {  # Git Bash on Windows: the launcher's directory first on t
         changed) echo "  shim: $native_path_dir is now first on your user PATH; new terminals run pseudolife-mcp from there" ;;
         *) echo "  shim: the user PATH could not be updated; run $SHIM_PATH by its full path" ;;
     esac
-    # This run's later steps find the launcher by name too.
+    # This run's later steps find the launcher by name too. The window that it
+    # was started from does not, so the end of the run names the whole path.
+    native_path_found="$(command -v pseudolife-mcp 2>/dev/null || true)"
+    if [ -z "$native_path_found" ] || ! [ "$native_path_found" -ef "$SHIM_PATH" ]; then
+        NATIVE_PATH_NOTE=" (in this window, run it as \"$SHIM_PATH\")"
+    fi
     PATH="$(dirname "$SHIM_PATH"):$PATH"
     export PATH
 }
@@ -1047,6 +1054,37 @@ native_helper() {  # runs one installer step of this run's verified native clien
     "$NATIVE_STAGED" installer "$@"
 }
 # <<< native client <<<
+# >>> antigravity here >>>
+# Google Antigravity makes ~/.gemini/config when it is opened. The copy that
+# T3 Code brings keeps its settings in T3 Code's own folder, where the file is
+# there once it has started. At each start T3 Code takes the file in
+# ~/.gemini/config over, unless its own has other contents (issue #2752). One
+# that names Pseudolife already works: it counts only for a user who asks for
+# Antigravity ($1 = asked).
+antigravity_here() {
+    local copy
+    [ ! -d "$HOME/.gemini/config" ] || return 0
+    for copy in "$HOME/.t3/userdata/providers/antigravity"/*/config/mcp_config.json; do
+        [ -f "$copy" ] || continue
+        if [ "${1:-}" = asked ] || ! grep -qs '"pseudolife-memory"' "$copy"; then return 0; fi
+    done
+    return 1
+}
+# What the installer cannot settle inside T3 Code; $1 = the registration's result.
+antigravity_t3_notes() {
+    local copy found=""
+    for copy in "$HOME/.t3/userdata/providers/antigravity"/*/config/mcp_config.json; do
+        [ -f "$copy" ] || continue
+        found=1
+        if [ -s "$copy" ] && ! grep -qs '"pseudolife-memory"' "$copy"; then
+            echo "T3 Code has settings of its own for Google Antigravity, without a Pseudolife entry: $copy. If a new session with a Google model in T3 Code has no memory tools, copy the entry pseudolife-memory under mcpServers from $HOME/.gemini/config/mcp_config.json into that file."
+        fi
+    done
+    if [ -n "$found" ] && [ "$1" = registered ]; then
+        echo "T3 Code writes no thread titles or commit messages with a Google model that has tools like this memory. If it did so until now, choose another model for them in its settings."
+    fi
+}
+# <<< antigravity here <<<
 # >>> a bank on this computer >>>
 names_this_computer() {  # $1 = a daemon URL
     printf '%s' "${1#*://}" |
@@ -1072,7 +1110,7 @@ questions_for_the_user() {
     for agent in claude codex gemini; do
         if command -v "$agent" >/dev/null 2>&1; then found="${found:+$found,}$agent"; fi
     done
-    if [ -d "$HOME/.gemini/config" ] && [ "${TRANSPORT:-shim}" = shim ]; then found="${found:+$found,}antigravity"; fi
+    if antigravity_here && [ "${TRANSPORT:-shim}" = shim ]; then found="${found:+$found,}antigravity"; fi
     echo "Nothing was changed: there is no terminal to ask on, and neither --yes nor --extractor was given."
     echo "If you are a coding agent, put these questions to the user, then run the installer with the answers."
     echo ""
@@ -1092,7 +1130,7 @@ questions_for_the_user() {
     echo "  3. Which apps share the memory? --client <list>: claude, codex, gemini, claude-desktop, antigravity (found here: ${found:-none}), or generic: any other app, for which the installer prints a configuration to paste."
     echo "  4. Only with codex: may Pseudolife's hooks run outside Codex's sandbox, and may Codex handle mail from other agents without asking?"
     echo "     Yes: --codex-hook-trust yes. Later updates then approve the hooks of each release too."
-    echo "     No: --codex-hooks skip --instructions append. Codex then gets written instructions in ~/.codex/AGENTS.md, and so do Claude Code (~/.claude/CLAUDE.md) and Gemini CLI (~/.gemini/GEMINI.md) if you chose them."
+    echo "     No: --codex-hooks skip --instructions append. Codex then gets written instructions in ~/.codex/AGENTS.md, and so do Claude Code without its plugin (~/.claude/CLAUDE.md) and Gemini CLI (~/.gemini/GEMINI.md) if you chose them."
     echo ""
     echo "For example: ops/install.sh --yes --client ${found:-generic} --extractor sidecar"
     echo "If the user leaves all of it to the defaults: ops/install.sh --yes (the local model, every app found here, no Codex hooks)."
@@ -1784,7 +1822,7 @@ if [ -z "$CLIENT" ]; then
                 CLIENT="${CLIENT:+$CLIENT,}$detected_client"
             fi
         done
-        if [ -d "$HOME/.gemini/config" ] && [ "$TRANSPORT" = shim ]; then
+        if antigravity_here && [ "$TRANSPORT" = shim ]; then
             CLIENT="${CLIENT:+$CLIENT,}antigravity"
         fi
         CLIENT="${CLIENT:-generic}"
@@ -1800,7 +1838,8 @@ if [ -z "$CLIENT" ]; then
         echo "  4) Other MCP agent  Cursor / Windsurf / Zed / Copilot CLI / anything else:"
         echo "                      prints ready-to-paste config, offers the standing block"
         echo "  5) Claude Desktop   MCP entry written to claude_desktop_config.json (no hook system)"
-        [ ! -d "$HOME/.gemini/config" ] || echo "  6) Google Antigravity (stdio shim)"
+        if antigravity_here asked; then antigravity_note=""; else antigravity_note="; not set up here yet: open Antigravity once first"; fi
+        echo "  6) Google Antigravity   MCP entry (no hook system$antigravity_note)"
         echo ""
         while [ -z "$CLIENT" ]; do
             printf 'Select one or more - e.g. "1 2" or "1,3" (Enter = 1): '
@@ -1829,7 +1868,7 @@ if [ -z "$CLIENT" ]; then
     fi
 fi
 # Revisit automatic detection on an upgrade, never an explicit client list.
-if [ -n "${restored_client:-}" ] && [ -z "$CLIENT_EXPLICIT" ] && [ -d "$HOME/.gemini/config" ] && [ "$TRANSPORT" = shim ]; then
+if [ -n "${restored_client:-}" ] && [ -z "$CLIENT_EXPLICIT" ] && antigravity_here && [ "$TRANSPORT" = shim ]; then
     CLIENT="$CLIENT,antigravity"
 fi
 CLIENTS="$(normalize_clients "$CLIENT")"
@@ -1948,7 +1987,7 @@ client_only_preflight() {
     else
         # The client validator can report a link even if the target is empty or missing.
         if [ ! -L "$TOKEN_FILE" ] && { [ ! -f "$TOKEN_FILE" ] || [ ! -s "$TOKEN_FILE" ]; }; then
-            echo "client-only install: the token file is missing or empty: $TOKEN_FILE. Pair this machine instead: remove it if it is empty, then re-run with --pairing-code <code> from pseudolife-mcp invite <name> on the daemon's host; or, as the fallback, create it with --read-token or write the daemon's token into it owner-only, then re-run" >&2
+            echo "client-only install: the token file is missing or empty: $TOKEN_FILE. Pair this machine instead: remove it if it is empty, then re-run with --pairing-code <code> from pseudolife-mcp invite <name> on the daemon's host (with --replace for a name that was paired before; that signs out everything else that uses the name, so give an app its own); or, as the fallback, create it with --read-token or write the daemon's token into it owner-only, then re-run" >&2
             exit 1
         fi
         check_client_token_file
@@ -2172,6 +2211,42 @@ if [ -n "$codex_shim_mode" ] && ! command -v codex >/dev/null 2>&1; then
     echo "  install Codex and run \`codex login\`: https://developers.openai.com/codex/cli/" >&2
     exit 1
 fi
+# >>> extractor service check >>>
+# The CLI modes run a small service on this computer, which the install
+# registers with systemd --user at its end. Without that the install ended
+# with an extractor that does not run, after several GB of downloads. So it is
+# asked for first. A first install of a mode with nothing beside the service
+# is refused; where the bundled model takes over, and on a rerun (also after
+# docker compose down), the run goes on, because the service can be started by
+# hand there.
+extractor_service_check() {
+    local why="" login left="Nothing was changed."
+    if ! command -v systemctl >/dev/null 2>&1; then why="this computer has no systemctl"
+    elif ! systemctl --user show-environment >/dev/null 2>&1; then why="systemctl --user does not answer in this login"; fi
+    [ -n "$why" ] || return 0
+    login="On a computer with systemd, log in as this user directly (not with su or sudo), or run sudo loginctl enable-linger $(id -un) and then export XDG_RUNTIME_DIR=/run/user/$(id -u); in WSL, turn systemd on in /etc/wsl.conf and restart WSL with wsl --shutdown first."
+    case "$EXTRACTOR" in
+        *-only)
+            if [ -z "${INSTALLER_RERUN:-}${restored_extractor:-}" ] && ! docker container inspect pseudolife-mcp-daemon >/dev/null 2>&1; then
+                [ -z "${NATIVE_STAGED:-}" ] || left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
+                echo "Extractor mode $EXTRACTOR runs a small service of this user's, and $why, so dreams could not run after this install. $login Then rerun, or rerun with a mode that does not depend on it: --extractor sidecar, --extractor endpoint --extractor-url <url> --model <name>, or --extractor ${EXTRACTOR%-only}-fallback, which needs several GB more on the disk and where the bundled model dreams until you start the service by hand with the command that run prints. $left" >&2
+                exit 2
+            fi ;;
+    esac
+    echo "WARNING: extractor mode $EXTRACTOR runs a small service of this user's, and $why, so it cannot be registered here. Where you start it by hand, go on doing so. Otherwise: $login" >&2
+}
+# The service reads Claude Code's login from this user's own folder. A token or
+# CLAUDE_CONFIG_DIR of this shell does not reach it; the settings file does.
+claude_login_check() {
+    [ ! -s "$HOME/.claude/.credentials.json" ] || return 0
+    ! grep -qsE '"(apiKeyHelper|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_[A-Z]+)"' "$HOME/.claude/settings.json" || return 0
+    echo "WARNING: Claude Code does not look signed in for the extractor's service, and extractor mode $EXTRACTOR asks it for every dream. Run claude once and sign in, and if this run has ended by then, rerun the installer. Notes are kept meanwhile. A login that is only in this shell's environment, or under CLAUDE_CONFIG_DIR, does not reach the service." >&2
+}
+if [ "$(uname -s 2>/dev/null)" = Linux ]; then
+    if [ -n "$claude_shim_mode$codex_shim_mode" ]; then extractor_service_check; fi
+    if [ -n "$claude_shim_mode" ]; then claude_login_check; fi
+fi
+# <<< extractor service check <<<
 # >>> endpoint preflight >>>
 # An endpoint mode's server must answer before the stack is configured to
 # depend on it. Any HTTP answer from <url>/models counts: a server may list
@@ -2355,8 +2430,8 @@ if [ -n "$claude_shim_mode" ] && [ -z "$MODEL" ]; then
         echo "Which Claude model should extract memories (the 'dreamer')?"
         # >>> extractor catalogue: claude menu >>>
         echo "  1) claude-opus-5-6   — the default since 23 December 2026, run at high effort (not yet measured on the extraction ladder)"
-        echo "  2) claude-opus-5-5   — the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
-        echo "  3) claude-opus-5     — an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
+        echo "  2) claude-opus-5-5   — the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (measured 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
+        echo "  3) claude-opus-5     — an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it"
         echo "  4) claude-sonnet-5-5 — the previous Sonnet"
         echo "  5) claude-sonnet-5   — an earlier Sonnet"
         echo "  6) claude-haiku-5-5  — fastest / lightest on plan usage"
@@ -2649,8 +2724,8 @@ fi
 # ── 5b. bearer token (the agent board needs one) ──────────────────────────
 # A default install mints one, so the board is on; every client wired below
 # then carries it in an owner-only token file. The value is never printed.
-# Open loopback (docs/guide/configuration.md) stays available: --no-token,
-# and --transport http, whose registrations cannot carry a token file.
+# --no-token and --transport http, whose registrations cannot carry a token
+# file, mint none; the Rust daemon is then refused below.
 # >>> mint token >>>
 TOKEN_STATE=""
 # A client-only install never mints: the remote daemon's token is the file
@@ -3298,7 +3373,7 @@ pair_with_code() {
     if [ "$pair_rc" -ne 0 ]; then
         pair_error=$(printf '%s' "$pair_report" | pair_report_field error) || pair_error=""
         case "$pair_rc" in
-            4) pair_meaning="the daemon did not accept the code, and nothing was kept. Ask for a new code (pseudolife-mcp invite <machine> on the daemon's host), then re-run" ;;
+            4) pair_meaning="the daemon did not accept the code, and nothing was kept. Ask for a new code (pseudolife-mcp invite <machine> on the daemon's host, with --replace for a name that was paired before; that signs out everything else that uses the name, so give an app its own), then re-run" ;;
             5) pair_meaning="the outcome is unknown, or the check after it failed. The token file was kept at $TOKEN_FILE and may hold a token the daemon now accepts: re-run with --token-file $TOKEN_FILE to use it, or remove it and ask for a new code" ;;
             *) pair_meaning="see its message above" ;;
         esac
@@ -3315,14 +3390,23 @@ pair_with_code() {
 
 instruction_choice="${INSTRUCTIONS:-${CLAUDE_MD:-auto}}"
 plugin_registry="${CLAUDE_PLUGIN_DIR:-$HOME/.claude/plugins}/installed_plugins.json"
+CLAUDE_BLOCK_WANTED=""
 if [ -f "$plugin_registry" ] && grep -q "pseudolife-memory@pseudolife-mcp" "$plugin_registry" 2>/dev/null; then
     CLAUDE_PLUGIN_INSTALLED=1
     case " $CLIENTS " in *" claude "*)
+        # A plugin that is switched off, or installed for one project, and a
+        # Claude Code that runs no hooks give sessions no rules, so there a
+        # requested append is written.
+        if [ "$instruction_choice" = append ] &&
+            ! SETTINGS_PATH="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" \
+                native_helper hook-settings plugin-active >/dev/null 2>&1; then
+            CLAUDE_BLOCK_WANTED=1
+        fi
         step "pseudolife-memory Claude Code plugin detected — skipping Claude"
-        if [ "$instruction_choice" = append ]; then
-            echo "    hook (the plugin provides it, serving a compact memory core); the full"
-            echo "    CLAUDE.md block is still appended, as requested. The plugin no longer"
-            echo "    bundles an MCP server, so the transport is still wired below."
+        if [ -n "$CLAUDE_BLOCK_WANTED" ]; then
+            echo "    hook. It is not certain that the plugin gives its rules to every"
+            echo "    session here, so the full CLAUDE.md block is added, as requested. The"
+            echo "    plugin bundles no MCP server, so the transport is still wired below."
         else
             echo "    hook and CLAUDE.md block (the plugin provides the hook, which serves a"
             echo "    compact memory core; the full block stays optional). The plugin no"
@@ -3555,14 +3639,14 @@ for selected_client in $CLIENTS; do
         # only briefing channel.
         continue
     fi
-    if [ "$selected_client" = claude ] && [ -n "$CLAUDE_PLUGIN_INSTALLED" ]; then
-        # The plugin's SessionStart hook serves a compact memory core, not
-        # this block: auto and skip leave CLAUDE.md alone (the summary says
-        # so), and an explicit append still writes it.
-        if [ "$instruction_choice" != append ]; then
-            record_instr claude "covered-by-plugin"
-            continue
-        fi
+    if [ "$selected_client" = claude ] && [ -n "$CLAUDE_PLUGIN_INSTALLED" ] && [ -z "$CLAUDE_BLOCK_WANTED" ] &&
+        ! grep -q "pseudolife-memory" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
+        # The plugin's SessionStart hook serves a compact memory core. An
+        # append is asked for the apps without hooks, so CLAUDE.md stays as it
+        # is; the summary names the block for whoever wants the full text. A
+        # file that already has the block is reported below.
+        record_instr claude "covered-by-plugin"
+        continue
     fi
     choice="$instruction_choice"
     if [ "$choice" = auto ]; then
@@ -3807,8 +3891,12 @@ for selected_client in $CLIENTS; do
         fi ;;
     esac
     if [ "$selected_client" = antigravity ]; then
-        if [ "$TRANSPORT" != shim ] || [ ! -d "$HOME/.gemini/config" ]; then
-            warn_client_failure antigravity "Open Antigravity to create ~/.gemini/config, then rerun with --transport shim."
+        if [ "$TRANSPORT" != shim ]; then
+            warn_client_failure antigravity "Google Antigravity needs the shim transport: rerun with --transport shim."
+            continue
+        fi
+        if ! antigravity_here asked || ! mkdir -p "$HOME/.gemini/config"; then
+            warn_client_failure antigravity "Open Antigravity once, or create the folder ~/.gemini/config yourself, then rerun."
             continue
         fi
         ensure_shim
@@ -3829,7 +3917,9 @@ for selected_client in $CLIENTS; do
             ag_args+=(--token-file "$ag_token_file" --keep)
         fi
         if ag_report=$(native_helper "${ag_args[@]}"); then
-            step "Google Antigravity: $(printf '%s' "$ag_report" | native_helper json-field status)"
+            ag_status="$(printf '%s' "$ag_report" | native_helper json-field status)"
+            step "Google Antigravity: $ag_status"
+            ANTIGRAVITY_T3_NOTES="$(antigravity_t3_notes "$ag_status")"
         else
             ag_why=$(printf '%s' "$ag_report" | native_helper json-field recovery) || ag_why=""
             case "$ag_why" in "Custom entry preserved. Nothing to do if "*)
@@ -4694,7 +4784,7 @@ if [ -n "$shim_autostart_family" ]; then
     elif [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
         echo "WARNING: shim autostart was not registered: the native client is unavailable (see above)" >&2
         EXTRACTOR_AUTOSTART_FAILURE="Shim autostart was not registered because the native client is unavailable. Fix the native client install and rerun the installer with the same extractor mode."
-        echo "  Re-run later: pseudolife-mcp ${shim_autostart_args[*]}" >&2
+        echo "  Re-run later: pseudolife-mcp$(printf ' %q' "${shim_autostart_args[@]}")" >&2
     # The stable launcher, not the numbered runtime it starts: the service
     # then runs whatever release a later update installs.
     elif "$SHIM_PATH" "${shim_autostart_args[@]}" --native-exe "$SHIM_PATH"; then
@@ -4708,10 +4798,11 @@ if [ -n "$shim_autostart_family" ]; then
                 EXTRACTOR_AUTOSTART_FAILURE="An existing Windows scheduled task was left unchanged because it was registered from an elevated shell, belongs to another account, or its run-as account could not be verified. Ask the task owner or a Windows administrator to remove it before rerunning the installer with the same extractor mode."
             fi
         else
-            echo "WARNING: shim autostart registration failed (see above: usually no systemd --user on this host)" >&2
-            EXTRACTOR_AUTOSTART_FAILURE="Shim autostart registration or start failed. Fix the reported error and rerun the installer with the same extractor mode."
-            echo "  Re-run later: $SHIM_PATH ${shim_autostart_args[*]} --native-exe $SHIM_PATH" >&2
-            echo "  Or start it manually: $SHIM_PATH extractor-shim $shim_autostart_family --repo $repo --port $SHIM_PORT --model $MODEL" >&2
+            echo "WARNING: shim autostart registration failed (see above; usually its app is signed out, or systemd --user does not work here)" >&2
+            case "$shim_autostart_family" in claude) shim_sign_in="If Claude Code is signed out, run claude and sign in" ;; *) shim_sign_in="If Codex is signed out, run codex login and sign in" ;; esac
+            EXTRACTOR_AUTOSTART_FAILURE="Shim autostart registration or start failed. $shim_sign_in; otherwise fix the error reported above. Then rerun the installer with the same extractor mode."
+            echo "  Re-run later:$(printf ' %q' "$SHIM_PATH" "${shim_autostart_args[@]}" --native-exe "$SHIM_PATH")" >&2
+            echo "  Or start it manually:$(printf ' %q' "$SHIM_PATH" extractor-shim "$shim_autostart_family" --repo "$repo" --port "$SHIM_PORT" --model "$MODEL")" >&2
         fi
     fi
 fi
@@ -4772,10 +4863,13 @@ fi
 # >>> daily backup >>>
 # This computer runs the bank, so its scheduler backs it up every day, through
 # the installed client. A bank that something already backs up gets no second
-# job. A failure says why and never fails the install.
+# job. A failure says why, and the end of the run names it.
+BACKUP_JOB_FAILURE=""
 if [ -z "$CLIENT_ONLY" ]; then
     ensure_shim
-    native_helper backup-job ensure | while IFS= read -r backup_line; do step "$backup_line"; done || true
+    backup_said="$(native_helper backup-job ensure)" ||
+        BACKUP_JOB_FAILURE="${backup_said:-Daily backup: NOT set up: the client gave no reason. To see it, run: pseudolife-mcp backup --schedule}"
+    while IFS= read -r backup_line; do [ -z "$backup_line" ] || step "$backup_line"; done <<<"$backup_said"
 fi
 # <<< daily backup <<<
 
@@ -5180,6 +5274,7 @@ codex_hook_completion_reason() {
 client_setup_notes() {
     if [ -n "${HTTP_CREDENTIAL_WARNINGS:-}" ]; then printf '%s\n' "$HTTP_CREDENTIAL_WARNINGS"; fi
     if [ -n "${ANTIGRAVITY_NOTE:-}" ]; then printf 'Google Antigravity: %s\n' "$ANTIGRAVITY_NOTE"; fi
+    if [ -n "${ANTIGRAVITY_T3_NOTES:-}" ]; then printf '%s\n' "$ANTIGRAVITY_T3_NOTES"; fi
     case " ${CLIENTS:-} " in *" generic "*) echo "Any other app (generic): it reaches the memory once the configuration printed above is in its settings." ;; esac
     if [ -n "${EXTRACTOR_AUTOSTART_NOTE:-}" ]; then printf 'The extractor shim runs now. After a restart of this computer: %s\n' "$EXTRACTOR_AUTOSTART_WARNING"; fi
 }
@@ -5207,6 +5302,10 @@ client_setup_warnings() {
         printf "The model that reads the notes (%s): The server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env, outside the installer's managed block, and rerun the installer.\n" "$EXTRACTOR"
     fi
     if [ -n "${EXTRACTOR_AUTOSTART_WARNING:-}" ] && [ -z "${EXTRACTOR_AUTOSTART_NOTE:-}" ]; then printf '%s\n' "$EXTRACTOR_AUTOSTART_WARNING"; fi
+    if [ -n "${BACKUP_JOB_FAILURE:-}" ]; then
+        update_command
+        printf '%s%s\n' "$BACKUP_JOB_FAILURE" "${upd_path:-${NATIVE_PATH_NOTE:-}}"
+    fi
     if [ "${CLIENT_SCHEDULE_STATE:-}" = failed ]; then echo "Automatic client updates were not scheduled. See the line about them above."; fi
     if [ -n "${OPTIONAL_STEPS_OPEN:-}" ]; then printf '%s' "$OPTIONAL_STEPS_OPEN"; fi
     if [ -n "${CONSOLE_SIGNIN_WARNING:-}" ]; then echo "Console sign-in did not finish. Run pseudolife-mcp console once the reported problem is fixed."; fi

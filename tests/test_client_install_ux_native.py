@@ -362,8 +362,26 @@ def test_a_printed_configuration_is_named_at_the_end(tmp_path, shell):
 
 
 @pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
-def test_an_antigravity_step_without_a_report_is_a_failure(tmp_path, shell):
-    """A client that stops without a word has set nothing up."""
+def test_the_menus_word_on_antigravity_stays_in_the_menu(tmp_path, shell):
+    """The closing list reads $script:antigravityNote, and PowerShell takes a
+    variable of the menu with that name for the same one."""
+    said = "not set up here yet: open Antigravity once first"
+    [bash_line] = [line for line in _read("ops/install-native.sh").splitlines() if said in line]
+    [ps_line] = [line for line in _read("ops/install-native.ps1").splitlines() if said in line]
+    proc = _finished(tmp_path, shell, f"CLIENTS=claude\nantigravity_here() {{ return 1; }}\n{bash_line}",
+                     "function Test-AntigravityHere { $false }\n$antigravityDir = 'missing'\n"
+                     f"$clients = @('claude')\n{ps_line}")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert cannot_check(proc.stdout) == [], proc.stdout
+
+
+@pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
+@pytest.mark.parametrize("home,said", [
+    ("opened", "The native client stopped"), ("t3", "The native client stopped"), ("t3-unused", "Open Antigravity"),
+])
+def test_an_antigravity_step_without_a_report_is_a_failure(tmp_path, shell, home, said):
+    """A client that stops without a word has set nothing up. T3 Code's own
+    Antigravity gets as far once it has started there (#2752)."""
     if shell == "powershell":
         runner = _PowerShell(tmp_path)
         path = "ops/install-native.ps1"
@@ -391,17 +409,25 @@ def test_an_antigravity_step_without_a_report_is_a_failure(tmp_path, shell):
             "native_helper() { [ \"$1\" != credentials ] || return 137; cat >/dev/null; return 1; }\n"
         )
         opening, closing = "for selected_client in antigravity; do\n", "done\n"
-    (runner.home / ".gemini/config").mkdir(parents=True)
+    if home == "opened":
+        (runner.home / ".gemini/config").mkdir(parents=True)
+    else:
+        provider = runner.home / ".t3/userdata/providers/antigravity/0123/config"
+        provider.mkdir(parents=True)
+        if home == "t3":
+            (provider / "mcp_config.json").write_text("{}", encoding="utf-8")
     source = _read(path)
     step = source[source.index(start):source.index(end)]
     proc = runner.run(
         "\n".join(_marker_block(source, "client registration state")) + "\n"
+        + "\n".join(_marker_block(source, "antigravity here")) + "\n"
         + "\n".join(_marker_block(source, "client registration helpers")) + "\n" + setup + opening + step + closing
         + "\n".join(_marker_block(source, "client setup result")) + "\n"
     )
     assert proc.returncode == 5, proc.stdout + proc.stderr
     [named] = needs_you(proc.stdout)
-    assert named.startswith("Google Antigravity: The native client stopped")
+    assert named.startswith(f"Google Antigravity: {said}")
+    assert (runner.home / ".gemini/config").is_dir() == (home != "t3-unused")
 
 
 def _stage(path, start, end):
@@ -443,11 +469,15 @@ def test_an_instruction_write_failure_is_named_at_the_end(tmp_path, shell):
     ]
 
 
-EXTRACTOR_FAILURE = (
-    "Shim autostart registration or start failed. "
-    "Fix the reported error and rerun the installer with the same extractor mode."
-)
-NAMED_EXTRACTOR_FAILURE = "The model that reads the notes (claude-only): " + EXTRACTOR_FAILURE
+def _extractor_failure(app, command):
+    # A signed-out app is the usual cause, and only the service's own answer shows it.
+    return (
+        f"Shim autostart registration or start failed. If {app} is signed out, run {command} and sign in; "
+        "otherwise fix the error reported above. Then rerun the installer with the same extractor mode."
+    )
+
+
+NAMED_EXTRACTOR_FAILURE = "The model that reads the notes (claude-only): " + _extractor_failure("Claude Code", "claude")
 
 
 def _run_extractor_fixture(runner, *, mode="", answer=None, locked=False, macos=False, answers=False, signed_out=False):
@@ -496,7 +526,7 @@ def _run_extractor_fixture(runner, *, mode="", answer=None, locked=False, macos=
             registrar_output += "exit 19\n"
         _stub(launcher, registrar_output)
         _stub(runner.bin / "systemctl", "exit 1\n")
-        system = "Darwin" if macos else "Linux"
+        system = "Darwin" if macos else "MINGW64_NT-10.0-26300" if locked else "Linux"
         setup = (
             f"uname() {{ printf '%s\\n' '{system}'; }}\n"
             # A shim whose app is signed out answers, with an error status: -f makes that a failure.
@@ -651,7 +681,7 @@ def test_new_explicit_extractor_replaces_the_saved_marker(tmp_path, shell):
     runner = _PowerShell(tmp_path) if shell == "powershell" else _Shell(shell, tmp_path)
     proc = _run_extractor_fixture(runner, mode="openai-only")
     assert proc.returncode == 5, proc.stdout + proc.stderr
-    assert needs_you(proc.stdout) == ["The model that reads the notes (openai-only): " + EXTRACTOR_FAILURE]
+    assert needs_you(proc.stdout) == ["The model that reads the notes (openai-only): " + _extractor_failure("Codex", "codex login")]
     record = env_file.read_text(encoding="utf-8")
     assert "PSEUDOLIFE_INSTALL_EXTRACTOR_REQUESTED=openai-only\n" in record
     assert "PSEUDOLIFE_INSTALL_EXTRACTOR_REQUESTED=claude-only\n" not in record
@@ -867,5 +897,5 @@ def test_install_ps1_puts_the_launcher_on_the_user_path_and_says_so_in_the_summa
     summary = ps[ps.index('if ($script:shimPathNotes.Count -gt 0) {'):]
     assert summary.index("Launcher on PATH") < summary.index("# >>> board line >>>")
     assert '$pathMarker = if ($script:shimPathState -eq "failed") { "[!]" } else { "[x]" }' in summary
-    # the machine PATH is never written
-    assert "'Machine'" not in ps and '"Machine"' not in ps
+    # the machine's variables are never written (the login check reads them)
+    assert not re.search(r"SetEnvironmentVariable\(.*Machine", ps) and "LocalMachine" not in ps

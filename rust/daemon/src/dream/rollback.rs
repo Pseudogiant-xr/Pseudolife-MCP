@@ -304,26 +304,38 @@ impl Undo<'_> {
         // The audit log is saved whole, so an edit still waiting goes first.
         save_cortex(self.svc, ready).await?;
         let mut copy = ready.cortex.snapshot().slot_copy(key);
-        // A fact forget removes all of this slot's journal rows. A
-        // replacement written since then belongs to a different history.
+        // A fact forget removes the slot. A note forget can instead
+        // clear either value on any row. Use only the fresh rows, even
+        // when deciding what to embed.
         let run = self.run.id;
-        let seq = rows[0].seq;
-        let present = crate::txn::with_client(db, |c| async move {
-            c.query_opt(
-                "SELECT 1 FROM dream_run_slots WHERE run_id=$1 AND seq=$2",
-                &[&run, &seq],
+        let seqs: Vec<_> = rows.iter().map(|r| r.seq).collect();
+        let fresh = crate::txn::with_client(db, |c| async move {
+            c.query(
+                &format!(
+                    "SELECT {ROW_SQL} FROM dream_run_slots s \
+                          WHERE run_id=$1 AND seq=ANY($2) ORDER BY seq DESC"
+                ),
+                &[&run, &seqs],
             )
             .await
         })
         .await
         .map_err(internal)?;
-        if present.is_none() {
+        let fresh: Vec<_> = fresh.iter().map(slot_of).collect();
+        if fresh.len() != rows.len()
+            || fresh
+                .iter()
+                .zip(rows)
+                .any(|(a, b)| a.seq != b.seq || a.key() != *key)
+        {
             return Ok(Some(
                 rows.iter()
                     .map(|_| ("skipped:deleted_later".into(), Contender::None))
                     .collect(),
             ));
         }
+        let rows = fresh.iter().collect::<Vec<_>>();
+        let rows = rows.as_slice();
         let named: BTreeSet<i64> = copy
             .store
             .records
@@ -477,7 +489,12 @@ fn why(outcome: &str) -> Option<&'static str> {
             "The dream confirmed an existing value. There is no earlier value to restore."
         }
         "skipped:no_reversal" => "The journal records no supported reversal for this change.",
-        "partial:source_forgotten" => "The earlier value was supplied only by forgotten notes.",
+        "partial:source_forgotten" => {
+            "The earlier value could not be restored after a note was forgotten."
+        }
+        "skipped:source_forgotten" => {
+            "Forgetting a note cleared the journal value needed to undo this change."
+        }
         "partial:member_not_restored" => "The current list could not accept the earlier member.",
         "partial:set_retained" => "The list remains because it could not safely be converted back.",
         "partial:not_reached" => "A previous commit was not confirmed. Retry this undo by ID.",
@@ -636,10 +653,19 @@ pub(crate) async fn rollback(
         detail.insert("outcome".into(), json!(outcome));
         match contender {
             Contender::Restored(r) => {
-                detail.insert("contender_restored".into(), json!(r));
+                // A forget may have landed after this slot was undone.
+                if !in_doubt()
+                    && ready
+                        .cortex
+                        .snapshot()
+                        .contenders_for(&row.entity, &row.attribute)
+                        .iter()
+                        .any(|record| record.value == r)
+                {
+                    detail.insert("contender_restored".into(), json!(r));
+                }
             }
-            Contender::Declined(r) => {
-                detail.insert("contender_not_restored".into(), json!(r));
+            Contender::Declined => {
                 detail.insert(
                     "contender_not_restored_reason".into(),
                     json!("source_forgotten"),

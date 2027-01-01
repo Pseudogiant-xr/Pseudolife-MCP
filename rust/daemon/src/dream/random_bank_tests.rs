@@ -833,7 +833,7 @@ impl Bench {
                 }
             }
         }
-        if !m.erased.is_empty() {
+        if !m.erased.is_empty() || !m.forgotten.is_empty() {
             let db = f.ready.storage.client();
             let sql = "SELECT attribute, prev_value, new_value FROM dream_run_slots \
                        WHERE entity=$1 AND kind <> 'event'";
@@ -843,7 +843,9 @@ impl Bench {
                     .into_iter()
                     .flatten()
                 {
-                    if gone_from(attr, value(v)) {
+                    if gone_from(attr, value(v))
+                        || self.may.iter().all(|m| m.journal_cleared(attr, value(v)))
+                    {
                         wrong.push(row(attr, "journal", value(v)));
                     }
                 }
@@ -1376,6 +1378,19 @@ async fn bank_operations() {
     let until = seconds.map_or(started + SHRINK, |_| last + 6 * SHRINK);
     let mut runner = Runner::new(until).await;
     let mut found = Vec::new();
+    let journal = [
+        Store(1),
+        Dream(1, Claims::Both("granite", "harbor")),
+        Store(2),
+        Dream(2, Claims::Value("violin")),
+        ForgetNote(1),
+        Undo,
+        Undo,
+    ]
+    .map(plain);
+    if let Some((i, d)) = Box::pin(runner.play(&journal)).await {
+        found.push(format!("journal step {i}: {d:#?}"));
+    }
     for (issue, steps) in witnesses() {
         match Box::pin(runner.play(&steps)).await {
             None if runner.unordered => {

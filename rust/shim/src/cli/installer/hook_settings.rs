@@ -1,4 +1,4 @@
-//! `pseudolife-mcp installer hook-settings install|remove-legacy`: the
+//! `pseudolife-mcp installer hook-settings install|remove-legacy|plugin-active`: the
 //! settings.json / hooks.json edits `ops/install-hook.sh` made with python3.
 //!
 //! The script keeps its arguments, messages and backups, and passes what it
@@ -69,9 +69,10 @@ pub(super) fn run(args: &[String]) -> u8 {
     let result = match args {
         [mode] if mode == "install" => install(),
         [mode] if mode == "remove-legacy" => remove_legacy(),
+        [mode] if mode == "plugin-active" => plugin_state(),
         _ => {
             complain(
-                "installer hook-settings: usage: install | remove-legacy (settings from the environment)",
+                "installer hook-settings: usage: install | remove-legacy | plugin-active (settings from the environment)",
             );
             return 2;
         }
@@ -151,7 +152,9 @@ fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn plugin_active(settings: &J, path: &Path) -> bool {
+/// The plugin is switched on, and one of its installs for every project
+/// passes `also`.
+fn plugin_active(settings: &J, path: &Path, also: impl Fn(&J) -> bool) -> bool {
     let J::Dict(settings) = settings else {
         return false;
     };
@@ -188,11 +191,50 @@ fn plugin_active(settings: &J, path: &Path) -> bool {
     };
     // A project-scoped install runs in that project only.
     records.iter().any(|record| match record {
-        J::Dict(record) => {
-            !pyjson::has(record, "scope") || str_of(raw(record, "scope")) == Some("user")
+        J::Dict(fields) => {
+            (!pyjson::has(fields, "scope") || str_of(raw(fields, "scope")) == Some("user"))
+                && also(record)
         }
         _ => false,
     })
+}
+
+/// Whether the files of this install are where its record says. Claude Code
+/// runs no hooks of a plugin whose folder is gone.
+fn hooks_there(record: &J) -> bool {
+    let J::Dict(record) = record else {
+        return false;
+    };
+    str_of(raw(record, "installPath"))
+        .is_some_and(|folder| Path::new(folder).join("hooks").join("hooks.json").is_file())
+}
+
+/// `plugin-active`: 0 when the plugin gives every Claude Code session its
+/// rules. 3 in each other case, also where that is not certain, because the
+/// installers then write the rules that the user asked for: the plugin is
+/// missing, switched off or there for one project only, its files are gone,
+/// the user's settings switch Claude Code's hooks off, or Claude Code keeps
+/// its plugins in a folder of its own, whose record is not read here.
+fn plugin_state() -> Result<u8, String> {
+    let path = PathBuf::from(env("SETTINGS_PATH")?);
+    let settings = fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| pyjson::loads(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok())
+        .flatten();
+    Ok(match settings {
+        Some(settings)
+            if std::env::var_os("CLAUDE_CODE_PLUGIN_CACHE_DIR").is_none_or(|v| v.is_empty())
+                && plugin_active(&settings, &path, hooks_there)
+                && !hooks_off(&settings) =>
+        {
+            0
+        }
+        _ => 3,
+    })
+}
+
+fn hooks_off(settings: &J) -> bool {
+    matches!(settings, J::Dict(settings) if matches!(raw(settings, "disableAllHooks"), Some(J::Bool(true))))
 }
 
 fn groups_of(groups: &J) -> &[J] {
@@ -279,7 +321,7 @@ fn remove_legacy() -> Result<u8, String> {
     if found.is_empty() {
         return Ok(3);
     }
-    if !plugin_active(&settings, &path) {
+    if !plugin_active(&settings, &path, |_| true) {
         say(
             "Not removed: the pseudolife-memory plugin is not installed and enabled for all projects, so these may be the only Pseudolife hooks that run.",
         );

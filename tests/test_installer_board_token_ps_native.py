@@ -258,6 +258,61 @@ def test_the_daily_backup_step_runs_where_the_bank_is(tmp_path, client_only, ans
     assert lines == [*shown, "NEXT"]
 
 
+@pytest.mark.parametrize("answer,named", [
+    ("'Daily backup: already on; nothing changed'; $global:LASTEXITCODE = 0", None),
+    ("'Daily backup: NOT set up: no task. Then run: X'; $global:LASTEXITCODE = 1",
+     "Daily backup: NOT set up: no task. Then run: X"),
+    ("$global:LASTEXITCODE = 101", "Daily backup: NOT set up: the client gave no reason. To see it, run: pseudolife-mcp backup --schedule"),
+], ids=["on", "refused", "no-answer"])
+def test_the_end_names_a_daily_backup_that_could_not_be_set_up(tmp_path, answer, named):
+    # Issue #2931: the run ended with "Done." while nothing backed the bank up.
+    ps = _PowerShell(tmp_path)
+    proc = ps.run(
+        "$ClientOnly = $false; $clients = @('generic'); $instrState = @{}; $hookState = @{}; $Extractor = 'sidecar'\n"
+        f"$script:shimInstallPath = '{tmp_path / 'client' / 'pseudolife-mcp'}'\n"
+        "$PSNativeCommandUseErrorActionPreference = $true\n"
+        "function Step($text) { }\nfunction Install-ShimOnce { return $true }\n"
+        "function Invoke-NativeHelper { " + answer + " }\n"
+        + _block("client registration state") + _block("daily backup") + _block("update line") + _block("client setup result"))
+    if named is None:
+        assert proc.returncode == 0 and "Done." in proc.stdout, _output(proc)
+        return
+    assert proc.returncode == 5, _output(proc)
+    assert "Done." not in proc.stdout
+    points = proc.stdout.split("This needs you:")[1].splitlines()
+    [line] = [line for line in points if line.startswith("  - ")]
+    # The client is on no PATH after a first install, so its commands need the folder.
+    assert line == f"  - {named} (add {tmp_path / 'client'} to PATH to run it as plain pseudolife-mcp)", _output(proc)
+
+
+def test_a_backup_command_names_the_client_that_only_this_run_finds(tmp_path):
+    """The installer puts the client on its own PATH; the window that it was
+    started from, such as Git Bash's or one that ran `pwsh -File`, keeps its
+    old one."""
+    ps = _PowerShell(tmp_path)
+    folder = tmp_path / "client"
+    folder.mkdir()
+    launcher = folder / ("pseudolife-mcp.exe" if os.name == "nt" else "pseudolife-mcp")
+    launcher.write_bytes(b"#!/bin/sh\n")
+    launcher.chmod(0o755)
+    # Never the real step, which writes this user's PATH.
+    (tmp_path / "ops").mkdir()
+    (tmp_path / "ops" / "add-user-path.ps1").write_text("param([string]$Dir)\n'changed'\n", encoding="utf-8")
+    windows_only = "if (-not ($IsWindows -or ($null -eq $IsWindows))) { return $null }"
+    step = _function("Add-NativeLauncherToUserPath([string]$Launcher)")
+    assert step.count(windows_only) == 1
+    proc = ps.run(
+        f"$repo = '{_q(tmp_path)}'; $env:PSEUDOLIFE_SHIM_LAUNCHER = $null\n"
+        "$ClientOnly = $false; $clients = @('generic'); $instrState = @{}; $hookState = @{}; $Extractor = 'sidecar'\n"
+        f"$script:shimInstallPath = '{_q(launcher)}'\n"
+        "function Step($text) { }\nfunction Install-ShimOnce { return $true }\n"
+        "function Invoke-NativeHelper { 'Daily backup: NOT set up: X'; $global:LASTEXITCODE = 1 }\n"
+        + step.replace(windows_only, "") + "\nAdd-NativeLauncherToUserPath $script:shimInstallPath\n"
+        + _block("client registration state") + _block("daily backup") + _block("update line") + _block("client setup result"))
+    assert proc.returncode == 5, _output(proc)
+    assert f'  - Daily backup: NOT set up: X (in this window, run it as & "{launcher}")' in proc.stdout, _output(proc)
+
+
 @pytest.mark.parametrize("existing,noted", [("", ["new-bank"]), ("fixture-bank", [])],
                          ids=["first install", "existing bank"])
 def test_a_new_bank_is_noted_for_its_daily_backup_before_its_volume_is_made(tmp_path, existing, noted):

@@ -41,6 +41,12 @@ pub struct Entry {
     pub distortion_tolerance: Option<String>,
 }
 
+/// Neither search nor a dream may use a superseded digest, regardless
+/// of whether it was replaced or a forget retired it.
+pub(crate) fn superseded_digest(source: &str, superseded: bool) -> bool {
+    superseded && source == "digest"
+}
+
 pub struct Bank {
     pub dim: usize,
     pub entries: Vec<Entry>,

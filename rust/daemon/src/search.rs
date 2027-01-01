@@ -123,7 +123,7 @@ pub struct Ranked {
 
 /// Superseded digests never surface (cms.py:899-904, 1913).
 fn not_superseded_digest(e: &Entry) -> bool {
-    !(e.source == "digest" && e.superseded_at.is_some())
+    !crate::bank::superseded_digest(&e.source, e.superseded_at.is_some())
 }
 
 /// Each retired note of `pool` whose exact text a live note of `pool` also

@@ -161,11 +161,12 @@ def _foreign_refusal(labels):
             "volumes stay) and rerun. Nothing was started.")
 
 
-def _fake_docker(tmp_path, labels, calls):
+def _fake_docker(tmp_path, labels, calls, free=None):
     """A docker program for the native engine step: `inspect -f {{json
     .Config.Labels}}` answers with the daemon container's labels, any
     `inspect` says there is no such container when ``labels`` is ``None``, and
-    anything else fails. Every call is logged to ``calls`` as ``docker|<args>``."""
+    anything else fails. With ``free``, a running container's ``df`` shows that
+    many KiB. Every call is logged to ``calls`` as ``docker|<args>``."""
     script = tmp_path / "fake_docker.py"
     script.write_text(
         "import json, sys\n"
@@ -176,6 +177,9 @@ def _fake_docker(tmp_path, labels, calls):
         "    sys.exit('Error: No such object: pseudolife-mcp-daemon')\n"
         "if sys.argv[1:2] == ['inspect'] and '{{json .Config.Labels}}' in sys.argv:\n"
         "    print(json.dumps(labels))\n"
+        "    sys.exit(0)\n"
+        f"if sys.argv[1:2] == ['exec'] and {free!r}:\n"
+        f"    print('Filesystem 1024-blocks Used Available Capacity Mounted\\noverlay 9 9 {free} 9% /')\n"
         "    sys.exit(0)\n"
         "sys.exit('fake docker: unexpected call')\n", encoding="utf-8")
     if os.name == "nt":
@@ -762,11 +766,11 @@ def test_no_default_falls_back_to_python(tmp_path, script, case):
 # What the installers rely on from `pseudolife-mcp installer engine` that no
 # Rust test pins (rust/shim/tests/cli_installer_contract.rs holds `foreign`).
 
-def _engine_step(tmp_path, binary, labels, *args, repo=None):
+def _engine_step(tmp_path, binary, labels, *args, repo=None, free=None):
     from tests.test_installer_existing_upgrade_native import _fixture_env
     calls = tmp_path / "docker-calls.txt"
     env = _fixture_env(tmp_path / "env")
-    env.update(PSEUDOLIFE_DOCKER=_fake_docker(tmp_path, labels, calls),
+    env.update(PSEUDOLIFE_DOCKER=_fake_docker(tmp_path, labels, calls, free),
                PSEUDOLIFE_MCP_DATA_DIR=str(tmp_path / "data"))
     argv = [str(binary), "installer", "engine", *args] + (["--repo", str(repo)] if repo else [])
     proc = subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env, check=False)
@@ -952,6 +956,19 @@ def test_an_install_that_cannot_settle_postgresqls_image_starts_nothing(tmp_path
     proc, _, _ = _postgres_step(tmp_path, **state)
     assert proc.returncode == 1 and proc.stdout == "", proc.stdout
     assert said in proc.stderr and "Nothing was started" in proc.stderr, proc.stderr
+
+
+@pytest.mark.parametrize("free", [None, 1_000_000], ids=["no-container", "full-disk"])
+def test_the_disk_is_judged_by_a_running_container_or_by_the_install_script(tmp_path, free):
+    """Without a container the script has measured Docker's folder, or said
+    that it cannot; the engine step does not say a second, other thing."""
+    binary = require_native_binary()
+    repo = _fixture_repo(tmp_path, "0.23.0")
+    proc, calls = _engine_step(tmp_path, binary, None, "prepare", "--engine", "rust", repo=repo, free=free)
+    assert proc.returncode == 1 and "Nothing was started" in proc.stderr, proc.stderr
+    assert "could not be checked" not in proc.stderr, proc.stderr
+    assert any(call.startswith("docker|pull") for call in calls) == (free is None), calls
+    assert ("Docker storage" in proc.stderr) == (free is not None), proc.stderr
 
 
 # #1983 / #1950: a --no-token an earlier bash run recorded in ops/.env is

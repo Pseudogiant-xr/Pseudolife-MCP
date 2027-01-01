@@ -185,7 +185,7 @@ scheduled jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install, which is refused when Docker reports 4 GiB of memory or less. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list, and adds Antigravity when that folder exists and the list was detected ([Antigravity](providers.md#gemini-cli)). | Explicit client flags. Bank on this computer: name every app you use, because the list replaces the saved one. Bank on another computer (client-only install): [one run for each app](remote-bank.md#with-the-installer-client-only-path) |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists or T3 Code's own Antigravity has started without a Pseudolife entry, or `generic` when none are found. A rerun of a local install starts from its saved list, and adds Antigravity when it is found that way and the list was detected ([Antigravity](providers.md#gemini-cli)). | Explicit client flags. Bank on this computer: name every app you use, because the list replaces the saved one. Bank on another computer (client-only install): [one run for each app](remote-bank.md#with-the-installer-client-only-path) |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust, and the end of the run lists that as open (status 5). | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -365,6 +365,23 @@ fit is refused, with both numbers and the modes that need less.
   use a smaller model), with Docker Desktop (its data is on a virtual disk of
   its own), a remote Docker, Docker's images and volumes on two disks, or a
   containerd that was started with options of its own.
+
+**The extractor's service (Linux).** The modes that ask Claude Code or Codex
+(`claude-only`, `openai-only` and the `-fallback` modes) run a small service
+on this computer, which `install.sh` registers with `systemd --user`. It
+checks that before anything is pulled:
+
+- On a first install with an `-only` mode, a computer where `systemctl --user`
+  does not answer is refused. The refusal says what to do and names the modes
+  that do not depend on the service.
+- A `-fallback` mode, whose bundled model does the work meanwhile, and a rerun,
+  also after `docker compose down`, go on with a warning. There you can start
+  the service by hand, with the command that the run prints at its end.
+
+`install.sh` on Linux and `install.ps1` also warn when a mode uses Claude Code
+and it does not look signed in for that service: in your `~/.claude` folder,
+not only in the shell's environment. Sign in, and rerun the installer if the
+run has ended by then. Notes are kept meanwhile.
 
 **A new install.** A new Docker install runs the Rust daemon, from the image
 the checkout's release publishes. Before any container starts, it:
@@ -654,6 +671,7 @@ exits with status 5. Its last lines name each open point and what to do about
 it: an app that could not be connected (named by you or detected), its plugin
 or hooks, Codex hooks that await approval, a model that the daemon cannot
 reach or that wants a key, an extractor shim that does not start by itself,
+[a daily backup](configuration.md#the-daily-backup) that could not be set up,
 and a step you asked for besides (`pseudolife-mcp expose tailscale`, the
 passkeys, `--test-login`, `--client-update-schedule` except on a Mac, which
 has no scheduler for it). What the installer
@@ -1342,7 +1360,8 @@ configuration.
 instructions, delete that block from `~/.codex/AGENTS.md` (or
 `~/.codex/AGENTS.override.md`, which the installer uses when it has text),
 `~/.gemini/GEMINI.md`, `~/AGENTS.md` or `~/.claude/CLAUDE.md`. It starts at
-the comment `<!-- The full standing memory-loop instructions.`, is a copy of
+the comment `<!-- Pseudolife's standing memory instructions, in full.` (up to
+0.34.0: `<!-- The full standing memory-loop instructions.`), is a copy of
 `examples/CLAUDE.memory.md`, and ends with the line `the repo installer
 (...), which wires it.` Keep anything that you wrote after it.
 

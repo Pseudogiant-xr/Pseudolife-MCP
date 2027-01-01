@@ -129,9 +129,12 @@ def installer_env(profile, overrides=None, engine=None):
     The native and default engines run with Python and pip off the PATH, so
     a default that needs Python cannot pass; LEGACY_ENGINE, for a legacy
     starting release's own installer, adds the host's PATH.
+
+    A disposable bank gets no daily backup job: the profile has no scheduler
+    of its own, and a job that cannot be set up ends an install with status 5.
     """
     engine = hosted.known_engine(engine)
-    env = engine_env(profile.env | (overrides or {}), engine)
+    env = engine_env({"PSEUDOLIFE_BACKUP_JOB": "off"} | profile.env | (overrides or {}), engine)
     if engine in ("native", "default"):
         require(all(shutil.which(name, path=env["PATH"]) is None
                     for name in ("python", "python3", "python3.12", "pip", "pip3", "py")),

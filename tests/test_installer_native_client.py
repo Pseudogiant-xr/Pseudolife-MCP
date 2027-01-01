@@ -522,10 +522,13 @@ uname() {{ echo MINGW64_NT-10.0-26100; }}
 unset PSEUDOLIFE_SHIM_LAUNCHER
 SHIM_PATH='{_p(shim)}'
 native_user_path
+printf 'NOTE=%s\\n' "$NATIVE_PATH_NOTE"
 '''
     result = _run(tmp_path, body, release=False, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "is now first on your user PATH" in result.stdout, result.stdout + result.stderr
+    # The window that the installer was started from keeps its old PATH.
+    assert f'NOTE= (in this window, run it as "{_p(shim)}")' in result.stdout, result.stdout
     calls = _powershell_calls(tmp_path)
     assert len(calls) == 1 and "add-user-path.ps1" in calls[0], calls
 
@@ -2100,6 +2103,146 @@ def test_an_empty_antigravity_config_holds_no_settings(tmp_path, monkeypatch):
             config.write_text(json.dumps(data), encoding="utf-8")
             assert "Google Antigravity: registered" in install()
             assert entry()["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] == url
+        finally:
+            bank.shutdown()
+
+
+@pytest.mark.parametrize("state", ["started", "with-other-servers", "never-started", "with-its-own-entry"])
+def test_t3_codes_antigravity_gets_its_entry_without_being_named(tmp_path, monkeypatch, state):
+    """T3 Code's own Antigravity, where Antigravity itself was never opened
+    (#2752): an install that names no app registers it, a rerun changes
+    nothing, and `doctor` and `update` name it only while it has no entry."""
+    import json
+    import secrets
+    import time
+
+    from rust.ci import release_version
+    from tests.client_credentials_fixture import write_token_file
+    from tests.test_installer_existing_upgrade_native import _fixture_env
+
+    if os.name == "nt":
+        from tests.test_installer_client_only_ps_native import _copy_repo
+    else:
+        from tests.test_installer_client_only_native import _copy_repo
+    tmp_path = tmp_path.resolve()
+    if REAL is None:
+        candidate = os.environ.get("PSEUDOLIFE_RUST_BINARY")
+        if not candidate:
+            pytest.skip("requires the built native shim")
+        monkeypatch.setattr("tests.test_installer_native_client.REAL", Path(candidate).resolve())
+    version = release_version.read(ROOT)
+    monkeypatch.setattr("tests.test_installer_native_client.VERSION", version)
+    repo = _copy_repo(tmp_path)
+    env = installer_sandbox.layout(_fixture_env(tmp_path), tmp_path)
+    home = tmp_path / "home"
+    launcher = Path(env["PSEUDOLIFE_SHIM_LAUNCHER"])
+    release = tmp_path / "release"
+    _release(release, real=True)
+    system = ["/usr/bin", "/bin"]
+    if os.name == "nt":
+        env["PROCESSOR_ARCHITECTURE"] = os.environ["PROCESSOR_ARCHITECTURE"]
+        system = [str(Path(env["SystemRoot"]) / "System32")]
+    env.update(PATH=os.pathsep.join([str(launcher.parent), *system]), PSEUDOLIFE_NATIVE_ARCHIVE_URL=str(release))
+    token, secret, name = tmp_path / "bank.token", secrets.token_hex(24), "pseudolife-memory"
+    write_token_file(token, secret)
+    config = home / ".gemini/config/mcp_config.json"
+    assert not config.parent.exists()
+    own = home / ".t3/userdata/providers/antigravity/0123/config/mcp_config.json"
+    own.parent.mkdir(parents=True)
+    if state != "never-started":
+        own.write_text("" if state == "started" else json.dumps(
+            {"mcpServers": {"other" if state == "with-other-servers" else name: {"command": "its-own"}}}), encoding="utf-8")
+        os.utime(own, (time.time() - 60,) * 2)
+
+    class Bank(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            asset = release / self.path.lstrip("/")
+            if self.path == "/health":
+                status, data = 200, json.dumps({"status": "ok", "version": version, "auth": True}).encode()
+            elif self.path.count("/") == 1 and asset.is_file():
+                status, data = 200, asset.read_bytes()
+            else:
+                status, data = (200, b"[]") if self.headers.get("Authorization") == f"Bearer {secret}" else (401, b"{}")
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Bank) as bank:
+        threading.Thread(target=bank.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{bank.server_port}"
+        away = {**env, "PSEUDOLIFE_NATIVE_ARCHIVE_URL": url, "PSEUDOLIFE_DOCKER": str(home / "missing-docker"),
+                "PSEUDOLIFE_MCP_DAEMON_URL": url, "PSEUDOLIFE_MCP_TOKEN_FILE": str(token)}
+
+        def says(*command):
+            result = subprocess.run([str(REAL), *command], env=away, cwd=home, capture_output=True,
+                                    text=True, timeout=300)
+            return json.loads(result.stdout)
+
+        def named():
+            """What doctor and update say of it; neither calls it a failure."""
+            report = says("update", "--clients-only", "--tag", version, "--daemon-url", url, "--reinstall",
+                          "--json")
+            row = report["clients"].get("antigravity")
+            assert report["clients"]["ok"] is True and (row is None or row["state"] == "not-connected"), report
+            line = says("doctor").get("antigravity")
+            assert (row or {}).get("detail") == line, (row, line)
+            return line
+
+        def install():
+            if os.name == "nt":
+                args = [shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File",
+                        str(repo / "ops/install-native.ps1"), "-ClientOnly", "-DaemonUrl", url, "-TokenFile",
+                        str(token), "-ClientUpdateSchedule", "no", "-Yes", "-NoArt", "-Instructions", "skip"]
+            else:
+                args = [BASH, str(repo / "ops/install-native.sh"), "--client-only", "--daemon-url", url,
+                        "--token-file", str(token), "--client-update-schedule", "no", "--yes", "--no-art",
+                        "--instructions", "skip"]
+            result = installer_sandbox.run(args, env=env, root=tmp_path, capture_output=True, text=True,
+                                           stdin=subprocess.DEVNULL, timeout=300)
+            output = result.stdout + result.stderr
+            leaked = secret in output
+            assert not leaked
+            assert result.returncode == 0, output
+            return output
+
+        try:
+            if state in ("never-started", "with-its-own-entry"):
+                assert named() is None
+                assert "clients=generic" in install() and not config.parent.exists()
+                assert named() is None
+                return
+            assert "here, in T3 Code" in named()
+            output = install()
+            assert "clients=antigravity" in output and "Google Antigravity: registered" in output
+            entry = json.loads(config.read_text(encoding="utf-8"))["mcpServers"][name]
+            assert Path(entry["command"]) == launcher
+            assert entry["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] == url
+            # What the entry changes there is said once, at the end.
+            price = "T3 Code writes no thread titles or commit messages with a Google model"
+            assert price in output
+            if state == "with-other-servers":
+                # T3 Code takes the entry over into an empty file only.
+                own_file = "T3 Code has settings of its own for Google Antigravity, without a Pseudolife entry: "
+                assert own_file + str(own) in output and own_file + str(own) in named()
+                again = install()
+                assert own_file + str(own) in again and price not in again
+                return
+            # T3 Code's next start links or copies the file into its own folder.
+            own.unlink()
+            if os.name == "nt":
+                shutil.copy2(config, own)
+            else:
+                own.symlink_to(config)
+            before = config.read_bytes()
+            assert named() is None
+            again = install()
+            assert "Google Antigravity" in again and "T3 Code" not in again, again
+            assert config.read_bytes() == before
+            assert named() is None
         finally:
             bank.shutdown()
 

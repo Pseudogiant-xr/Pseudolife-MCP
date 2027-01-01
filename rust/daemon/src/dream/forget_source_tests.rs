@@ -977,6 +977,10 @@ async fn an_exempt_confirm_does_not_keep_a_member_through_a_forget_of_its_note()
     assert_eq!(resident(&ready, "user", "consoles"), want);
 
     let out = forget(&svc, &ready, a_note).await;
+    assert_eq!(
+        journal::values(&ready, "consoles").await,
+        json!([[null, null], [null, null]])
+    );
     assert_eq!(resident(&ready, "user", "consoles"), [], "{out}");
     assert_eq!(stored(&ready, "user", "consoles").await, [], "{out}");
     assert_eq!(marked(&ready, "consoles"), [pair("Switch 2", "retired")]);
@@ -1219,12 +1223,11 @@ async fn a_rollback_after_a_forget_restores_a_value_another_note_still_supplies(
     );
 }
 
-/// A near miss of #2387: a value written before the fix carries no tokens,
-/// so no forget marks it, and a rollback restores it as before (the
-/// old-record rule).
+/// A record from before source marks stays current. A forget makes
+/// this slot's unverified journal values unavailable to undo.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_rollback_after_a_forget_restores_a_value_written_before_the_fix() {
+async fn a_rollback_after_a_forget_skips_an_unverified_prior_value() {
     let (svc, ready) = fixture_service().await;
     let caller = caller();
     let a_note = "Root was the game of the month.";
@@ -1251,8 +1254,9 @@ async fn a_rollback_after_a_forget_restores_a_value_written_before_the_fix() {
     forget(&svc, &ready, a_note).await;
     assert_eq!(marked(&ready, "game of the month"), []);
     let rolled = roll_back(&svc, &ready).await;
-    assert_eq!(outcomes(&rolled), ["reverted"], "{rolled}");
-    let want = [live("Root", "current", Attribution::Unknown)];
+    assert_eq!(outcomes(&rolled), ["skipped:source_forgotten"], "{rolled}");
+    assert!(!rolled.to_string().contains("Root"));
+    let want = [live("Splendor", "current", Attribution::Unknown)];
     assert_eq!(
         resident(&ready, "user", "game of the month"),
         want,
@@ -1532,7 +1536,7 @@ async fn compaction_preserves_history_across_failures() {
 
 /// The same through a settled contender's re-park: a contender note A
 /// alone supplied, settled when a run from note B made its value current,
-/// is not parked again by the rollback, and the answer names it.
+/// is not parked again by the rollback, and the answer gives only the reason.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_rollback_after_a_forget_does_not_re_park_a_contender_only_that_note_supplied() {
@@ -1567,7 +1571,7 @@ async fn a_rollback_after_a_forget_does_not_re_park_a_contender_only_that_note_s
     let want = [live("Azul", "current", hand())];
     assert_eq!(resident(&ready, "user", "favourite game"), want, "{rolled}");
     let detail = &rolled["details"][0];
-    assert_eq!(detail["contender_not_restored"], json!("Catan"), "{rolled}");
+    assert!(!rolled.to_string().contains("Catan"), "{rolled}");
     assert_eq!(
         detail["contender_not_restored_reason"],
         json!("source_forgotten"),
@@ -2040,6 +2044,7 @@ async fn a_claim_from_a_digest_the_forget_retired_writes_nothing() {
     let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
     let mut pass = pass(&svc, &ready, &caller, run_id);
     pass.batch_text = digest.into();
+    dream(&svc, &ready, digest, d, &[scalar("game", "Wingspan", 0.8)]).await;
     // Forgetting the note retires its session's digest after the pass
     // pulled it.
     forget(&svc, &ready, note).await;
@@ -2047,6 +2052,7 @@ async fn a_claim_from_a_digest_the_forget_retired_writes_nothing() {
         !live_digests(&ready).contains(&d),
         "the digest was not retired"
     );
+    assert_eq!(journal::values(&ready, "game").await, json!([[null, null]]));
     let (c, _) = add("board games", "Wingspan");
     pass.claim(&c, Some(d), None, &HashSet::new(), &mut Vec::new())
         .await
@@ -2368,6 +2374,10 @@ async fn a_forget_between_a_claims_write_and_its_trace_leaves_the_pass_running()
             out
         }
     );
+    assert_eq!(
+        journal::values(&ready, "board games").await,
+        json!([[null, null]])
+    );
     claimed.expect("the claim survives a forget of its note before its trace");
     assert_eq!(
         pass.c.tally.get("member_added"),
@@ -2422,3 +2432,6 @@ mod copies;
 
 #[path = "forget_fact_tests.rs"]
 mod fact_copies;
+
+#[path = "forget_journal_tests.rs"]
+mod journal;

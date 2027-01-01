@@ -65,7 +65,7 @@ async fn notes(ready: &Ready) -> Vec<(String, Option<String>)> {
 }
 
 /// The call, whose session ends at its COMMIT, and what the next call reads.
-async fn unanswered(f: &Fixture, tool: &str, args: &Value, arrives: bool) -> Arc<Ready> {
+pub(crate) async fn unanswered(f: &Fixture, tool: &str, args: &Value, arrives: bool) -> Arc<Ready> {
     let before = f.svc.ensure_init().await.unwrap();
     let session = before.storage.client();
     let sql = "SELECT pg_backend_pid()";

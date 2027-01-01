@@ -120,7 +120,7 @@ mitigation that is off by default is a mitigation you have not got yet.
 | **Human-reviewed merge queue** | Entity-level poisoning: folding a hostile entity into a trusted one would inherit its facts. Merges of near-duplicates are **proposals** carrying their evidence; without a verdict the deep dream merges only two spellings of one name (`auto_apply_safe`, on by default), never a pair somebody dismissed; **merge vetoes** block bad **fold directions** at filing; accept/reject writes an audit-stamped `merge_decisions` row (`decided_by=agent` over MCP, `human` via the Console). By default (`judge_mode: shadow`) a background judge's verdict is a lead, never a decision; the opt-in `judge_mode: auto` folds a pair only when two accepts from DIFFERENT models agree on a non-low-differential row — measured 6/6 on one distinct-model pairing of the 2026-09-02 panel (n=6; not itself a recommendation to flip the default) | On (a near-duplicate needs a review by default; `auto` is opt-in) |
 | **Review-queue judges** (links, junk, lesson/world duplicates, deep-dream link candidates) | Same class of risk, scoped narrower: `link_judge_mode`'s `auto` accepts/rejects edge proposals (reversible via `memory_graph_unrelate`/supersede); `junk_judge_mode`'s `auto` deletes only under a structural evidence bar (degree <= 2, at most one fact slot, no alias); `curation_judge_mode`'s `auto-distinct` is a reversible dismissal, its `auto` retires (not deletes) the losing lesson/world slot; `candidate_judge_mode` turns deep-dream link candidates into filed proposals or dismissed pairs | `shadow` for links/junk/curation (verdict recorded, nothing applied); `candidate_judge_mode` off |
 | **Unreachable-orphan sweep** (`orphan_sweep`) | Deletes entities carrying no evidence at all (no edge, fact, lesson, alias, scope or proposal) once older than `orphan_min_age_days`, capped per pass — the one review-queue mechanism that is a plain delete, not a judged accept/reject | Off — the one destructive default that would fire unattended on the first apply after an upgrade |
-| **Dream rollback journal** (schema v27) | Blast radius of one bad consolidation pass. Every dream records a run row plus a per-claim pre-image of what each slot held before the write; `memory_dream(action="rollback")` replays it to revert the newest remaining pass, including a failed or interrupted one | On |
+| **Dream undo records** (schema v27) | Blast radius of one bad consolidation pass. Every dream records a run row plus a per-claim pre-image of what each slot held before the write; `memory_dream(action="rollback")` replays it to revert the newest remaining pass, including a failed or interrupted one | On |
 | **Engram cross-index** (`memory.traces.enabled`) | Attribution and cleanup: a fact the dream writes from a note links back to that note, so a bad fact is traceable to the entry that fed it and the rest of that entry's output can be found. A fact written directly, or by the dream with tracing off, has no such link | On |
 | **Supersession history** (**HLC**-ordered) | Audit. Nothing is silently overwritten, so "when did this value change, and which writer changed it" is answerable after the fact via `memory_history` | On |
 | **Writer keying / per-principal tokens** | Narrows the blast radius of a leaked credential: a matched per-principal token *becomes* its caller's writer id, where the singular shared token's holder may assert any writer via `X-PL-Writer` | Single token / open loopback |
@@ -244,10 +244,11 @@ problem than the limitation it hides.
    `memory_graph_unrelate`.
 5. **If a dream did it, roll the pass back** —
    `memory_dream(action="runs")` to find it, then
-   `memory_dream(action="rollback")`, which restores each touched slot's
-   pre-image, except a value, member or contender whose every note was
-   forgotten and that no direct write has backed since: that row is reported `partial:source_forgotten` (a contender
-   under `contender_not_restored`).
+   `memory_dream(action="rollback")`. Forgetting a note can clear
+   values from the record that a dream keeps for its undo. Check
+   `partial:source_forgotten` and `skipped:source_forgotten` for changes
+   undo could not fully reverse. For a contender it could not restore,
+   look for `contender_not_restored_reason`.
 6. **Read the history** — `memory_history(entity)` gives the dated causal
    chain, which is how you find what else arrived alongside it.
 
@@ -262,8 +263,8 @@ problem than the limitation it hides.
   *is* its writer id.
 - Prefer a local extractor. Consolidation reads everything in the memory
   stream; a hosted extractor endpoint sends it off the machine.
-- Back up before you need to. Supersession history and the rollback
-  journal are your audit trail, and both live in the bank
+- Back up before you need to. Supersession history and dream undo
+  records are your audit trail, and both live in the bank
   ([backups](configuration.md#backups)).
 - Work the **review queue**. Merge proposals accumulate; an unread queue is
   where an entity-level fold eventually gets accepted by whoever is in a
