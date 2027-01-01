@@ -65,7 +65,7 @@ pub(super) fn holds_backups(machine: &Machine) -> Option<String> {
     let (_, folder) = ours.find(|(_, folder)| in_folder(folder))?;
     let data = machine.data.display();
     Some(format!(
-        "your backups are kept in {data}, which lies in {}, a folder of the program that is to go. Move the folder {data} with everything in it to another place, set PSEUDOLIFE_MCP_DATA_DIR to that place, and run this again",
+        "your backups are kept in {data}, which lies in {}, a program folder that this command deletes. Move the folder {data} with everything in it to another place, set PSEUDOLIFE_MCP_DATA_DIR to that place, and run this again",
         folder.display()
     ))
 }

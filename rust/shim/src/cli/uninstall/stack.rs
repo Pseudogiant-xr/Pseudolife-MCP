@@ -880,7 +880,7 @@ fn read_me(machine: &Machine, record: &Record) -> Result<String, String> {
          can read it. Keep it for as long as you keep the memory.\n{checked}\n\
          TO USE THE MEMORY AGAIN\n\n{}{cloned}\
          TO DELETE THE MEMORY FOR GOOD\n\n{first}  docker volume rm {}\n\n\
-         Then delete these files in this folder, as far as they are there:\n\n\
+         Then delete these files in this folder, if they are there:\n\n\
          \x20 {}\n\
          \x20 each file whose name starts with .agent-state-\n\n\
          ops.env holds the password. A run that was stopped can leave a copy of it in\n\
