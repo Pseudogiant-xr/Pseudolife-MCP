@@ -131,7 +131,7 @@ class ContainerTests(unittest.TestCase):
                      "rust/shim/src/main.rs", "rust/shim/Cargo.toml",
                      "rust/shared/native_provision.rs", "rust/shared/src/lib.rs", "rust/shared/Cargo.toml",
                      "ops/Dockerfile.daemon-rust", "ops/docker-compose.rust.yml",
-                     "ops/provision-daemon-models.sh",
+                     "ops/provision-daemon-models.sh", "ops/install-hook.sh",
                      ".github/workflows/rust.yml", "plugin/hooks/session-start.sh",
                      "frontend/dist/index.html", "frontend/dist/vendor/README.md"):
             with self.subTest(path=path):

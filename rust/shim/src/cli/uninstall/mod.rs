@@ -560,6 +560,7 @@ fn locks(machine: &Machine) -> Result<Locks, String> {
 }
 
 #[cfg(test)]
+#[path = "whole_tests.rs"]
 mod whole_tests;
 
 #[cfg(test)]
