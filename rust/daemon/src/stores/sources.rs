@@ -72,6 +72,9 @@ pub enum Source {
     /// record it stamps `unattributed`, since something of unknown source
     /// now backs it.
     Unknown,
+    /// No reliable citation. Check all pulled entries before writing,
+    /// without treating any of them as evidence.
+    Batch(Vec<i64>),
     /// A dream claim from this entry while traces are off: written as
     /// [`Source::Unknown`], but only while the entry is still in the bank
     /// ([`settle`]), so a claim from a note forgotten mid-pass writes
@@ -168,7 +171,11 @@ impl Source {
     /// reserved tokens and nothing else.
     fn tokens(&self) -> Vec<String> {
         match self {
-            Source::None | Source::Unknown | Source::Untraced(_) | Source::Uncited(_) => Vec::new(),
+            Source::None
+            | Source::Unknown
+            | Source::Batch(_)
+            | Source::Untraced(_)
+            | Source::Uncited(_) => Vec::new(),
             Source::Entry(id) => vec![entry_token(*id)],
             Source::Hand => vec![HAND.to_string()],
             // The mark is the carried record's own history, not a source:
@@ -185,7 +192,7 @@ impl Source {
     /// unknown.
     fn unknown(&self) -> bool {
         match self {
-            Source::Unknown | Source::Untraced(_) => true,
+            Source::Unknown | Source::Batch(_) | Source::Untraced(_) => true,
             Source::Carry(t) => attribution(t) == Attribution::Unknown,
             _ => false,
         }
@@ -303,12 +310,21 @@ pub enum EntryState {
     Live,
     /// Present but superseded: no longer a live source, never stripped.
     Superseded,
-    /// Deleted by a forget this process ran.
+    /// Still a source for undo like any other superseded entry, but no
+    /// longer an input to extraction.
+    SupersededDigest,
+    /// Deleted by a forget in this process, or a digest retired by a forget.
     Forgotten,
     /// No longer in the bank, not by a forget this process ran: the
     /// capacity limit dropped it (or a forget before a restart, whose
     /// tokens that forget already stripped).
     Gone,
+}
+
+impl EntryState {
+    pub fn dream_input(self) -> bool {
+        matches!(self, Self::Live | Self::Superseded)
+    }
 }
 
 /// What a write may stamp once its source is checked under the write lock.
@@ -326,6 +342,7 @@ pub enum Settled {
 pub fn entries_named(source: &Source) -> Vec<i64> {
     match source {
         Source::Entry(id) | Source::Untraced(id) | Source::Uncited(id) => vec![*id],
+        Source::Batch(ids) => ids.clone(),
         Source::Carry(tokens) => named_entries(tokens).into_iter().collect(),
         _ => Vec::new(),
     }
@@ -341,11 +358,15 @@ pub fn entries_named(source: &Source) -> Vec<i64> {
 /// all forgotten ([`forgotten_only`]) is not restored. Any other source is
 /// written as it is.
 pub fn settle(source: Source, state: impl Fn(i64) -> EntryState) -> Settled {
-    let absent = |e: i64| matches!(state(e), EntryState::Forgotten | EntryState::Gone);
+    let unavailable = |e| !state(e).dream_input();
     match source {
-        Source::Entry(id) | Source::Untraced(id) | Source::Uncited(id) if absent(id) => {
+        Source::Entry(id) | Source::Untraced(id) | Source::Uncited(id) if unavailable(id) => {
             Settled::Forgotten(Some(id))
         }
+        Source::Batch(ids) => match ids.into_iter().find(|&id| unavailable(id)) {
+            Some(id) => Settled::Forgotten(Some(id)),
+            None => Settled::Write(Source::Unknown),
+        },
         Source::Untraced(_) => Settled::Write(Source::Unknown),
         Source::Uncited(_) => Settled::Write(Source::None),
         Source::Carry(tokens) => {
@@ -361,7 +382,10 @@ pub fn settle(source: Source, state: impl Fn(i64) -> EntryState) -> Settled {
             }
             // A dropped entry's token goes whatever dropped it; only a
             // forget's marks the record.
-            kept.retain(|t| !entry_id(t).is_some_and(absent));
+            kept.retain(|t| {
+                !entry_id(t)
+                    .is_some_and(|e| matches!(state(e), EntryState::Forgotten | EntryState::Gone))
+            });
             if forgotten_only(&kept, |e| state(e) == EntryState::Live) {
                 return Settled::Forgotten(forgotten.first().copied());
             }

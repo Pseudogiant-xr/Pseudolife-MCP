@@ -133,6 +133,7 @@ pub(super) async fn add_run_slot(
 #[derive(Clone)]
 pub(crate) struct Journal {
     pub(super) run_id: i64,
+    pub(super) inputs: Vec<i64>,
     pub(super) row: SlotRow,
 }
 
@@ -166,10 +167,19 @@ impl Journal {
         self
     }
 
-    pub(crate) async fn insert(
-        &self,
-        c: &tokio_postgres::Client,
-    ) -> Result<(), tokio_postgres::Error> {
+    pub(crate) async fn insert(&self, c: &tokio_postgres::Client) -> anyhow::Result<()> {
+        // The writer checked before changing the slot copy and counts
+        // forgotten inputs there. Under the same writer lock these must
+        // still agree. On failure roll back the copy and retry the batch.
+        use crate::stores::sources::EntryState;
+        let states = crate::fact_set::read_entry_states(c, &self.inputs).await?;
+        if self
+            .inputs
+            .iter()
+            .any(|id| !states.get(id).copied().is_some_and(EntryState::dream_input))
+        {
+            anyhow::bail!("dream input changed during the write");
+        }
         if !crate::mutants::active("mcp-dream-run-no-journal") {
             add_run_slot(c, self.run_id, &self.row).await?;
         }

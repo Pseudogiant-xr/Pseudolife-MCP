@@ -1330,6 +1330,7 @@ async fn add_chronicle_event(
     description: &str,
     episode: Option<&str>,
     src_entry_id: Option<i64>,
+    entries: &[PEntry],
 ) -> Result<Option<(i64, bool)>, ToolError> {
     encodable(&[
         actor,
@@ -1338,20 +1339,21 @@ async fn add_chronicle_event(
         occurred_at.unwrap_or(""),
     ])?;
     let ws = ready.write.lock().await;
-    if let Some(id) = src_entry_id {
-        let states = crate::fact_set::entry_states(ready, &ws, vec![id]).await?;
-        if !matches!(
-            crate::fact_set::state_of(&states, &ws, id),
-            crate::stores::sources::EntryState::Live
-        ) {
-            return Ok(None);
-        }
-    }
+    let inputs = src_entry_id.map_or_else(|| batch_ids(entries), |id| vec![id]);
+    let ws = &ws;
     let actor_norm = norm_key(actor);
     let description_norm = norm_value(description);
     let recorded = now();
     let (actor_norm, description_norm) = (&actor_norm, &description_norm);
     crate::txn::run(ready.storage.client(), |c| async move {
+        use crate::stores::sources::EntryState;
+        let states = crate::fact_set::read_entry_states(c, &inputs).await?;
+        for id in inputs {
+            let state = crate::fact_set::state_of(&states, ws, id);
+            if !state.dream_input() || (src_entry_id.is_some() && state != EntryState::Live) {
+                return Ok(None);
+            }
+        }
         if let Some(r) = c
             .query_opt(
                 "SELECT id FROM chronicle_events WHERE actor_norm = $1 AND description_norm = $2 \
@@ -1361,7 +1363,7 @@ async fn add_chronicle_event(
             )
             .await?
         {
-            return Ok((r.get::<_, i64>(0), false));
+            return Ok(Some((r.get::<_, i64>(0), false)));
         }
         let r = c
             .query_one(
@@ -1399,10 +1401,9 @@ async fn add_chronicle_event(
             at: Some(recorded),
         };
         journal::add_run_slot(c, journal.0, &row).await?;
-        Ok::<_, tokio_postgres::Error>((id, true))
+        Ok::<_, tokio_postgres::Error>(Some((id, true)))
     })
     .await
-    .map(Some)
     .map_err(internal)
 }
 
@@ -1545,6 +1546,10 @@ pub(super) struct PEntry {
     pub saved_at: Option<f64>,
 }
 
+fn batch_ids(entries: &[PEntry]) -> Vec<i64> {
+    entries.iter().filter_map(|e| e.db_id).collect()
+}
+
 fn opt_str(v: &Value, k: &str) -> Option<String> {
     v.get(k).and_then(Value::as_str).map(str::to_string)
 }
@@ -1597,6 +1602,7 @@ struct Counts {
     qt_promoted: i64,
     events_inserted: i64,
     events_duplicate: i64,
+    events_source_forgotten: i64,
     events_pass_failed: bool,
     /// The claims and events that could not be stored: note id and field.
     not_stored: Vec<Value>,
@@ -1743,6 +1749,12 @@ impl Pass<'_> {
         let Some(id) = self.run_id else { return };
         let c = &self.c;
         let mut tallies = c.tally.clone();
+        if c.events_source_forgotten > 0 {
+            tallies.insert(
+                "events_source_forgotten".into(),
+                json!(c.events_source_forgotten),
+            );
+        }
         for (k, v) in [
             ("literal_flagged", json!(c.literal_flagged)),
             ("literal_dropped", json!(c.literal_dropped)),
@@ -1880,9 +1892,11 @@ impl Pass<'_> {
             &desc,
             episode.as_deref(),
             src_id,
+            &self.entries,
         )
         .await?
         else {
+            self.c.events_source_forgotten += 1;
             return Ok(());
         };
         if !inserted {
@@ -2243,24 +2257,6 @@ impl Pass<'_> {
             self.mark_carried(claim, src);
             return Ok(());
         }
-        let journal = self.run_id.map(|run_id| Journal {
-            run_id,
-            row: SlotRow {
-                seq: self.c.run_seq,
-                entity: ent.clone(),
-                attribute: attr.clone(),
-                kind: if op.is_some() { "member" } else { "scalar" },
-                op: op.clone(),
-                prev_kind: None,
-                prev: None,
-                new_value: claim.value.clone(),
-                action: String::new(),
-                src_entry_id: src_id,
-                chronicle_event_id: None,
-                attribute_norm: None,
-                at: None,
-            },
-        });
         // The claim's note, stamped on every record it creates, confirms,
         // parks or promotes, so forgetting the note retires only what it
         // supplied (#2377). A claim tied to no entry, or any claim with
@@ -2278,8 +2274,27 @@ impl Pass<'_> {
                 crate::stores::sources::Source::Entry(id)
             }
             Some(id) => crate::stores::sources::Source::Untraced(id),
-            None => crate::stores::sources::Source::Unknown,
+            None => crate::stores::sources::Source::Batch(batch_ids(&self.entries)),
         };
+        let journal = self.run_id.map(|run_id| Journal {
+            run_id,
+            inputs: crate::stores::sources::entries_named(&source),
+            row: SlotRow {
+                seq: self.c.run_seq,
+                entity: ent.clone(),
+                attribute: attr.clone(),
+                kind: if op.is_some() { "member" } else { "scalar" },
+                op: op.clone(),
+                prev_kind: None,
+                prev: None,
+                new_value: claim.value.clone(),
+                action: String::new(),
+                src_entry_id: src_id,
+                chronicle_event_id: None,
+                attribute_norm: None,
+                at: None,
+            },
+        });
         let res: Value = match op.as_deref() {
             Some("add") => {
                 // `set_add` embeds "{entity} {attribute} {member}" first.
@@ -3199,6 +3214,7 @@ async fn run_locked(
 /// when not 0, as an action count appears only when that action happened.
 fn rust_only_counts(m: &mut Map<String, Value>, c: &Counts) {
     for (key, n) in [
+        ("events_source_forgotten", c.events_source_forgotten),
         ("literal_exempt_confirmed", c.literal_exempt_confirmed),
         ("member_added_with_contained", c.added_with_contained),
     ] {

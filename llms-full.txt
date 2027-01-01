@@ -2850,9 +2850,11 @@ its limits are deliberate trade-offs, not guarantees:
   so a restored value the dream had consolidated is protected from later
   dream claims until it is changed directly. A value, member or contender
   whose every note was forgotten, with no direct write backing it since, is
-  not restored: the rollback reports
-  `partial:source_forgotten` for it (a contender under
-  `contender_not_restored`).
+  left out. Forgetting a note can also clear a value of unknown origin
+  from the record that a dream keeps for its undo, even when the fact
+  itself stays. Rollback reports `partial:source_forgotten` or
+  `skipped:source_forgotten` for affected changes. It gives the reason
+  for declining a contender without quoting the value.
 
 **A dream claim never replaces a value a direct write set.** When the
 current value's `user` or `action` tier comes from a direct write
@@ -5558,10 +5560,11 @@ accepts writes. If the answer is `earlier_save_unconfirmed`, run the dream again
 at once: the daemon first reads what was saved.
 
 A dream opens a **run row** when it has claims or events to process.
-It saves each fact change together with a **journal** entry recording
-what was there before. A new chronicle event and its journal entry also
-commit together. If the database refuses the journal entry, the change
-does not go through. An outage before extraction can leave no run row.
+Each fact change and each new chronicle event commits together with
+the record that a dream keeps for its undo. For a fact, the undo record
+includes the previous value and the value the dream wrote. If the database
+refuses the undo record, the change does not go through. An outage before
+extraction can leave no run row.
 
 - `memory_dream(action="runs")` lists recent passes: id, cursor movement,
   tallies (including the literal-gate counters and, since 0.30.0,
@@ -5570,14 +5573,19 @@ does not go through. An outage before extraction can leave no run row.
   both write nothing), and lifecycle status
   (`running | committed | failed | rolled_back`). A `failed` run means a
   claim write or acknowledgement failed — partial claim writes are
-  journaled. A lost acknowledgement response may require a retry to discover
-  whether the database committed it.
+  recorded for undo. A lost acknowledgement response may require a retry
+  to discover whether the database committed it.
+  If a pulled note disappears during a pass, the pass skips remaining
+  claims and events without a valid citation when it tries to write them.
+  Look in the run's tallies for `source_forgotten` (claims) and
+  `events_source_forgotten` (events). This does not make the pass reread
+  the other notes or detect a claim that cites the wrong live note.
 - `memory_dream(action="rollback")` undoes the **newest remaining run**,
   including a failed run or one interrupted by a restart. It restores replaced
   values, retires inserted facts, reverses list changes and removes events the
-  run inserted. The journal and fact history remain. A question that a dream
-  had left open, and that a claim of this run replaced with its own, is not
-  opened again.
+  run inserted. The undo record and fact history remain.
+  A question that a dream had left open, and that a claim of this run
+  replaced with its own, is not opened again.
   Use `run_id` to name the run you intend to undo. If you get `stale_run_id`,
   check `latest` and undo that run first. A failed or interrupted run proven
   to have saved nothing is listed in `empty_runs` and skipped in the same call.
@@ -5587,7 +5595,7 @@ does not go through. An outage before extraction can leave no run row.
   for earlier failed or interrupted runs. Increase `limit` to see older runs.
   **Older banks.** A failed or interrupted run from before these writes were
   saved together may have one unrecorded change. Rollback warns you even
-  when the journal is empty and stops at that run. It cannot identify the
+  when the undo record is empty and stops at that run. It cannot identify the
   missing change. Check `memory_history` for any fact that looks wrong.
   If compaction removed the record needed to check the previous value's
   sources, rollback leaves that slot alone (`skipped:history_gone`).
@@ -5612,14 +5620,13 @@ does not go through. An outage before extraction can leave no run row.
   `{"error": "dream_in_progress"}` while a dream runs and with
   `{"error": "undo_in_progress"}` while another rollback does; ordinary
   writes and searches go on meanwhile.
-  Since 0.30.0 a value, list member or contender whose every source note
-  has since been forgotten (`memory_forget`), with no direct write backing it
-  since, is not brought back: that row
-  of the answer's `details` has `outcome: "partial:source_forgotten"`, or
-  names the contender under `contender_not_restored`, and a value the run
-  wrote over it is still retired. A value another remaining note supplies,
-  a direct write backs, or a daemon before 0.30.0 recorded, is restored as
-  before.
+  **After you forget a note**, undo leaves out a value, member or
+  contender whose sources were all forgotten and which no direct write
+  backs. If undo takes back the dream's change but cannot put the earlier
+  value back, look for `partial:source_forgotten` in `details`. If the
+  missing value prevents undoing the change, look for
+  `skipped:source_forgotten`. A declined contender has
+  `contender_not_restored_reason: "source_forgotten"` without its text.
   Rollback leaves relations, lessons, the graph and source traces alone.
   It keeps the display cursor and input acknowledgement where they are.
   The next dream may read unacknowledged notes again. Both actions are
@@ -5635,10 +5642,19 @@ does not go through. An outage before extraction can leave no run row.
   each list entry since that note was saved, so the note cannot put the
   entry back.
 
-Retention: the newest `memory.dream.runs_keep` (default 50) runs survive;
-the sweep prunes older rows and their journals beside superseded-row
-compaction. It spares runs still in progress and unfinished rollbacks. Design doc:
-`docs/superpowers/specs/2026-08-01-dream-run-journal-design.md`.
+Forgetting a note checks the undo records for slots linked to that note.
+For example, if a dream wrote Perth and a later one replaced it with
+Adelaide, forgetting the only note backing Perth clears Perth from both
+records. A matching fact in that slot can keep a value when another note
+or a direct write backs it. A fact of unknown origin can stay in the bank
+even when its undo record loses the value. Check `memory_history` for
+retained fact history.
+
+Copies left by earlier forgets can remain until their runs are pruned,
+normally after `memory.dream.runs_keep` newer runs (50 by default). The
+sweep spares runs in progress and unfinished rollbacks. After going back
+to an older release, undoing a dream whose record was cleared can write
+an empty value.
 
 ## Consolidation quarantine — the two-man rule (opt-in)
 
@@ -5671,7 +5687,7 @@ or it cites a user-stated note that fails the citation check — and outside
   user-sourced note confirms is as protected as one it wrote directly.
 
 Run results carry `quarantine_parked` / `quarantine_held` /
-`quarantine_promoted`; parks and promotions are journaled (a promotion
+`quarantine_promoted`; the undo record includes parks and promotions (a promotion
 under its own action) and `memory_dream(rollback)` reverses both. Nothing
 is dropped or hidden — quarantined claims stay stored, searchable, and
 auditable through their engram links. Honest scope: episodic search still
@@ -5756,13 +5772,13 @@ section above).
   `invalidated_at` on the event. It stays in the bank for audit and
   disappears from date searches. Forgetting the source deletes the event,
   even if it was already invalidated, and clears its actor and description
-  from the dream journal. A dream still processing the source skips the
+  from the dream's undo record. A dream still processing the source skips the
   event if the note is gone or superseded when it comes to write it.
   These rules depend on the event having a recorded source entry.
 - **Gated like claims.** The literal gate applies to event descriptions
   (batch scope, same `enforce`/`log`/`off` modes and counters).
-- **Journaled like claims.** Event writes journal into the run's
-  pre-image journal (kind `event`), so `memory_dream(action="rollback")`
+- **Undoing events.** Each new event has an undo record (kind `event`),
+  so `memory_dream(action="rollback")`
   deletes the events that pass created and skips any already gone.
 - **Serving.** A temporally-cued `memory_search` (when/first/before…, or
   an explicit year-first calendar date like `2026-08-08`) adds an
@@ -17560,7 +17576,7 @@ mitigation that is off by default is a mitigation you have not got yet.
 | **Human-reviewed merge queue** | Entity-level poisoning: folding a hostile entity into a trusted one would inherit its facts. Merges of near-duplicates are **proposals** carrying their evidence; without a verdict the deep dream merges only two spellings of one name (`auto_apply_safe`, on by default), never a pair somebody dismissed; **merge vetoes** block bad **fold directions** at filing; accept/reject writes an audit-stamped `merge_decisions` row (`decided_by=agent` over MCP, `human` via the Console). By default (`judge_mode: shadow`) a background judge's verdict is a lead, never a decision; the opt-in `judge_mode: auto` folds a pair only when two accepts from DIFFERENT models agree on a non-low-differential row — measured 6/6 on one distinct-model pairing of the 2026-09-02 panel (n=6; not itself a recommendation to flip the default) | On (a near-duplicate needs a review by default; `auto` is opt-in) |
 | **Review-queue judges** (links, junk, lesson/world duplicates, deep-dream link candidates) | Same class of risk, scoped narrower: `link_judge_mode`'s `auto` accepts/rejects edge proposals (reversible via `memory_graph_unrelate`/supersede); `junk_judge_mode`'s `auto` deletes only under a structural evidence bar (degree <= 2, at most one fact slot, no alias); `curation_judge_mode`'s `auto-distinct` is a reversible dismissal, its `auto` retires (not deletes) the losing lesson/world slot; `candidate_judge_mode` turns deep-dream link candidates into filed proposals or dismissed pairs | `shadow` for links/junk/curation (verdict recorded, nothing applied); `candidate_judge_mode` off |
 | **Unreachable-orphan sweep** (`orphan_sweep`) | Deletes entities carrying no evidence at all (no edge, fact, lesson, alias, scope or proposal) once older than `orphan_min_age_days`, capped per pass — the one review-queue mechanism that is a plain delete, not a judged accept/reject | Off — the one destructive default that would fire unattended on the first apply after an upgrade |
-| **Dream rollback journal** (schema v27) | Blast radius of one bad consolidation pass. Every dream records a run row plus a per-claim pre-image of what each slot held before the write; `memory_dream(action="rollback")` replays it to revert the newest remaining pass, including a failed or interrupted one | On |
+| **Dream undo records** (schema v27) | Blast radius of one bad consolidation pass. Every dream records a run row plus a per-claim pre-image of what each slot held before the write; `memory_dream(action="rollback")` replays it to revert the newest remaining pass, including a failed or interrupted one | On |
 | **Engram cross-index** (`memory.traces.enabled`) | Attribution and cleanup: a fact the dream writes from a note links back to that note, so a bad fact is traceable to the entry that fed it and the rest of that entry's output can be found. A fact written directly, or by the dream with tracing off, has no such link | On |
 | **Supersession history** (**HLC**-ordered) | Audit. Nothing is silently overwritten, so "when did this value change, and which writer changed it" is answerable after the fact via `memory_history` | On |
 | **Writer keying / per-principal tokens** | Narrows the blast radius of a leaked credential: a matched per-principal token *becomes* its caller's writer id, where the singular shared token's holder may assert any writer via `X-PL-Writer` | Single token / open loopback |
@@ -17684,10 +17700,11 @@ problem than the limitation it hides.
    `memory_graph_unrelate`.
 5. **If a dream did it, roll the pass back** —
    `memory_dream(action="runs")` to find it, then
-   `memory_dream(action="rollback")`, which restores each touched slot's
-   pre-image, except a value, member or contender whose every note was
-   forgotten and that no direct write has backed since: that row is reported `partial:source_forgotten` (a contender
-   under `contender_not_restored`).
+   `memory_dream(action="rollback")`. Forgetting a note can clear
+   values from the record that a dream keeps for its undo. Check
+   `partial:source_forgotten` and `skipped:source_forgotten` for changes
+   undo could not fully reverse. For a contender it could not restore,
+   look for `contender_not_restored_reason`.
 6. **Read the history** — `memory_history(entity)` gives the dated causal
    chain, which is how you find what else arrived alongside it.
 
@@ -17702,8 +17719,8 @@ problem than the limitation it hides.
   *is* its writer id.
 - Prefer a local extractor. Consolidation reads everything in the memory
   stream; a hosted extractor endpoint sends it off the machine.
-- Back up before you need to. Supersession history and the rollback
-  journal are your audit trail, and both live in the bank
+- Back up before you need to. Supersession history and dream undo
+  records are your audit trail, and both live in the bank
   ([backups](configuration.md#backups)).
 - Work the **review queue**. Merge proposals accumulate; an unread queue is
   where an entity-level fold eventually gets accepted by whoever is in a

@@ -156,6 +156,7 @@ struct Pending {
 /// dream takes (`_pending_dream_entries`' filter).
 pub(super) fn dream_pending(e: &crate::bank::Entry, cfg: &DreamConfig) -> bool {
     e.dream_state.as_deref() == Some("pending")
+        && !crate::bank::superseded_digest(&e.source, e.superseded_at.is_some())
         && match cfg.eligible_sources.as_ref().filter(|s| !s.is_empty()) {
             Some(allowed) => allowed.contains(&e.source),
             None => !cfg.exclude_sources.contains(&e.source),
