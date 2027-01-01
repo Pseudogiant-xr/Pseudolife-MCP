@@ -25,12 +25,12 @@ fn help_aliases_ignore_trailing_arguments_before_daemon_attachment() {
             .unwrap();
         assert_eq!(output.status.code(), Some(0));
         // SHA-256 of cli_help.txt (cli.py::_USAGE with serve and embedded refused, move's
-        // installed-release target, the native installer steps and the telemetry mode; no retired tunnel), with
+        // installed-release target, the native installer steps and the telemetry mode; no retired tunnel or tiers), with
         // Windows CRLF.
         let expected = if cfg!(windows) {
-            "5eb017a1b54ca72c7fcfe6b037125fd03befaa3238e01909c2576340f56dfa82"
+            "7244546f9ae10fbe190612e1b95a061bbf25e00225510211a99e5d50f848ecce"
         } else {
-            "3aa4eee21e6bcf2b3a18a81510ad0b37263aa25f8ac628174373622652342564"
+            "75e0ddfb306b456d1533d8f2a302cc5be3dec111d9f460571e433723beb33442"
         };
         assert_eq!(format!("{:x}", Sha256::digest(&output.stdout)), expected);
         assert!(output.stderr.is_empty());
