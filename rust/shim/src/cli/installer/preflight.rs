@@ -6,7 +6,7 @@
 //! project label plus the recorded local environment permits an installer
 //! rerun. No Docker output (which may contain credentials) reaches an error.
 //! Each refusal is ops/preflight.py's, except the native-only one for a port
-//! that cannot be bound while no service answers on it (#1905), printed as
+//! that remains unavailable after the wait (#1905, #2883), printed as
 //! `FAIL <message>` on stderr with exit 1; success prints its one `OK` line.
 use crate::cli::update::provider_env::left_to_file;
 use serde_json::Value;
@@ -47,6 +47,12 @@ pub(super) trait Host {
     /// `docker(*args, input=..., failure=...)`: stdout, or the refusal.
     fn docker(&self, args: &[&str], input: Option<&str>, failure: Option<&str>) -> Result<String>;
     fn port_use(&self, port: u16) -> PortUse;
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+    fn sleep(&self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
     fn file_text(&self, path: &Path) -> Option<String>;
     fn is_file(&self, path: &Path) -> bool;
     fn is_dir(&self, path: &Path) -> bool;
@@ -117,18 +123,13 @@ fn decide(platform: Platform, probes: Probes) -> PortUse {
         return PortUse::Free;
     }
     match platform {
-        // TIME-WAIT never blocks a bind here, and std's plain bind answers as
-        // an exclusive one does for every listener shape: a refused bind is
-        // a service, as it always was.
-        Platform::Windows => PortUse::Listener,
         // A SO_REUSEADDR bind still fails beside every listener shape, and
         // passes over TIME-WAIT whose listener had the option, as the
         // container runtime's own publication does.
         Platform::Linux if probes.reuse_bind == Some(Bind::Bound) => PortUse::Free,
-        // On macOS that bind succeeds beside a same-user listener on every
-        // address, so it is never tried: nothing there turns a refused bind
-        // into a pass. Only the wording depends on whether a service answers,
-        // and only for an address-in-use refusal, the one TIME-WAIT gives.
+        // Mirrored WSL can keep a Windows port busy after its publisher
+        // stops (#2883). On every platform only an explicit refusal on an
+        // in-use address earns a wait. It never substitutes for a bind.
         _ if probes.plain_bind == Bind::InUse && probes.loopback_refused == Some(true) => {
             PortUse::Unbindable
         }
@@ -142,10 +143,8 @@ fn probe(platform: Platform, port: u16) -> Probes {
     let plain_bind = bind(port, false);
     let reuse_bind =
         (plain_bind != Bind::Bound && platform == Platform::Linux).then(|| bind(port, true));
-    let loopback_refused = (plain_bind == Bind::InUse
-        && platform != Platform::Windows
-        && reuse_bind != Some(Bind::Bound))
-    .then(|| loopback_connect_refused(port));
+    let loopback_refused = (plain_bind == Bind::InUse && reuse_bind != Some(Bind::Bound))
+        .then(|| loopback_connect_refused(port));
     Probes {
         plain_bind,
         reuse_bind,
@@ -222,11 +221,13 @@ fn bind(port: u16, reuse: bool) -> Bind {
 
 /// Whether a loopback connect to `port` is refused outright. Accepted, timed
 /// out (a full backlog) or any other error counts as a service answering,
-/// so only a refusal can change the answer, and only its wording.
+/// even if the application never sends a byte.
 fn loopback_connect_refused(port: u16) -> bool {
     let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
+    // Windows may retry a refused connection for about two seconds.
+    let timeout = Duration::from_secs(if cfg!(windows) { 3 } else { 1 });
     matches!(
-        std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)),
+        std::net::TcpStream::connect_timeout(&address, timeout),
         Err(error) if error.kind() == io::ErrorKind::ConnectionRefused
     )
 }
@@ -726,8 +727,7 @@ fn mounted_volumes(container: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-/// `check(env_file)`.
-pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()> {
+fn check_resources(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<Vec<Value>> {
     let ids_text = host.docker(&["ps", "-a", "--format", "{{.ID}}"], None, None)?;
     let ids: Vec<&str> = ids_text.split_whitespace().collect();
     let containers: Vec<Value> = if ids.is_empty() {
@@ -869,6 +869,12 @@ pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()>
     ) {
         return refuse(message);
     }
+    Ok(containers)
+}
+
+/// Check both ports even if one needs time. A listener on either wins.
+fn waiting_port(host: &dyn Host, containers: &[Value]) -> Result<Option<u16>> {
+    let mut waiting = None;
     for port in [8765u16, 5433] {
         let text = port.to_string();
         let bound_by_us = containers.iter().any(|c| {
@@ -885,10 +891,37 @@ pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()>
                 ));
             }
             PortUse::Unbindable => {
-                return refuse(format!(
-                    "Port {port} cannot be bound yet, and no service answered on it: it was most likely used a moment ago by a service that has stopped. Rerun in about a minute. Nothing changed."
-                ));
+                waiting.get_or_insert(port);
             }
+        }
+    }
+    Ok(waiting)
+}
+
+pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()> {
+    let mut containers = check_resources(host, repo, env_file)?;
+    let deadline = host.now() + Duration::from_secs(65);
+    let mut waiting = waiting_port(host, &containers)?;
+    let Some(first) = waiting else {
+        return Ok(());
+    };
+    host.warn(&format!(
+        "Waiting for port {first} to become available (up to 65 seconds)."
+    ));
+    while let Some(port) = waiting {
+        let remaining = deadline.saturating_duration_since(host.now());
+        if remaining.is_zero() {
+            return refuse(format!(
+                "Port {port} cannot be bound yet, and no service answered on it. Rerun in about a minute. Nothing changed."
+            ));
+        }
+        host.sleep(remaining.min(Duration::from_secs(2)));
+        waiting = waiting_port(host, &containers)?;
+        if waiting.is_none() {
+            // Another install could have started during the wait. Refresh
+            // ownership before accepting the ports against that snapshot.
+            containers = check_resources(host, repo, env_file)?;
+            waiting = waiting_port(host, &containers)?;
         }
     }
     Ok(())
