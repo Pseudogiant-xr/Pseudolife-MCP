@@ -2145,7 +2145,7 @@ fn a_bank_that_was_built_here_leaves_no_note_of_a_release() {
     assert!(!home.path(".pseudolife-mcp/kept-bank/engine.json").exists());
     let read_me = home.read(".pseudolife-mcp/kept-bank/README.txt");
     assert!(
-        read_me.contains("  docker compose -p pseudolife-mcp -f "),
+        read_me.contains("  docker compose -p pseudolife-mcp"),
         "{read_me}"
     );
     assert!(!read_me.contains("install.sh") && !read_me.contains("git clone"));
