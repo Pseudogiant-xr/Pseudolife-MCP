@@ -724,10 +724,14 @@ fn ago(hours: u64) -> String {
 /// `doctor`'s line: `/health`'s `last_backup`, and the reason this computer
 /// knows when there is none lately.
 pub(in crate::cli) fn doctor_line(last_backup: Option<&Value>) -> String {
-    line(last_backup, load().as_ref())
+    line(last_backup, load().as_ref(), scheduler::standing)
 }
 
-fn line(last_backup: Option<&Value>, record: Option<&Record>) -> String {
+fn line(
+    last_backup: Option<&Value>,
+    record: Option<&Record>,
+    standing: impl FnOnce() -> Standing,
+) -> String {
     const LATE_HOURS: f64 = 48.0;
     let age = last_backup.and_then(|last| last["age_hours"].as_f64());
     let mut said = match age {
@@ -747,7 +751,7 @@ fn line(last_backup: Option<&Value>, record: Option<&Record>) -> String {
     };
     match record.wanted {
         Wanted::Off => said.push_str("; the daily job is switched off here"),
-        Wanted::On => match scheduler::standing() {
+        Wanted::On => match standing() {
             Standing::Active => {}
             Standing::Unseen => said.push_str(&format!("; the daily job: {UNSEEN}")),
             _ => said.push_str(&format!(
