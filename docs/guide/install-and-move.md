@@ -1121,11 +1121,12 @@ bank runs, one last backup of it is made first.
   or another timer. One that starts exactly what the setup wrote goes, also
   with another start time, because it could only fail without the program;
 - what you put at a place of your own: everything in the folder that
-  `PSEUDOLIFE_MCP_DATA_DIR` names (except the program and the client's
-  `extractor-settings` folder, if they are in it), every folder that holds
-  that one, a link in the place of a folder of Pseudolife's with what it
-  leads to, and a program that `PSEUDOLIFE_SHIM_RUNTIMES` and
-  `PSEUDOLIFE_SHIM_LAUNCHER` or a link put somewhere else;
+  `PSEUDOLIFE_MCP_DATA_DIR` names (except the program, the client's
+  `extractor-settings` folder, and your apps' entries and background jobs
+  for Pseudolife, if they are in it), a link in the place of a folder of
+  Pseudolife's with what it leads to, and a program that
+  `PSEUDOLIFE_SHIM_RUNTIMES` and `PSEUDOLIFE_SHIM_LAUNCHER` or a link put
+  somewhere else;
 - a plugin marketplace that you set to a branch or a repository of your own,
   with every file that came from it;
 - the copies of your settings that the installer made before it changed
@@ -1136,6 +1137,11 @@ bank runs, one last backup of it is made first.
 If no last backup can be made, because the bank does not run, the small
 container `pseudolife-mcp-keep-volumes` stays as well: it keeps `docker
 volume prune -a` from deleting your memory.
+
+If `PSEUDOLIFE_MCP_DATA_DIR` names a place in one of the program's own
+folders (`bin`, `runtimes`, `compose` or `extractor-settings`), the command
+changes nothing and names both. Move your backups to another place, set the
+variable to it, and run the command again.
 
 If the bank could not be opened again safely afterwards, for example
 because it still runs the retired Python server or its PostgreSQL has

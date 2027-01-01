@@ -1,9 +1,6 @@
 //! Pseudolife's own folder: logins, records and logs go; whatever holds
 //! memory, and whatever this list does not know, stays and is named.
-use super::apps::{
-    holds_data, link_to, near_data, not_through_links, remove_empty, remove_folder,
-    remove_program_folder,
-};
+use super::apps::{holds_data, link_to, near_data, not_through_links, remove_empty, remove_folder};
 use super::{Machine, Plan};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -171,7 +168,7 @@ fn found(machine: &Machine) -> Vec<(PathBuf, Item)> {
 
 /// The folder for caches, and where in it the extractors note the settings
 /// they run with.
-fn settings_notes() -> Option<(PathBuf, PathBuf)> {
+pub(super) fn settings_notes() -> Option<(PathBuf, PathBuf)> {
     // Windows itself answers with the signed-in user's folder, also where the
     // environment names another one, as it does in tests.
     let named = std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows));
@@ -217,20 +214,14 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, bank: bool, sta
     }
     let notes = settings_notes().and_then(|(cache, notes)| {
         let mut mine = not_through_links(machine, plan, GROUP, &cache, vec![notes]);
-        let notes = mine.pop()?;
-        if holds_data(&notes) {
-            let shown = machine.shown(&notes);
-            plan.stays(GROUP, format!("{shown} ({})", super::apps::NEAR_DATA));
-            return None;
-        }
-        Some((cache, notes))
+        Some((cache, mine.pop()?))
     });
     if let Some((cache, notes)) = notes {
         plan.step(
             GROUP,
             format!("records in {}", machine.shown(&notes)),
             move || {
-                remove_program_folder(&cache, &notes)?;
+                remove_folder(&cache, &notes)?;
                 if let Some(folder) = notes.parent() {
                     // It stays while anything else is in it.
                     remove_empty(&cache, folder);

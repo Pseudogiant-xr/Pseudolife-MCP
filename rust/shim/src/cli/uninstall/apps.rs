@@ -946,28 +946,40 @@ fn resolved(path: &Path) -> PathBuf {
     }
 }
 
-/// The folder that `PSEUDOLIFE_MCP_DATA_DIR` names, where that is another one
-/// than our own. Backups go there, also the last one that this run makes, so
-/// it counts before it is there, too.
-fn users_data() -> Option<PathBuf> {
-    std::env::var_os("PSEUDOLIFE_MCP_DATA_DIR").filter(|named| !named.is_empty())?;
-    let data = resolved(&crate::cli::update::data_dir());
-    (data != resolved(&crate::runtime::home().join(".pseudolife-mcp"))).then_some(data)
+/// The folder that `PSEUDOLIFE_MCP_DATA_DIR` names, or our own one, and the
+/// backups in it, each of which can be a link. The last backup of this run can
+/// make them, so they count before they are there, too.
+fn data() -> [PathBuf; 2] {
+    let data = crate::cli::update::data_dir();
+    [resolved(&data.join("backups")), resolved(&data)]
+}
+
+/// Whether the backups, or the folder they are in, are `folder` or in it.
+pub(super) fn in_folder(folder: &Path) -> bool {
+    let folder = resolved(folder);
+    data().iter().any(|data| data.starts_with(&folder))
+}
+
+/// Those of them that are not at their place in our own folder.
+fn users_data() -> impl Iterator<Item = PathBuf> {
+    let own = resolved(&crate::runtime::home()).join(".pseudolife-mcp");
+    data()
+        .into_iter()
+        .filter(move |data| *data != own && *data != own.join("backups"))
 }
 
 /// Whether the user's data folder is `folder` or lies in it. Such a folder is
 /// never removed.
 pub(super) fn holds_data(folder: &Path) -> bool {
-    users_data().is_some_and(|data| data.starts_with(resolved(folder)))
+    let folder = resolved(folder);
+    users_data().any(|data| data.starts_with(&folder))
 }
 
 /// The same, or `folder` lies in the user's data folder. Only the program and
 /// its notes are removed there.
 pub(super) fn near_data(folder: &Path) -> bool {
-    users_data().is_some_and(|data| {
-        let folder = resolved(folder);
-        data.starts_with(&folder) || folder.starts_with(&data)
-    })
+    let folder = resolved(folder);
+    users_data().any(|data| data.starts_with(&folder) || folder.starts_with(&data))
 }
 
 /// Why a folder stays for that.
@@ -1024,20 +1036,8 @@ pub(super) fn not_through_links(
 }
 
 /// Removes a folder or a file that is ours as a whole and lies below the
-/// folder `within`, never through a link, and never near the user's data.
+/// folder `within`, never through a link.
 pub(super) fn remove_folder(within: &Path, folder: &Path) -> Result<(), String> {
-    if near_data(folder) {
-        return Err(format!("{} stays: {NEAR_DATA}", folder.display()));
-    }
-    remove_program_folder(within, folder)
-}
-
-/// The same for a folder of the program, which can lie in the user's data
-/// folder, but not hold it.
-pub(super) fn remove_program_folder(within: &Path, folder: &Path) -> Result<(), String> {
-    if holds_data(folder) {
-        return Err(format!("{} stays: {NEAR_DATA}", folder.display()));
-    }
     let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
     if !folder.starts_with(within) || folder == within {
         return Err(format!(

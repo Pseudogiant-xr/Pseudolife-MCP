@@ -10,8 +10,7 @@
 //! so it moves into a folder of its own beside the others, and a small
 //! command removes that folder once nothing runs from it any more.
 use super::apps::{
-    NEAR_DATA, holds_data, link_to, near_data, remove_empty, remove_file, remove_folder,
-    remove_program_folder,
+    NEAR_DATA, in_folder, link_to, near_data, remove_empty, remove_file, remove_folder,
 };
 use super::{Machine, Plan};
 use crate::runtime::{self, BINARY, Layout};
@@ -51,6 +50,26 @@ pub(super) fn chosen_place(layout: &Layout) -> bool {
             })
 }
 
+/// Why nothing may go: the folder for backups lies in one that this command
+/// removes as a whole, on Windows also a moment after it ended.
+pub(super) fn holds_backups(machine: &Machine) -> Option<String> {
+    let layout = &machine.layout;
+    let notes = super::files::settings_notes();
+    let program = layout.root.parent().filter(|_| !chosen_place(layout));
+    let folders = program
+        .into_iter()
+        .flat_map(|base| ["bin", "runtimes", "compose"].map(|name| (base, base.join(name))))
+        .chain(notes.iter().map(|(cache, notes)| (&**cache, notes.clone())));
+    // What a link leads to stays.
+    let mut ours = folders.filter(|(within, folder)| link_to(within, folder).is_none());
+    let (_, folder) = ours.find(|(_, folder)| in_folder(folder))?;
+    Some(format!(
+        "your backups are kept in {}, which lies in {}, a folder of the program that is to go. Move them to another place first, set PSEUDOLIFE_MCP_DATA_DIR to that place, and run this again",
+        machine.data.display(),
+        folder.display()
+    ))
+}
+
 /// The program at a place that the user chose, when one is there.
 pub(super) fn kept(machine: &Machine) -> Option<String> {
     let layout = &machine.layout;
@@ -68,7 +87,7 @@ pub(super) fn kept(machine: &Machine) -> Option<String> {
 /// The versions' folders, and what an update left of one.
 fn versions(layout: &Layout) -> Vec<PathBuf> {
     let mut found = entries(&layout.root, version);
-    found.retain(|folder| link_to(&layout.root, folder).is_none() && !holds_data(folder));
+    found.retain(|folder| link_to(&layout.root, folder).is_none());
     found
 }
 
@@ -159,6 +178,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, stack: bool) {
     let base = layout.root.parent().unwrap_or(&layout.root);
     // Releases bring them, each in a folder of its own.
     let compose = base.join("compose");
+    // The variable can name the folder around it, which was the old lite bank's.
     let near = near_data(&compose);
     let goes = stack && compose.is_dir() && link_to(base, &compose).is_none() && !near;
     if goes {
@@ -179,16 +199,11 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, stack: bool) {
         };
         plan.stays(GROUP, format!("{} ({why})", machine.shown(&path)));
     }
-    for path in entries(&layout.root, |name| version(name) || aside(name)) {
-        if holds_data(&path) {
-            plan.stays(GROUP, format!("{} ({NEAR_DATA})", machine.shown(&path)));
-        }
-    }
     if !earlier(layout).is_empty() {
         plan.step(GROUP, "its earlier versions", move || {
             // What an earlier run moved out of the way can still be in use.
             for folder in entries(&layout.root, aside) {
-                let _ = remove_program_folder(&layout.root, &folder);
+                let _ = remove_folder(&layout.root, &folder);
             }
             earlier(layout)
                 .iter()
@@ -196,7 +211,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, stack: bool) {
         });
     }
     if (launcher && launcher_is_ours(layout))
-        || current(layout).is_some_and(|folder| !holds_data(&folder))
+        || current(layout).is_some()
         || !beside(layout).is_empty()
     {
         plan.step(
@@ -283,7 +298,7 @@ fn remove_version(layout: &Layout, folder: &Path) -> Result<(), String> {
         remove_program(layout, &program)?;
         crate::fault::point();
     }
-    remove_program_folder(&layout.root, folder)?;
+    remove_folder(&layout.root, folder)?;
     crate::fault::point();
     Ok(())
 }
@@ -345,7 +360,7 @@ pub(super) fn finish(machine: &Machine) -> Option<String> {
         return None;
     }
     for left in entries(&layout.root, |name| lock_file(name) || aside(name)) {
-        let _ = remove_program_folder(&layout.root, &left);
+        let _ = remove_folder(&layout.root, &left);
     }
     if let Some(base) = layout.root.parent()
         && let Some(data) = base.parent()
@@ -363,10 +378,8 @@ pub(super) fn finish(machine: &Machine) -> Option<String> {
             "Delete the folder {shown} yourself; it could not be removed."
         ));
     }
-    // That command looks at names only.
     #[cfg(windows)]
-    if !entries(&layout.root, aside).iter().any(|it| holds_data(it)) && later::start(layout).is_ok()
-    {
+    if later::start(layout).is_ok() {
         return Some(format!(
             "Windows removes the last files, in {shown}, a moment after this command ends. An app that still runs Pseudolife keeps its files there: close it, then delete that folder."
         ));

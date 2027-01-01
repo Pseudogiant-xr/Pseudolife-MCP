@@ -211,6 +211,21 @@ fn a_backup_from_before_the_bank_ran_again_counts_for_nothing() {
     }
 }
 
+/// The command quotes what it names, so the folder is looked for as quoted.
+#[test]
+fn a_command_mentions_a_folder_with_any_letter_in_it() {
+    for folder in [
+        "/home/a/.data",
+        "/home/O'Brien/it s",
+        "/home/O\u{2019}Brien/x",
+    ] {
+        let file = Path::new(folder).join("an engine.yml");
+        let command = format!("docker compose -f {} up -d", quote(&file));
+        assert!(mentions(&command, Path::new(folder)), "{command}");
+        assert!(!mentions(&command, Path::new("/home/b")), "{command}");
+    }
+}
+
 /// PowerShell reads four more letters as a quote.
 #[test]
 fn a_path_for_powershell_keeps_every_quote() {

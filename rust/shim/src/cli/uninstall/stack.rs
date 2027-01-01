@@ -746,6 +746,11 @@ fn quote(path: &Path) -> String {
     }
 }
 
+/// Whether a command that is printed names `folder` or something in it.
+fn mentions(command: &str, folder: &Path) -> bool {
+    command.contains(quote(folder).trim_matches('\''))
+}
+
 /// PowerShell ends a text in quotes at the typographic ones, too.
 fn for_powershell(text: &str) -> String {
     let mut word = String::from("'");
@@ -1457,8 +1462,9 @@ fn look<'a>(machine: &'a Machine, plan: &mut Plan<'a>, running: &[String]) -> Re
         );
     }
     // The command that starts the bank again can need them.
-    let data = machine.data.display().to_string();
-    Ok(!record.start.is_some_and(|start| start.contains(&data)))
+    Ok(!record
+        .start
+        .is_some_and(|start| mentions(&start, &machine.data)))
 }
 
 /// Somebody removed the bank's containers, and nothing wrote down what they

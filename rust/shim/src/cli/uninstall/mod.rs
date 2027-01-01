@@ -297,6 +297,9 @@ fn plan<'a>(machine: &'a Machine, options: &Options) -> Plan<'a> {
     } else if let Some(why) = bank.as_ref().and_then(Bank::refusal) {
         plan.refuse(why);
     }
+    if let Some(why) = program::holds_backups(machine) {
+        plan.refuse(why);
+    }
     let scripts = background::add(machine, &mut plan);
     codex::add(machine, &mut plan);
     apps::add(machine, &mut plan);
@@ -321,12 +324,12 @@ fn plan<'a>(machine: &'a Machine, options: &Options) -> Plan<'a> {
 /// Whether the bank's programs go, or went in a run before that was stopped.
 /// Only the record of that run says so: without one the bank can still run,
 /// in a Docker that this shell does not find.
-/// `stack`: nothing of it stays. That run can have stopped before the records
-/// of the accepted release went, too.
+/// `stack`: nothing of it stays but the container that keeps its volumes. That
+/// run can have stopped before the records of the accepted release went, too.
 fn bank_goes(plan: &Plan, bank: Option<&Bank>, recorded: bool, stack: bool) -> bool {
     let gone = match bank {
         None => true,
-        Some(Bank::Here(names)) => names.is_empty() && stack,
+        Some(Bank::Here(_)) => stack,
         Some(Bank::Silent(_) | Bank::Perhaps(_)) => false,
     };
     plan.steps.iter().any(|step| step.group == stack::GROUP) || (gone && recorded)
@@ -658,18 +661,16 @@ mod tests {
         assert!(!bank_goes(&nothing, None, false, true));
         let silent = Bank::Silent("no answer".into());
         assert!(!bank_goes(&nothing, Some(&silent), true, true));
-        assert!(!bank_goes(
-            &nothing,
-            Some(&Bank::Here(vec!["x".into()])),
-            true,
-            true
-        ));
+        let bank = Bank::Here(vec!["x".into()]);
+        assert!(!bank_goes(&nothing, Some(&bank), true, false));
         // A run that was stopped after the containers went.
         assert!(bank_goes(&nothing, None, true, true));
         // Stopped before the record of the accepted release went.
         let record = Bank::Here(Vec::new());
         assert!(bank_goes(&nothing, Some(&record), true, true));
         assert!(!bank_goes(&nothing, Some(&record), true, false));
+        // Only the container that keeps the volumes is left.
+        assert!(bank_goes(&nothing, Some(&bank), true, true));
         // `docker compose down` and no uninstall.
         assert!(!bank_goes(&nothing, Some(&record), false, true));
         let mut plan = Plan::default();

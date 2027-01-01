@@ -812,47 +812,30 @@ fn a_variable_that_names_the_programs_folder_leaves_the_bank_in_it() {
     assert_eq!(left, ["compose", "downloads", "embedded_pg"], "{text}");
     assert!(!home.path(".pseudolife-mcp").exists(), "{text}");
     assert!(text.contains("except for the program"), "{text}");
+    // Also when nothing else is in it.
+    for name in ["compose", "downloads", "embedded_pg"] {
+        std::fs::remove_dir_all(base.join(name)).unwrap();
+    }
+    home.install();
+    let (code, text) = home.run_with(Some(base), None, &["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(!layout.root.exists() && base.is_dir(), "{text}");
 }
 
 /// The variable can name a folder that this command otherwise removes, or one
 /// in it. The backups are there, so that folder stays whole and is named.
 #[test]
 fn a_folder_that_holds_the_users_data_stays() {
-    let notes = match () {
-        () if cfg!(windows) => "AppData/Local",
-        () if cfg!(target_os = "macos") => "Library/Caches",
-        () => ".cache",
-    };
-    let notes = format!("{notes}/pseudolife-mcp/extractor-settings");
-    let layout = |home: &Home| {
-        let layout = home.layout();
-        let base = layout.root.parent().unwrap().to_owned();
-        let version = |sequence| {
-            let mut all: Vec<_> = std::fs::read_dir(&layout.root)
-                .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .filter(|path| path.is_dir())
-                .collect();
-            all.sort();
-            all.swap_remove(sequence)
-        };
-        [base.join("compose"), version(0), version(1)]
-    };
     let places = [
         ".claude/plugins/cache/pseudolife-mcp",
         ".codex/plugins/cache/pseudolife-mcp",
         ".pseudolife-mcp/downloads",
-        &notes,
     ];
-    for at in 0..places.len() + 3 {
+    for place in places {
         for inside in ["", "mine"] {
             let home = Home::new();
             home.install();
-            let folder = if at < places.len() {
-                home.path(places[at])
-            } else {
-                layout(&home)[at - places.len()].clone()
-            };
+            let folder = home.path(place);
             let data = folder.join(inside);
             let kept = [data.join("backups/1.dump"), folder.join("beside/it")];
             for file in &kept {
@@ -882,6 +865,141 @@ fn a_folder_that_holds_the_users_data_stays() {
                 assert!(!first || stays.contains(&*last), "{last}: {text}");
             }
         }
+    }
+}
+
+/// The notes of the extractors, below the folder for caches.
+fn notes(home: &Home) -> PathBuf {
+    let cache = match () {
+        () if cfg!(windows) => "AppData/Local",
+        () if cfg!(target_os = "macos") => "Library/Caches",
+        () => ".cache",
+    };
+    home.path(cache).join("pseudolife-mcp/extractor-settings")
+}
+
+/// Every way of looking and removing says why, and changes nothing.
+fn stops_it_first(home: &Home, data: Option<&Path>, place: &str) {
+    let before = home.files();
+    let named = data.map_or_else(|| home.path(".pseudolife-mcp"), PathBuf::from);
+    let named = std::path::absolute(named).unwrap().display().to_string();
+    for arguments in [&["--dry-run"][..], &["--yes"], &["--yes", "--clients-only"]] {
+        let (code, text) = home.run_with(data, None, arguments);
+        assert_eq!(home.files(), before, "{place}: {text}");
+        assert_eq!(code, 2, "{place}: {text}");
+        assert!(
+            text.contains(&named) && text.contains("set PSEUDOLIFE_MCP_DATA_DIR to that place"),
+            "{place}: {text}"
+        );
+    }
+}
+
+/// The program's own folders go as a whole, on Windows a moment after the
+/// command. Where the backups are in one of them, nothing goes at all.
+#[test]
+fn backups_in_a_folder_of_the_program_stop_it_first() {
+    for place in [
+        "runtimes",
+        "runtimes/mine",
+        "runtimes/.removing-mine",
+        "runtimes/a version",
+        "runtimes/a version/mine",
+        "bin",
+        "bin/.native-launcher-mine",
+        "compose",
+        "compose/mine",
+        "notes",
+        "notes/mine",
+    ] {
+        let home = Home::new();
+        home.install();
+        let layout = home.layout();
+        let version = runtime::current_runtime(&layout).unwrap().path;
+        let data =
+            match place.strip_prefix("notes") {
+                Some(below) => notes(&home).join(below.trim_start_matches('/')),
+                None => layout.root.parent().unwrap().join(
+                    place.replace("a version", &version.file_name().unwrap().to_string_lossy()),
+                ),
+            };
+        // The last backup can be the one that makes the folder.
+        if !data.exists() {
+            stops_it_first(&home, Some(&data), place);
+        }
+        std::fs::create_dir_all(data.join("backups")).unwrap();
+        std::fs::write(data.join("backups/1.dump"), "mine").unwrap();
+        stops_it_first(&home, Some(&data), place);
+        if !matches!(place, "runtimes/mine" | "notes/mine") {
+            continue;
+        }
+        // The same folder by another name.
+        let link = home.path("a-link");
+        link_folder(&data, &link);
+        let mut named = vec![data.join(""), data.join("backups/.."), link];
+        if cfg!(windows) {
+            named.push(data.to_string_lossy().to_uppercase().into());
+        }
+        // Only the backups are there, by a link in the folder that is named.
+        let mine = home.path("mine");
+        link_folder(&data.join("backups"), &mine.join("backups"));
+        named.push(mine);
+        for data in &named {
+            stops_it_first(&home, Some(data), place);
+        }
+        // Nothing is named, and our own folder leads there.
+        let own = home.path(".pseudolife-mcp");
+        std::fs::rename(&own, home.path("away")).unwrap();
+        link_folder(&data, &own);
+        stops_it_first(&home, None, place);
+    }
+}
+
+/// Beside the program's folders, and where the program itself stays, the
+/// backups are in nobody's way.
+#[test]
+fn backups_beside_the_program_stop_nothing() {
+    for place in ["bin-mine", "runtimes2", "compose.mine", "mine"] {
+        let home = Home::new();
+        home.install();
+        let layout = home.layout();
+        let base = layout.root.parent().unwrap();
+        let backup = base.join(place).join("backups/1.dump");
+        std::fs::create_dir_all(backup.parent().unwrap()).unwrap();
+        std::fs::write(&backup, "mine").unwrap();
+        let (code, text) = home.run_with(Some(&base.join(place)), None, &["--yes"]);
+        assert_eq!(code, 0, "{place}: {text}");
+        assert!(backup.is_file(), "{place}: {text}");
+        assert!(
+            !layout.launcher.exists() && !text.contains("first, set"),
+            "{text}"
+        );
+        assert!(!layout.root.exists(), "{place}: {text}");
+    }
+    // The user chose the place of the program, or led one folder elsewhere.
+    for chosen in [true, false] {
+        let home = Home::new();
+        home.install();
+        let layout = home.layout();
+        std::fs::create_dir_all(home.path("mine")).unwrap();
+        let data = if chosen {
+            layout.root.join("mine")
+        } else {
+            let compose = layout.root.parent().unwrap().join("compose");
+            link_folder(&home.path("mine"), &compose);
+            compose
+        };
+        let backup = data.join("backups/1.dump");
+        std::fs::create_dir_all(backup.parent().unwrap()).unwrap();
+        std::fs::write(&backup, "mine").unwrap();
+        let place: [(&str, &Path); 3] = [
+            ("PSEUDOLIFE_MCP_DATA_DIR", &data),
+            ("PSEUDOLIFE_SHIM_RUNTIMES", &layout.root),
+            ("PSEUDOLIFE_SHIM_LAUNCHER", &layout.launcher),
+        ];
+        let (code, text) = home.run_in(&place[..if chosen { 3 } else { 1 }], None, &["--yes"]);
+        assert_eq!(code, 0, "{chosen}: {text}");
+        assert_eq!(layout.launcher.exists(), chosen, "{text}");
+        assert!(backup.is_file(), "{chosen}: {text}");
     }
 }
 
@@ -936,14 +1054,14 @@ fn the_home_folder_as_data_folder_keeps_every_other_folder() {
 #[test]
 fn a_last_backup_in_a_folder_of_ours_stays() {
     let home = Home::with_a_bank();
-    let compose = home.layout().root.parent().unwrap().join("compose");
-    std::fs::create_dir_all(compose.join("v0.34.0")).unwrap();
-    let backups = compose.join("new/backups");
+    let cache = home.path(".claude/plugins/cache/pseudolife-mcp");
+    assert!(cache.join("pseudolife-memory/x").is_file());
+    let backups = cache.join("new/backups");
     let (code, text) = home.run_with(backups.parent(), None, &["--yes"]);
     assert_eq!(code, 0, "{text}");
     assert!(home.things("c").is_empty(), "{text}");
     assert!(backups.join("last.dump").is_file(), "{text}");
-    assert!(compose.join("v0.34.0").is_dir(), "{text}");
+    assert!(cache.join("pseudolife-memory/x").is_file(), "{text}");
 }
 
 /// An update holds the lock in the folder that it works in, and the record
@@ -1628,7 +1746,9 @@ fn keeper(volumes: &[&str]) -> String {
         .iter()
         .map(|name| serde_json::json!({"Type": "volume", "Name": name, "Destination": format!("/{name}")}))
         .collect();
-    serde_json::json!({"Image": "pseudolife-pg:18", "Mounts": mounts}).to_string()
+    let labels = serde_json::json!({crate::cli::restore_cli::keeper::LABEL: "yes"});
+    serde_json::json!({"Image": "pseudolife-pg:18", "Mounts": mounts, "Config": {"Labels": labels}})
+        .to_string()
 }
 
 /// The image of the local extractor, as Compose names it.
@@ -1660,7 +1780,7 @@ case "$1 $2" in
     network=*) cat "$s/on-the-network" 2>/dev/null; for f in "$s"/c/*; do [ -e "$f" ] && echo "${f##*/}"; done ;;
     ancestor=*) grep -l "\"Image\":\"${4#ancestor=}\"" "$s"/[ckho]/* 2>/dev/null | sed 's|.*/||' ;;
     *) for f in "$s"/c/*; do [ -e "$f" ] && printf '%s\tpseudolife-mcp\t\n' "${f##*/}"; done
-       for f in "$s"/k/*; do [ -e "$f" ] && printf '%s\t\t\n' "${f##*/}"; done ;;
+       for f in "$s"/k/*; do [ -e "$f" ] && printf '%s\t\t\tkeeps\n' "${f##*/}"; done ;;
     esac; exit 0 ;;
   "rm --force") rm "$s/k/$3" ;;
   "inspect --type") shift 3; printf '['; c=; for n; do printf %s "$c"; cat "$s/c/$n" 2>/dev/null || cat "$s/k/$n" || exit 1; c=,; done; printf ']' ;;
@@ -2035,6 +2155,26 @@ fn a_run_that_stops_on_a_banks_computer_is_finished_by_the_next() {
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 0, "stop {stop}: {text}");
         home.keeps_its_memory(&format!("stop {stop}: {text}"));
+        let on = home.path("stand-in/things/linger").exists();
+        assert!(!on, "stop {stop}: jobs still run after logout: {text}");
+    });
+}
+
+/// The same where no last backup was made: the container that keeps the
+/// volumes stays, and is not the bank.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_that_stops_without_a_last_backup_is_finished_by_the_next() {
+    let prepare = |home: &Home| {
+        home.lingers(true);
+        home.write("stand-in/things/no-backup", "");
+    };
+    stopped_at_every_step(&["--yes"], prepare, |stop, home| {
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "stop {stop}: {text}");
+        assert!(home.things("c").is_empty(), "stop {stop}: {text}");
+        assert_eq!(home.things("v").len(), 5, "stop {stop}: {text}");
+        assert_eq!(home.things("k"), [KEEPER], "stop {stop}: {text}");
         let on = home.path("stand-in/things/linger").exists();
         assert!(!on, "stop {stop}: jobs still run after logout: {text}");
     });
@@ -2866,7 +3006,7 @@ fn clients_only_leaves_docker_alone_whatever_docker_says() {
     let (code, text) = home.run(&["--dry-run", "--clients-only"]);
     assert_eq!(code, 0, "{text}");
     assert!(
-        text.contains("the container(s) pseudolife-mcp-daemon, pseudolife-mcp-extractor, pseudolife-mcp-postgres, their"),
+        text.contains("the container(s) pseudolife-mcp-daemon, pseudolife-mcp-extractor, pseudolife-mcp-postgres, pseudolife-mcp-keep-volumes, their"),
         "{text}"
     );
     // The backup and the forward need the program that goes.
