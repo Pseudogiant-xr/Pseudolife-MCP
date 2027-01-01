@@ -696,7 +696,13 @@ impl Drop for UpdateLock {
     fn drop(&mut self) {
         if let Some((mut lock, pid)) = self.held.take() {
             let _ = fs::remove_file(&pid);
-            lock.release();
+            // A command that was cut off may still be at work: it keeps the
+            // lock, as after a kill.
+            if seams::cut_off() {
+                lock.leave_to_children();
+            } else {
+                lock.release();
+            }
         }
     }
 }
@@ -1155,8 +1161,34 @@ impl Update {
             self.o.handoff.from.as_deref(),
         )?);
         let result = self.update();
+        if result.is_ok() {
+            self.extractor_model();
+        }
         self.lock = None;
         result
+    }
+    /// The model of an extractor image that an older install built moves to
+    /// its Docker volume (`extractor_model`). It never fails the update.
+    pub(super) fn extractor_model(&mut self) {
+        let data = data_dir();
+        if self.o.clients_only
+            || !(super::extractor_model::cut_short(&data)
+                || super::extractor_model::old_image(self))
+        {
+            return;
+        }
+        // A run that found the daemon current has not looked at its project.
+        let project = self.maintainer_context.clone();
+        let Some((compose, env)) = project.or_else(|| self.current_compose()) else {
+            return;
+        };
+        let step = super::extractor_model::Move {
+            compose: &compose,
+            env: &env,
+            data: &data,
+            installer: false,
+        };
+        let _ = step.run(self);
     }
     pub fn update(&mut self) -> Result<()> {
         if self.o.checkout.is_none()
@@ -1290,7 +1322,11 @@ impl Update {
         if let Some(path) = self.o.handoff.report.clone() {
             // What the updater that handed this run its client steps reads
             // back as its own result (`clients::handoff::hand_off`).
-            let written = serde_json::to_vec(&self.report)
+            let mut report = serde_json::to_value(&self.report).unwrap_or_default();
+            if seams::cut_off() {
+                report[full_handoff::CUT_OFF] = json!(true);
+            }
+            let written = serde_json::to_vec(&report)
                 .ok()
                 .is_some_and(|bytes| fs::write(&path, bytes).is_ok());
             if !written {
@@ -1402,7 +1438,7 @@ impl Update {
         let args = self.maintainer_command(&exe, &container, false);
         let mut command = std::process::Command::new(&args[0]);
         command.args(&args[1..]);
-        if !command.status().is_ok_and(|status| status.success()) {
+        if !seams::run_attended(&mut command) {
             self.warn("pseudolife-mcp maintainer setup failed; the update itself succeeded");
         }
     }

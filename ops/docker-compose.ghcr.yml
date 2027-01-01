@@ -16,7 +16,8 @@
 # lays a file over this one that names the exact image it starts, so this line
 # starts nothing by itself.
 #
-# The extractor sidecar is not published; it builds locally.
+# The extractor sidecar runs llama.cpp's own published image, which the base
+# file names; its model is downloaded into a volume.
 services:
   pseudolife-pg:
     image: ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.35.0

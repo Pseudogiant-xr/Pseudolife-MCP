@@ -1,14 +1,108 @@
-# Optional CPU sidecar: requires a checkout and a local image build.
-# Add to docker-compose.stack.yml only when explicitly choosing the sidecar.
+# Optional local extractor on the CPU, for docker-compose.stack.yml: add this
+# file only when you choose it. The image is public and nothing is built. The
+# first start downloads the model (5.3 GB) into a Docker volume.
 # In the shared env file set PSEUDOLIFE_DREAM_BASE_URL=http://pseudolife-extractor:8081/v1
 # and PSEUDOLIFE_DREAM_MODEL=extractor. Keep EXTRACTOR_MODE=primary.
-# Build from this checkout; the extractor image is not published on GHCR.
+# The same service as in docker-compose.yml, which explains it.
 services:
   pseudolife-extractor:
-    build:
-      context: ..
-      dockerfile: ops/Dockerfile.extractor
-    image: pseudolife-extractor:gemma4-e4b
+    image: ghcr.io/ggml-org/llama.cpp:server-b12767@sha256:b24873ae66a4732e0b4b66dd7dc658066ccad6e8c63524278e92eebc767aacbe
+    init: true
+    environment:
+      PSEUDOLIFE_EXTRACTOR_MODEL_URL: ${PSEUDOLIFE_EXTRACTOR_MODEL_URL:-https://huggingface.co/Pseudogiant-xr/pseudolife-extractor-gemma-4-e4b/resolve/71a25593469b1cbd1aacf1a299df58b3b37c8946/pseudolife-extractor-e4b-v3-Q4_K_M.gguf}
+      PSEUDOLIFE_EXTRACTOR_MODEL_SHA256: ${PSEUDOLIFE_EXTRACTOR_MODEL_SHA256:-3d5930dd81308fadd4f461437d353abacce9c161d9e1dbb70d14c54c1e575980}
+    volumes:
+    - pseudolife_extractor_model:/extractor-model
+    entrypoint:
+    - /bin/sh
+    - -c
+    - |
+      set -eu
+      store=/extractor-model
+      own=/models/extractor.gguf
+      url=$$PSEUDOLIFE_EXTRACTOR_MODEL_URL
+      sha=$$PSEUDOLIFE_EXTRACTOR_MODEL_SHA256
+      model=$$store/$$sha.gguf
+      part=$$model.part
+      say() { echo "extractor model: $$*" >&2; }
+      bytes() { stat -c %s "$$1" 2>/dev/null || echo 0; }
+      gb() { echo "$$(($$1 / 100000000))" | sed 's/^.$$/0&/; s/.$$/.&/'; }
+      is_it() { echo "$$sha  $$1" | sha256sum -c --status; }
+      room_for() {
+        free=$$(($$(df -Pk "$$store" | sed -n '2s/^[^ ]*  *[0-9]*  *[0-9]*  *\([0-9]*\) .*/\1/p') * 1024))
+        [ "$$free" -ge "$$(($$1 + 2000000000))" ] && return
+        say "$$(gb "$$(($$1 + 2000000000))") GB of free disk are needed where Docker keeps its volumes, and $$(gb "$$free") GB are free"
+        exit 11
+      }
+      case "$$sha" in *[!0-9a-f]* | "") say "PSEUDOLIFE_EXTRACTOR_MODEL_SHA256 is not a SHA-256 in lower case"; exit 1 ;; esac
+      if [ -d "$$own" ]; then
+        say "$$own is a folder: the file that docker-compose.override.yml mounts there does not exist"
+        exit 1
+      fi
+      if [ "$${1:-}" != copy ] && [ -s "$$own" ] && [ ! -L "$$own" ]; then
+        [ "$${1:-}" != fetch ] || exit 0
+        exec /app/llama-server "$$@"
+      fi
+      exec 9>"$$store/lock"
+      flock 9
+      if [ "$${1:-}" = copy ]; then
+        has=$$(sha256sum "$$own" | cut -d' ' -f1)
+        if [ "$$has" != "$$sha" ]; then echo "$$has"; exit 10; fi
+        [ ! -f "$$model" ] || exit 0
+        # What a copy that was cut short left is not needed.
+        rm -f "$$part"
+        room_for "$$(bytes "$$own")"
+        cp "$$own" "$$part"
+      elif [ ! -f "$$model" ]; then
+        # The address can hold a key, so it is neither shown nor kept. What
+        # curl says can show it, so only its error number is repeated.
+        source=$$(echo "$$url $$sha" | sha256sum)
+        if [ "$${1:-}" != fetch ] && [ "$$(cat "$$store/refused" 2>/dev/null)" = "$$source" ]; then
+          say "the file at PSEUDOLIFE_EXTRACTOR_MODEL_URL does not have the SHA-256 $$sha, so it is not downloaded again. Correct PSEUDOLIFE_EXTRACTOR_MODEL_URL or PSEUDOLIFE_EXTRACTOR_MODEL_SHA256"
+          sleep 60
+          exit 1
+        fi
+        size=$$(curl -gfsIL --retry 3 "$$url" 2>/dev/null | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: *//p' | tail -1)
+        size=$${size:-0}
+        say "downloading $$(gb "$$size") GB, once: it stays in a Docker volume"
+        room_for "$$((size - $$(bytes "$$part")))"
+        curl -gfsL --retry 5 --retry-delay 5 -C - "$$url" -o "$$part" 2>/dev/null &
+        got=0
+        while kill -0 $$! 2>/dev/null; do
+          sleep 1
+          now=$$(bytes "$$part")
+          [ "$$((now - got))" -lt 500000000 ] || { got=$$now; say "$$(gb "$$now") GB of $$(gb "$$size") GB"; }
+        done
+        # A file that was complete already makes curl fail too.
+        failed=0
+        wait $$! || failed=$$?
+        if [ "$$failed" != 0 ] && { [ "$$size" = 0 ] || [ "$$(bytes "$$part")" != "$$size" ]; }; then
+          if [ "$$failed" = 33 ]; then
+            rm -f "$$part"
+            say "this server cannot go on with a download that stopped, so the next start begins it again"
+            exit 1
+          fi
+          say "the download stopped at $$(gb "$$(bytes "$$part")") GB (curl error $$failed), and goes on from there at the next start"
+          exit 1
+        fi
+      fi
+      if [ ! -f "$$model" ]; then
+        if ! is_it "$$part"; then
+          : >"$$part"
+          [ "$${1:-}" != copy ] || { say "the copy is damaged and was thrown away"; exit 1; }
+          echo "$$source" >"$$store/refused"
+          say "the file at PSEUDOLIFE_EXTRACTOR_MODEL_URL does not have the SHA-256 $$sha and was thrown away"
+          exit 1
+        fi
+        sync "$$part"
+        mv "$$part" "$$model"
+        say "ready"
+      fi
+      case "$${1:-}" in copy | fetch) exit 0 ;; esac
+      mkdir -p /models
+      ln -sfn "$$model" "$$own"
+      exec /app/llama-server "$$@" 9>&-
+    - extractor
     container_name: pseudolife-mcp-extractor
     restart: unless-stopped
     logging:
@@ -42,3 +136,5 @@ services:
     - '1'
     - --sleep-idle-seconds
     - ${PSEUDOLIFE_EXTRACTOR_SLEEP_IDLE_SECONDS:-300}
+volumes:
+  pseudolife_extractor_model: {}

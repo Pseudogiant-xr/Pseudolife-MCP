@@ -136,14 +136,14 @@
 # Extractor modes (spec: docs/superpowers/specs/
 # 2026-07-14-installer-extractor-choice-design.md; the modes and models:
 # docs/guide/dreaming.md, "Extractor modes and dreamer models"):
-#   claude-only      Claude CLI shim only — the ~11.8 GB sidecar image is never
-#                    built or pulled; dreams pause while the shim is down
+#   claude-only      Claude CLI shim only — the sidecar and its 5.3 GB model are
+#                    never downloaded; dreams pause while the shim is down
 #   claude-fallback  Claude CLI shim primary, sidecar as automatic fallback
 #                    (needs a logged-in Max-plan CLI)
-#   openai-only      Codex CLI (ChatGPT-plan) shim only — sidecar never built
+#   openai-only      Codex CLI (ChatGPT-plan) shim only — no sidecar
 #   openai-fallback  Codex CLI shim primary, sidecar as automatic fallback
 #   endpoint         any OpenAI-compatible server you name (--extractor-url,
-#                    --model) — sidecar never built
+#                    --model) — no sidecar
 #   endpoint-fallback  that server primary, sidecar as automatic fallback
 #   sidecar          bundled local CPU extractor only (stock default; no
 #                    plan or server needed)
@@ -449,7 +449,7 @@ if [ -n "$native_probe_setting" ]; then
         *) echo "PSEUDOLIFE_NATIVE_PROBE_SECONDS='$native_probe_setting' is not a whole number of seconds from 1 to 99999; the probe waits 30 s." >&2 ;;
     esac
 fi
-NATIVE_INSTALLER_PROTOCOL=11
+NATIVE_INSTALLER_PROTOCOL=12
 NATIVE_VERSION=""
 NATIVE_TARGET=""
 NATIVE_ARCHIVE=""
@@ -2026,13 +2026,13 @@ if [ -z "$EXTRACTOR" ] && [ -z "$CLIENT_ONLY" ]; then
         echo ""
         echo "Which dream extractor should consolidate memories?"
         # >>> extractor catalogue: mode menu >>>
-        echo "  1) claude-only       — lightest: Claude CLI shim only; sidecar never built (~11.8 GB lighter; needs logged-in Max-plan CLI; dreams pause when the shim is down)"
-        echo "  2) claude-fallback   — Claude CLI shim primary, sidecar auto-fallback (Max-plan CLI plus the ~11.8 GB image)"
-        echo "  3) sidecar           — bundled local CPU model (no Claude plan needed, works for everyone; ~11.8 GB image)"
+        echo "  1) claude-only       — lightest: Claude CLI shim only; no sidecar (6.5 GB lighter; needs logged-in Max-plan CLI; dreams pause when the shim is down)"
+        echo "  2) claude-fallback   — Claude CLI shim primary, sidecar auto-fallback (Max-plan CLI plus a 5.6 GB download)"
+        echo "  3) sidecar           — bundled local CPU model (no Claude plan needed, works for everyone; 6.5 GB)"
         echo "  4) openai-fallback   — Codex CLI (ChatGPT-plan) shim primary, sidecar auto-fallback (not yet measured on the extraction ladder — see docs/guide/dreaming.md)"
-        echo "  5) openai-only       — Codex CLI shim only; sidecar never built (not yet measured on the extraction ladder; dreams pause when the shim is down)"
-        echo "  6) endpoint          — any OpenAI-compatible server you name (LM Studio, Ollama, vLLM, a hosted API); sidecar never built"
-        echo "  7) endpoint-fallback — that server primary, sidecar auto-fallback (~11.8 GB image)"
+        echo "  5) openai-only       — Codex CLI shim only; no sidecar (not yet measured on the extraction ladder; dreams pause when the shim is down)"
+        echo "  6) endpoint          — any OpenAI-compatible server you name (LM Studio, Ollama, vLLM, a hosted API); no sidecar"
+        echo "  7) endpoint-fallback — that server primary, sidecar auto-fallback (6.5 GB)"
         while [ -z "$EXTRACTOR" ]; do
             printf "Choose 1-7 (Enter = 3, sidecar): "
             read -r choice
@@ -2170,12 +2170,9 @@ fi
 # user's own override changes the extractor, the need is said and the install
 # goes on.
 DISK_DAEMON_GB=6
-DISK_SIDECAR_GB=18
-# Docker 28 and older, and a host upgraded from them, keep an image once.
-DISK_SIDECAR_ONCE_GB=7
+DISK_SIDECAR_GB=7
 # What every install asks for: later steps refuse below 8 GiB.
 DISK_LEAST_GB=9
-EXTRACTOR_RECIPE=2
 docker_data_folder() {  # where this host's Docker keeps images; nothing when that is not here
     local name system root rest images address
     IFS='|' read -r name system root rest <<< "$disk_about"
@@ -2204,26 +2201,15 @@ docker_data_folder() {  # where this host's Docker keeps images; nothing when th
     [ "$(df -Pk "$images" 2>/dev/null | awk 'NR == 2 { print $1, $2 }')" = "$(df -Pk "$root" 2>/dev/null | awk 'NR == 2 { print $1, $2 }')" ] || return 0
     printf '%s\n' "$images"
 }
-# An extractor image of an older release works and is never built again here,
-# as in `pseudolife-mcp update`: stage 7 leaves its build out.
-DISK_KEEP_EXTRACTOR=""
 if [ -z "${CLIENT_ONLY:-}" ]; then
     disk_need=0
     disk_partly=""     # part of the need may be met already
-    disk_build=""      # the local extractor is still to be built
+    disk_model=""      # the local extractor's model is still to be downloaded
     disk_about="$(docker info --format '{{.Name}}|{{.OperatingSystem}}|{{.DockerRootDir}}|{{.DriverStatus}}' 2>/dev/null)" || disk_about=""
-    # containerd's store keeps an image packed and unpacked beside the build
-    # cache, so the model lies there three times.
-    disk_sidecar=$DISK_SIDECAR_ONCE_GB
-    case "$disk_about" in ""|*io.containerd.snapshotter*) disk_sidecar=$DISK_SIDECAR_GB ;; esac
     if ! docker container inspect pseudolife-mcp-daemon >/dev/null 2>&1; then
         disk_need=$DISK_DAEMON_GB
         # An install that broke off, or a stack taken down.
         if docker volume inspect pseudolife-mcp_pseudolife_rust_models >/dev/null 2>&1; then disk_partly=1; fi
-    elif [ "$disk_sidecar" = "$DISK_SIDECAR_GB" ]; then
-        # The build keeps what it took, and with this store it also replaces
-        # PostgreSQL's container, after a bank backup that asks for its own room.
-        disk_sidecar=$((disk_sidecar + DISK_LEAST_GB))
     fi
     if ! extractor_disables_sidecar; then
         if [ -f "$override_file" ] && grep -q pseudolife-extractor "$override_file"; then
@@ -2232,17 +2218,13 @@ if [ -z "${CLIENT_ONLY:-}" ]; then
                 *) disk_partly=1 ;;
             esac
         fi
-        if disk_labels="$(docker image inspect --format '{{json .Config.Labels}}' pseudolife-extractor:gemma4-e4b 2>/dev/null)"; then
-            case "$disk_labels" in
-                *"\"pseudolife.extractor.recipe\":\"$EXTRACTOR_RECIPE\""*) ;;  # this release's
-                *)
-                    DISK_KEEP_EXTRACTOR=1
-                    step "The local extractor stays as it is: the installer does not build an older release's image again." ;;
-            esac
-        else
-            disk_build=1
+        # The model is in its volume, or in an older release's image: stage 7
+        # copies it from there, and looks at the disk itself first.
+        if ! docker volume inspect pseudolife-mcp_pseudolife_extractor_model >/dev/null 2>&1 &&
+            ! docker image inspect pseudolife-extractor:gemma4-e4b >/dev/null 2>&1; then
+            disk_model=1
+            disk_need=$((disk_need + DISK_SIDECAR_GB))
         fi
-        [ -z "$disk_build" ] || disk_need=$((disk_need + disk_sidecar))
     fi
     if [ "$disk_need" -gt 0 ]; then
         disk_folder="$(docker_data_folder)"
@@ -2261,7 +2243,7 @@ if [ -z "${CLIENT_ONLY:-}" ]; then
             disk_left="Nothing was changed."
             [ -z "${NATIVE_STAGED:-}" ] || disk_left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
             disk_less=""
-            [ -z "$disk_build" ] || disk_less=", or rerun with a mode that runs no local model, which takes $DISK_LEAST_GB GB of free disk: --extractor claude-only, --extractor openai-only, or --extractor endpoint --extractor-url <url> --model <name>"
+            [ -z "$disk_model" ] || disk_less=", or rerun with a mode that runs no local model, which takes $DISK_LEAST_GB GB of free disk: --extractor claude-only, --extractor openai-only, or --extractor endpoint --extractor-url <url> --model <name>"
             echo "Extractor mode $EXTRACTOR needs about $disk_ask GB of free disk while it installs, and $disk_free GB are free in $disk_folder, where Docker keeps its data. Free up space there$disk_less. $disk_left" >&2
             exit 2
         fi
@@ -2655,8 +2637,8 @@ EOF
             echo "            profiles: [\"disabled\"]"
         fi
     fi
-    # Remove a leftover running extractor container (container only — it has
-    # no volumes; the image is kept for an easy switch back).
+    # Remove a leftover running extractor container (container only: its image
+    # and the volume with its model are kept for an easy switch back).
     extractor_owner="$(docker inspect -f '{{.Id}} {{index .Config.Labels "com.docker.compose.project"}}' pseudolife-mcp-extractor 2>/dev/null || true)"
     if [[ "$extractor_owner" =~ ^([a-f0-9]+)\ pseudolife-mcp$ ]]; then
         # Remove the verified ID, never a name another stack could acquire.
@@ -2683,7 +2665,21 @@ if [ -z "$CLIENT_ONLY" ]; then
     for engine_file in ${engine_files[@]+"${engine_files[@]}"}; do
         engine_state_args+=(--overlay "$engine_file")
     done
-    [ -z "${DISK_KEEP_EXTRACTOR:-}" ] || engine_state_args+=(--overlay "$repo/ops/docker-compose.keep-extractor.yml")
+    if ! extractor_disables_sidecar; then
+        # The local extractor's model comes into its Docker volume here: copied
+        # out of the image that an older release built, or downloaded. Exit 10
+        # says that the extractor stays on that image, 12 that it stays on one
+        # of your own; a refusal names its fix.
+        NATIVE_HOST_CHANGING=1
+        extractor_model=0
+        native_helper extractor-model --repo "$repo" --env-file "$env_file" --override "$override_file" ${engine_state_args[@]+"${engine_state_args[@]}"} || extractor_model=$?
+        case "$extractor_model" in
+            0) ;;
+            10) engine_state_args+=(--overlay "$repo/ops/docker-compose.keep-extractor.yml") ;;
+            12) engine_state_args+=(--overlay "$repo/ops/docker-compose.keep-extractor-build.yml") ;;
+            *) exit 1 ;;
+        esac
+    fi
     compose_snapshot_json="$(installer_state plan --snapshot --repo "$repo" --env-file "$env_file" --override "$override_file" ${engine_state_args[@]+"${engine_state_args[@]}"})" || exit 1
     compose_plan="$(printf '%s' "$compose_snapshot_json" | native_helper json-field action)"
     case "$compose_plan" in

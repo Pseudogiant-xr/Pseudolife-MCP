@@ -30,8 +30,9 @@
 //! may have been created, not started), and the installer records no
 //! success, so its next run checks again.
 use super::{engine::LOCAL_PG, state::compose_args};
+use crate::cli::extractor_model::{Move, Outcome};
 use crate::cli::update::{
-    DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, UpdateError,
+    DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, UpdateError, data_dir,
     engine::compose_config,
     images::PG_IMAGE,
     postgres::{CONFIG_HASH, PG_SERVICE, rollback_reference},
@@ -61,7 +62,7 @@ struct Args {
     overlays: Vec<PathBuf>,
 }
 
-fn parse(args: &[String]) -> std::result::Result<Args, String> {
+fn parse(args: &[String], planned: bool) -> std::result::Result<Args, String> {
     let mut parsed = Args::default();
     let (mut plan, mut repo, mut env_file, mut override_file) = (None, None, None, None);
     let mut items = args.iter();
@@ -71,7 +72,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             .ok_or_else(|| format!("{flag} needs a value"))?
             .clone();
         match flag.as_str() {
-            "--plan" => plan = Some(value),
+            "--plan" if planned => plan = Some(value),
             "--repo" => repo = Some(PathBuf::from(value)),
             "--env-file" => env_file = Some(PathBuf::from(value)),
             "--override" => override_file = Some(PathBuf::from(value)),
@@ -82,6 +83,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
     parsed.build = match plan.as_deref() {
         Some("build") => true,
         Some("start") => false,
+        None if !planned => false,
         _ => return Err("--plan must be start or build".into()),
     };
     parsed.repo = repo.ok_or("--repo is required")?;
@@ -94,7 +96,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
 /// stderr; an interrupt during the recreate exits 128 + its signal), 2 for a
 /// usage error.
 pub(super) fn run(args: &[String]) -> u8 {
-    let args = match parse(args) {
+    let args = match parse(args, true) {
         Ok(args) => args,
         Err(message) => {
             let _ = writeln!(io::stderr().lock(), "{message}\n{USAGE}");
@@ -135,6 +137,48 @@ pub(super) fn run(args: &[String]) -> u8 {
             } else {
                 1
             }
+        }
+    }
+}
+
+/// `pseudolife-mcp installer extractor-model --repo R --env-file F --override
+/// O [--overlay X]...`, before anything compares or starts the stack
+/// (`extractor_model`): exit 0 to start it as its files say, 10 to add
+/// ops/docker-compose.keep-extractor.yml, because the extractor stays on the
+/// image an older release built, 12 to add
+/// ops/docker-compose.keep-extractor-build.yml, because it stays on one that
+/// the user built, 1 with a refusal on stderr.
+pub(super) fn extractor_model(args: &[String]) -> u8 {
+    let args = match parse(args, false) {
+        Ok(args) => args,
+        Err(message) => {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "{message}\nusage: pseudolife-mcp installer extractor-model --repo REPO --env-file FILE --override FILE [--overlay FILE]..."
+            );
+            return 2;
+        }
+    };
+    let mut env: Environment = std::env::vars().collect();
+    provider_env::leave_to_file(std::slice::from_ref(&args.env_file), &mut env);
+    let step = Move {
+        compose: &compose_args(
+            &args.repo,
+            &args.env_file,
+            &args.override_file,
+            &args.overlays,
+        ),
+        env: &env,
+        data: &data_dir(),
+        installer: true,
+    };
+    match step.run(&mut Update::new(Options::default())) {
+        Ok(Outcome::Kept) => 10,
+        Ok(Outcome::KeptBuild) => 12,
+        Ok(_) => 0,
+        Err(message) => {
+            let _ = writeln!(io::stderr().lock(), "{message}");
+            1
         }
     }
 }
