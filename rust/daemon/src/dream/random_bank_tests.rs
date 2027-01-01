@@ -40,7 +40,7 @@ const LENGTH: usize = 24;
 /// next. The last exercises direct removals between two dreams and their undos.
 /// After a change to `generate` or to what the model expects, choose seeds that
 /// still do and meet no known fault.
-const SEEDS: [u64; 6] = [17, 201, 1001, 464, 796, 2_809_004];
+const SEEDS: [u64; 6] = [17, 201, 8007, 464, 796, 2_809_004];
 /// How long an ordinary run may take before it stops shortening a sequence.
 const SHRINK: Duration = Duration::from_secs(30);
 /// A step that takes longer waits for something that does not come.
