@@ -258,15 +258,25 @@ heavy-build-week case where nothing is old enough yet; when the remaining
 cache is genuinely pinned by live images it stalls, warns, and leaves the
 rest to the age pass on a later run.
 
-**Rollback images.** During a deploy, once it has tagged this deploy's
-rollback image and before it builds or recreates the daemon, the native
-updater (`pseudolife-mcp update`, which the checkout scripts run) retires
-its own rollback tags: of the tags it stamped for this Compose project (tags
-containing `-pre-update-pl-`, a hash of the project and a timestamp) it
-keeps the newest `--keep-rollbacks` (default 2), and never removes this
-deploy's rollback tag or an image a running container uses. It warns
-`rollback-tag retention skipped` and removes nothing when it cannot verify
-the project.
+**Rollback images.** The native updater (`pseudolife-mcp update`, which the
+checkout scripts run) retires its own rollback tags: of the tags it stamped
+for this Compose project (tags containing `-pre-update-pl-`, a hash of the
+project and a timestamp) it keeps the newest `--keep-rollbacks` (default 2),
+and never removes this deploy's rollback tag or an image a running container
+uses. A release-mode update does this once it has succeeded, so one that
+fails removes nothing. A deploy from a checkout does it after it has tagged
+this deploy's rollback image and before it builds. It warns `rollback-tag
+retention skipped` and removes nothing when it cannot verify the project.
+
+With the last rollback tag of a daemon image, a release-mode update also
+removes the release tag the image was pulled under
+(`pseudolife-daemon-rust:<version>`), because that tag alone would keep the
+image on the disk. It stays when any container, running or stopped, uses the
+image or when the image has another name (`latest`, a tag of yours). The
+release tag of an image whose rollback tag an update by 0.35.0 or earlier
+already removed stays too; `docker image ls
+ghcr.io/pseudogiant-xr/pseudolife-daemon-rust` lists them, and
+`docker image rm <tag>` removes one.
 
 Any other rollback tag (a legacy `-pre-` tag from the retired Python
 updater, or one with an operator suffix such as `-keep`) is never removed by

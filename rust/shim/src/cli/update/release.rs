@@ -1547,6 +1547,7 @@ impl Update {
             before_recreate,
             postgres_plan.as_ref(),
         )?;
+        self.daemon_retire();
         if let Some(plan) = &postgres_plan {
             self.postgres_retire(plan);
         }
@@ -2273,8 +2274,10 @@ impl Update {
                     go_back: interrupted::way_back(&self.rollback_lines, &backups),
                 }
             });
-        self.prune_rollbacks(PYTHON_IMAGE);
-        self.prune_rollbacks(RUST_IMAGE);
+        if !matches!(stage, ReleaseStage::Ordinary) {
+            self.prune_rollbacks(PYTHON_IMAGE);
+            self.prune_rollbacks(RUST_IMAGE);
+        }
         // After every refusal the daemon's rollback tag can raise (those say
         // nothing was deployed, which must stay true), before the daemon: the
         // new daemon starts against the PostgreSQL it will run with.
