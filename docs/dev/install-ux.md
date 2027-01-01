@@ -52,8 +52,8 @@ weight (disk, privacy, permissions) joins that list in both installers.
 it: 0 when everything is set up; 5 when it is set up and the list names what
 still needs the user, detected clients, hooks awaiting approval and optional
 steps the user asked for included;
-2 when it refused and changed nothing (a client download already made is kept,
-and the message says where); 1 when it failed after something may
+2 when it refused and changed nothing (a client download already made is kept
+in `~/.pseudolife-mcp/downloads`); 1 when it failed after something may
 have changed. What the user chose not to have is not on the list, nor is what
 this computer cannot do (client updates by schedule on a Mac), and what the
 installer cannot check itself stands above it and does not count. `needs_you` in

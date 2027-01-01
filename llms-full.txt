@@ -179,7 +179,7 @@ says the same:
 |---|---|
 | 0 | Everything is set up |
 | 5 | It is set up, and the list at the end says what still needs you |
-| 2 | Refused; nothing was changed. A client download already made is kept, and the message says where |
+| 2 | Refused; nothing was changed. A client download already made is kept in `~/.pseudolife-mcp/downloads` |
 | 1 | It failed after something may have changed, for example during a download; run it again after the fix that it names |
 
 **What it does not grant.** These options take documented defaults; they do
@@ -647,7 +647,8 @@ it: an app that could not be connected (named by you or detected), its plugin
 or hooks, Codex hooks that await approval, a model that the daemon cannot
 reach or that wants a key, an extractor shim that does not start by itself,
 and a step you asked for besides (`pseudolife-mcp expose tailscale`, the
-passkeys, `--test-login`, `--client-update-schedule`). What the installer
+passkeys, `--test-login`, `--client-update-schedule` except on a Mac, which
+has no scheduler for it). What the installer
 cannot check, such as the login in a registration of your own or the
 configuration that you paste into another app, stands above that list and does
 not change the exit status.
