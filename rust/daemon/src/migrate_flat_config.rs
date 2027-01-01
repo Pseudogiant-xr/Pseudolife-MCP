@@ -8,11 +8,8 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-/// The least capacity a migration records, and what `preset: flat` held up to
-/// 0.34. The record says how much the loaded layout must hold at least, so it
-/// stays below today's default on purpose: 0.34 refuses `preset: flat` beside
-/// a larger record, and an interrupted migration resumes only while its plan
-/// comes out the same.
+/// Existing records can date from the 5,250-note default. Older planners
+/// rendered that exact capacity as a preset and all others explicitly.
 const RECORDED_MIN: i64 = 5250;
 
 fn quote(value: &str) -> String {
@@ -134,8 +131,8 @@ pub(crate) fn plan(text: &str, entries: i64) -> Result<Value, String> {
         }
     })?.filter(|node| !matches!(node, Node::Null)).unwrap_or(Node::Map(vec![]));
     let empty = Node::Map(vec![]);
-    let mut root = mapping(&config, "config.yaml")?.to_vec();
-    let mut memory = mapping(get(&root, "memory").unwrap_or(&empty), "memory")?.to_vec();
+    let root = mapping(&config, "config.yaml")?.to_vec();
+    let memory = mapping(get(&root, "memory").unwrap_or(&empty), "memory")?.to_vec();
     let miras = mapping(get(&memory, "miras").unwrap_or(&empty), "memory.miras")?;
     let preset = string(get(miras, "preset"), "flat");
     if !matches!(
@@ -148,7 +145,7 @@ pub(crate) fn plan(text: &str, entries: i64) -> Result<Value, String> {
         );
     }
     let mut capacity = RECORDED_MIN;
-    let mut flat = preset == Some("flat");
+    let mut flat_capacity = (preset == Some("flat")).then_some(FLAT_MAX_ENTRIES as i64);
     if preset == Some("custom") {
         let Some(Node::Seq(bands)) = get(miras, "bands") else {
             return Err("memory.miras.bands must be a nonempty list for custom; restore a valid config and retry migrate-flat --apply".into());
@@ -174,15 +171,34 @@ pub(crate) fn plan(text: &str, entries: i64) -> Result<Value, String> {
             capacity = capacity
                 .checked_add(size)
                 .ok_or("aggregate band capacity exceeds a 64-bit integer; nothing changed")?;
-            flat = bands.len() == 1
+            if bands.len() == 1
                 && string(get(fields, "name"), "band") == Some("flat")
                 && policy == Some("balanced")
-                && size >= entries.max(RECORDED_MIN);
+            {
+                flat_capacity = Some(size);
+            }
         }
-    } else {
-        flat &= entries <= FLAT_MAX_ENTRIES as i64;
     }
-    capacity = capacity.max(entries).max(RECORDED_MIN);
+    let legacy = capacity.max(entries).max(RECORDED_MIN);
+    let capacity = legacy.max(FLAT_MAX_ENTRIES as i64);
+    let flat_preset = preset == Some("flat");
+    // Only a byte-for-byte match can authorize replacing a committed old
+    // target when resuming from its original config.
+    let legacy_sha256 = (legacy < capacity).then(|| {
+        format!(
+            "{:x}",
+            Sha256::digest(render(root.clone(), memory.clone(), legacy))
+        )
+    });
+    Ok(json!({
+        "yaml": render(root, memory, capacity), "capacity": capacity,
+        "flat": flat_capacity.is_some_and(|size| size >= entries),
+        "flat_capacity": flat_capacity, "flat_preset": flat_preset,
+        "legacy_sha256": legacy_sha256, "legacy_capacity": legacy,
+    }))
+}
+
+fn render(mut root: Vec<(Node, Node)>, mut memory: Vec<(Node, Node)>, capacity: i64) -> String {
     let target = if capacity == RECORDED_MIN {
         map(vec![("preset", Node::Str("flat".into()))])
     } else {
@@ -203,9 +219,7 @@ pub(crate) fn plan(text: &str, entries: i64) -> Result<Value, String> {
     };
     put(&mut memory, "miras", target);
     put(&mut root, "memory", Node::Map(memory));
-    Ok(
-        json!({"yaml": yaml_dump::safe_dump_pyyaml(&Node::Map(root)), "capacity": capacity, "flat": flat}),
-    )
+    yaml_dump::safe_dump_pyyaml(&Node::Map(root))
 }
 
 pub(crate) fn command(args: &[std::ffi::OsString]) -> i32 {
@@ -275,11 +289,11 @@ mod tests {
             6001,
         )
         .unwrap();
-        assert_eq!(result["capacity"], 6001);
+        assert_eq!(result["capacity"], 10_000);
         assert_eq!(result["flat"], false);
         let text = result["yaml"].as_str().unwrap();
         assert!(text.starts_with("enabled: true\n"));
-        assert!(text.contains("max_entries: 6001"));
+        assert!(text.contains("max_entries: 10000"));
         assert!(text.contains("retention_policy: balanced"));
     }
 
@@ -329,20 +343,48 @@ mod tests {
     }
 
     #[test]
-    fn an_interrupted_migration_resumes_with_the_plan_the_previous_release_recorded() {
-        // `finish_locked` plans the original again with the recorded capacity
-        // and needs the same config bytes and the same number.
+    fn retired_bands_get_an_explicit_limit_even_on_rollback() {
+        let sizes = [5250, 5251, 7000, 9999, 10_000, 10_001];
+        for total in sizes {
+            let other = total - 3000;
+            let config = format!(
+                "memory: {{miras: {{preset: custom, bands: [{{name: a, max_entries: 3000}}, {{name: b, max_entries: {other}}}]}}}}"
+            );
+            for entries in sizes {
+                let result = plan(&config, entries).unwrap();
+                let expected = total.max(entries).max(10_000);
+                let yaml = result["yaml"].as_str().unwrap();
+                assert_eq!(
+                    result["capacity"], expected,
+                    "{total} places, {entries} notes"
+                );
+                assert!(yaml.contains(&format!("max_entries: {expected}")));
+                assert!(starts(yaml, &result["capacity"], 5250));
+            }
+        }
+    }
+
+    #[test]
+    fn a_smaller_balanced_flat_band_keeps_its_limit() {
+        for entries in [0, 3000] {
+            let result = plan(&custom(3000), entries).unwrap();
+            assert_eq!(result["flat"], true);
+            assert_eq!(result["flat_capacity"], 3000);
+        }
+        assert_eq!(plan(&custom(3000), 3001).unwrap()["flat"], false);
+    }
+
+    #[test]
+    fn an_interrupted_migration_recognizes_the_previous_target_bytes() {
         let small = plan(CONTINUUM, 5250).unwrap();
-        assert_eq!(small["capacity"], 5250);
-        assert_eq!(small["yaml"], "memory:\n  miras:\n    preset: flat\n");
+        let old = "memory:\n  miras:\n    preset: flat\n";
+        assert_eq!(small["legacy_sha256"], format!("{:x}", Sha256::digest(old)));
         let large = plan(CONTINUUM, 6001).unwrap();
-        assert_eq!(large["capacity"], 6001);
-        assert!(
-            large["yaml"]
-                .as_str()
-                .unwrap()
-                .contains("max_entries: 6001")
-        );
+        let old = large["yaml"]
+            .as_str()
+            .unwrap()
+            .replace("max_entries: 10000", "max_entries: 6001");
+        assert_eq!(large["legacy_sha256"], format!("{:x}", Sha256::digest(old)));
     }
 
     #[test]
@@ -370,9 +412,11 @@ mod tests {
             0,
         )
         .unwrap();
-        assert_eq!(
-            result["yaml"],
-            "model: 1e5\nother: 0o17\nmemory:\n  miras:\n    preset: flat\n"
+        assert!(
+            result["yaml"]
+                .as_str()
+                .unwrap()
+                .starts_with("model: 1e5\nother: 0o17\nmemory:\n  miras:\n    preset: custom\n")
         );
         let node = Node::Str("1e5".into());
         assert_eq!(yaml_dump::safe_dump(&node), "'1e5'\n");
@@ -386,10 +430,9 @@ mod tests {
             0,
         )
         .unwrap();
-        assert_eq!(
-            result["yaml"],
-            "updates:\n  check_releases: true\nmemory:\n  miras:\n    preset: flat\n"
-        );
+        assert!(result["yaml"].as_str().unwrap().starts_with(
+            "updates:\n  check_releases: true\nmemory:\n  miras:\n    preset: custom\n"
+        ));
     }
 
     #[test]
@@ -399,9 +442,10 @@ mod tests {
             0,
         )
         .unwrap();
-        assert_eq!(
-            result["yaml"],
-            "'=': plain\nnamed: explicit\nmemory:\n  miras:\n    preset: flat\n"
+        assert!(
+            result["yaml"].as_str().unwrap().starts_with(
+                "'=': plain\nnamed: explicit\nmemory:\n  miras:\n    preset: custom\n"
+            )
         );
         assert!(plan("unused: =\n", 0).is_err());
     }
