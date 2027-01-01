@@ -32,7 +32,7 @@ case "${PSEUDOLIFE_SHIM_ENGINE:-}" in
     "")
         if [ "$(recorded_client_engine)" = python ]; then
             echo "This machine recorded a Python client choice in $CLIENT_ENGINE_RECORD; the Python client is retired. To move this machine to the native client, rerun with PSEUDOLIFE_SHIM_ENGINE=native (the record is removed then). Nothing was changed." >&2
-            exit 1
+            exit 2
         fi ;;
     python)
         echo "PSEUDOLIFE_SHIM_ENGINE=python is retired: the Python client gets no more releases, so this installer installs only the native client. Unset PSEUDOLIFE_SHIM_ENGINE (or set it to native) and rerun. Nothing was changed." >&2
@@ -44,7 +44,7 @@ esac
 native_installer="$(cd "$(dirname "$0")" && pwd)/install-native.sh"
 if [ ! -f "$native_installer" ]; then
     echo "This checkout has no $native_installer, which installs the native client (it predates the native installer): update the checkout (git pull) and rerun. Nothing was changed." >&2
-    exit 1
+    exit 2
 fi
 exec bash "$native_installer" "$@"
 # <<< client engine <<<

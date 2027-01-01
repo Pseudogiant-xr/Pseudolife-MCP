@@ -39,8 +39,8 @@ async fn entry(app: &crate::http::App, how: &str, attribute: &str, member: &str)
     assert!(got.get("error").is_none(), "{got}");
 }
 
-/// The note for each slot, saved in this order.
-const NOTES: [&str; 8] = [
+/// The note for each slot, saved in this order, and one that says nothing.
+const NOTES: [&str; 9] = [
     "The standup of the team starts at nine every morning.",
     "The room of the team is Everest on the third floor.",
     "The tools of the team include Jenkins for the builds.",
@@ -49,6 +49,7 @@ const NOTES: [&str; 8] = [
     "The lead of the team is Alex since the spring.",
     "The mascot of the team is an otter.",
     "The port of the team is 9090 behind the proxy.",
+    "The team had a good week.",
 ];
 
 /// What somebody does to the slots: each time the opposite of its note, but
@@ -78,7 +79,9 @@ fn claims() -> Vec<Cited> {
     ]
 }
 
-async fn after_a_dream(corrected_last: bool) -> (Arc<Ready>, i64) {
+/// A dream over the notes, with the corrections made after the first `before`
+/// of them. `named`: each claim names the note it is taken from.
+async fn after_a_dream(before: usize, named: bool) -> (crate::http::App, Arc<Ready>, i64) {
     let (svc, ready) = fixture_service().await;
     let app = app(&svc);
     for tool in ["Jenkins", "Forge"] {
@@ -88,25 +91,26 @@ async fn after_a_dream(corrected_last: bool) -> (Arc<Ready>, i64) {
     // Said before every note; the lead is said again below.
     fact(&app, "Team", "lead", "Kim", None).await;
     fact(&app, "Team", "port", "8080", Some("user")).await;
-    if !corrected_last {
-        corrections(&app).await;
-    }
-    for text in NOTES {
+    for (i, text) in NOTES.iter().enumerate() {
+        if i == before {
+            corrections(&app).await;
+        }
         note(&svc, &ready, text, "claude").await;
     }
-    if corrected_last {
+    if before == NOTES.len() {
         corrections(&app).await;
     }
-    let run = pass_over(&svc, &ready, &NOTES, &claims(), &[]).await;
-    (ready, run)
+    let mut claims = claims();
+    if !named {
+        claims.iter_mut().for_each(|(_, src)| *src = None);
+    }
+    let run = pass_over(&svc, &ready, &NOTES, &claims, &[]).await;
+    (app, ready, run)
 }
 
-#[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_correction_made_after_the_note_stays() {
-    let (ready, run) = after_a_dream(true).await;
-    let mut got = Vec::new();
-    for (attribute, left) in [
+/// The slots after a dream that none of the corrections let change anything.
+fn corrected() -> Vec<(&'static str, Vec<(String, String)>)> {
+    vec![
         ("standup", want(&[("ten", "current")])),
         ("room", want(&[("Denali", "current")])),
         ("tools", want(&[("Forge", "member")])),
@@ -115,13 +119,36 @@ async fn a_correction_made_after_the_note_stays() {
         ("lead", want(&[("Kim", "current")])),
         ("mascot", want(&[("otter", "current")])),
         ("port", want(&[("8080", "current"), ("9191", "contested")])),
-    ] {
-        let now = live(&ready, attribute).await;
+    ]
+}
+
+async fn hold(ready: &Ready, slots: Vec<(&str, Vec<(String, String)>)>, context: &str) {
+    let mut got = Vec::new();
+    for (attribute, left) in slots {
+        let now = live(ready, attribute).await;
         if now != left {
             got.push(format!("{attribute}: {now:?}, not {left:?}"));
         }
     }
-    assert!(got.is_empty(), "{got:#?}");
+    assert!(got.is_empty(), "{context}: {got:#?}");
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_correction_made_after_the_note_stays() {
+    stays(8, true).await;
+}
+
+/// The dream names no note for its claims, but each note it read is older.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_correction_made_after_every_note_stays() {
+    stays(9, false).await;
+}
+
+async fn stays(before: usize, named: bool) {
+    let (_, ready, run) = after_a_dream(before, named).await;
+    hold(&ready, corrected(), "").await;
     // An ignored claim leaves nothing to undo; the mascot's is a confirm.
     let journal = journal_rows(&ready, run).await;
     let journal: Vec<_> = journal
@@ -131,13 +158,95 @@ async fn a_correction_made_after_the_note_stays() {
     assert_eq!(journal, [("confirmed", Some("otter"))]);
 }
 
+/// A claim that names no note in a dream over one note is that note's, and a
+/// value nobody corrected gives way as before.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_claim_that_names_no_note_waits_for_no_other_reason() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    for text in [NOTES[0], NOTES[5]] {
+        note(&svc, &ready, text, "claude").await;
+    }
+    let alex = [said("Team", "lead", "Alex", 0.7, None)];
+    pass_over(&svc, &ready, &[NOTES[5]], &alex, &[]).await;
+    fact(&app, "Team", "standup", "ten", None).await;
+    for text in [NOTES[1], NOTES[8]] {
+        note(&svc, &ready, text, "claude").await;
+    }
+    let nine = [said("Team", "standup", "nine", 0.7, None)];
+    pass_over(&svc, &ready, &[NOTES[0]], &nine, &[]).await;
+    assert_eq!(live(&ready, "standup").await, want(&[("ten", "current")]));
+    let claims = [
+        said("Team", "lead", "Kim", 0.7, None),
+        said("Team", "room", "Everest", 0.7, None),
+    ];
+    pass_over(&svc, &ready, &[NOTES[1], NOTES[8]], &claims, &[]).await;
+    assert_eq!(live(&ready, "lead").await, want(&[("Kim", "current")]));
+    assert_eq!(live(&ready, "room").await, want(&[("Everest", "current")]));
+}
+
+/// The dream names no note for its claims, and the corrections were made
+/// between the oldest and the newest note it read. Each claim waits beside
+/// the correction; the entry that was added stays, and so does the question
+/// about the port, which was asked meanwhile. An undo takes the questions back.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_claim_that_names_no_note_waits_beside_a_later_correction() {
+    let (app, ready, run) = after_a_dream(8, false).await;
+    let mut slots = corrected();
+    for (attribute, value) in [
+        ("standup", "nine"),
+        ("room", "Everest"),
+        ("tools", "Jenkins"),
+        ("color", "green"),
+        ("lead", "Alex"),
+    ] {
+        let slot = slots.iter_mut().find(|(a, _)| *a == attribute).unwrap();
+        slot.1.push((value.into(), "contested".into()));
+        slot.1.sort();
+    }
+    hold(&ready, slots, "after the dream").await;
+    let rolled = rollback(&app, Some(json!(run))).await;
+    hold(&ready, corrected(), &rolled.to_string()).await;
+}
+
+/// The question about the last entry of a list that somebody emptied: an add
+/// brings it back as an entry and settles the question, as the guide says.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_entry_that_waits_comes_back_to_an_empty_list_as_an_entry() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    entry(&app, "memory_set_add", "tools", "Jenkins").await;
+    note(&svc, &ready, NOTES[2], "claude").await;
+    entry(&app, "memory_set_remove", "tools", "Jenkins").await;
+    note(&svc, &ready, NOTES[8], "claude").await;
+    let mut add = op("Team", "tools", "Jenkins", "add", 0);
+    add.1 = None;
+    pass_over(&svc, &ready, &[NOTES[2], NOTES[8]], &[add], &[]).await;
+    let waits = want(&[("Jenkins", "contested")]);
+    assert_eq!(live(&ready, "tools").await, waits);
+    entry(&app, "memory_set_add", "tools", "Jenkins").await;
+    assert_eq!(live(&ready, "tools").await, want(&[("Jenkins", "member")]));
+}
+
 /// The near miss: the notes are the newer word.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_note_newer_than_the_correction_still_updates_it() {
-    let (ready, _) = after_a_dream(false).await;
-    let mut got = Vec::new();
-    for (attribute, left) in [
+    updates(true).await;
+}
+
+/// The dream names no note for its claims, but each note it read is newer.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn notes_newer_than_the_correction_still_update_it() {
+    updates(false).await;
+}
+
+async fn updates(named: bool) {
+    let updated = vec![
         ("standup", want(&[("nine", "current")])),
         (
             "room",
@@ -150,19 +259,16 @@ async fn a_note_newer_than_the_correction_still_updates_it() {
         ("lead", want(&[("Alex", "contested"), ("Kim", "current")])),
         ("mascot", want(&[("otter", "member")])),
         ("port", want(&[("8080", "current"), ("9090", "contested")])),
-    ] {
-        let now = live(&ready, attribute).await;
-        if now != left {
-            got.push(format!("{attribute}: {now:?}, not {left:?}"));
-        }
-    }
-    assert!(got.is_empty(), "{got:#?}");
+    ];
+    let (_, ready, _) = after_a_dream(0, named).await;
+    hold(&ready, updated, "").await;
 }
 
 /// A low-trust value is parked, somebody corrects the fact, and a trusted
 /// note that says the parked value is read: it is promoted only if it was
-/// saved after the correction. Returns the slot after the dream.
-async fn a_promotion(corrected_last: bool) -> Vec<(String, String)> {
+/// saved after the correction. `named`: the claim names its note; otherwise it
+/// can also come from a note saved last. Returns the slot after the dream.
+async fn a_promotion(corrected_last: bool, named: bool) -> Vec<(String, String)> {
     let (svc, ready) = fixture_service_with(|c| c.dream.quarantine_low_trust = true).await;
     let app = app(&svc);
     let [(low, claude), _, (trusted, by_tool)] = GATE_NOTES;
@@ -177,7 +283,13 @@ async fn a_promotion(corrected_last: bool) -> Vec<(String, String)> {
     if corrected_last {
         fact(&app, "Team", "eviction", "ARC", None).await;
     }
-    pass_over(&svc, &ready, &[trusted], &parks, &[]).await;
+    if named {
+        pass_over(&svc, &ready, &[trusted], &parks, &[]).await;
+    } else {
+        note(&svc, &ready, NOTES[8], by_tool).await;
+        let claims = [said("Team", "eviction", "LRU", 0.7, None)];
+        pass_over(&svc, &ready, &[trusted, NOTES[8]], &claims, &[]).await;
+    }
     live(&ready, "eviction").await
 }
 
@@ -185,13 +297,20 @@ async fn a_promotion(corrected_last: bool) -> Vec<(String, String)> {
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn an_older_note_promotes_no_parked_value_over_a_correction() {
     let left = want(&[("ARC", "current"), ("LRU", "contested")]);
-    assert_eq!(a_promotion(true).await, left);
+    assert_eq!(a_promotion(true, true).await, left);
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_claim_that_names_no_note_promotes_no_parked_value_over_a_correction() {
+    let left = want(&[("ARC", "current"), ("LRU", "contested")]);
+    assert_eq!(a_promotion(true, false).await, left);
 }
 
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_newer_note_still_promotes_a_parked_value() {
-    assert_eq!(a_promotion(false).await, want(&[("LRU", "current")]));
+    assert_eq!(a_promotion(false, true).await, want(&[("LRU", "current")]));
 }
 
 /// An agent parks the value a low-trust note had parked, and a dream promotes

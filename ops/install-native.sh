@@ -12,7 +12,9 @@
 # extractor choice -> compose up -> client hooks -> standing instructions ->
 # MCP registration -> health. Re-running is safe; re-running with a different
 # --extractor is the supported way to switch modes.
-# Exit statuses: 0 completed, 1 operational failure, 2 usage or prerequisite refusal, 5 requested client or extractor setup incomplete.
+# Exit status: 0 everything is set up; 5 it is set up, and the list at the end
+# says what still needs you; 2 refused, nothing was changed; 1 it failed after
+# something may have changed: run it again after the fix that it names.
 #
 #   ops/install.sh                                  # interactive
 #   ops/install.sh --extractor sidecar --client codex
@@ -38,7 +40,10 @@
 # Other flags:
 #   --yes                         no prompts; take documented defaults (not broad consent)
 #   PSEUDOLIFE_UNATTENDED=1        the same explicit signal for agents under a pty
-#                                  (also enabled when stdin is not a terminal)
+#                                  (also enabled when stdin is not a terminal;
+#                                  a first install then needs --yes or
+#                                  --extractor, and prints the questions
+#                                  for the user without one)
 #   Omitted --client detects installed CLIs; omitted --extractor uses sidecar.
 #   --codex-hooks auto|manual|plugin|skip  hook owner (default: auto)
 #   --codex-hook-trust ask|yes|no     approve PseudoLife hooks and the memory_message
@@ -193,6 +198,11 @@ usage() {
 
 while [ $# -gt 0 ]; do
     EXPLICIT_ARGS="$EXPLICIT_ARGS $1"
+    if [ $# = 1 ]; then
+        case "$1" in --extractor|--extractor-url|--model|--client|--codex-hooks|--codex-hook-trust|--claude-plugin|--claude-legacy-hooks|--firewall-rule|--claude-md|--instructions|--agents-file|--shim-port|--transport|--daemon-url|--token-file|--engine|--pairing-code|--client-update-schedule)
+            echo "$1 needs a value. Nothing was changed." >&2; exit 2 ;;
+        esac
+    fi
     case "$1" in
         --extractor) EXTRACTOR="$2"; shift 2 ;;
         --extractor-url) EXTRACTOR_URL="$2"; shift 2 ;;
@@ -234,15 +244,21 @@ if [ -n "$NO_TOKEN" ] && [ -n "$NO_TOKEN_CLEARED" ]; then
 fi
 if [ -n "$TUNNEL" ]; then
     echo 'The tunnel was retired, so --tunnel does nothing. Nothing was changed. Rerun without --tunnel.' >&2
-    exit 1
+    exit 2
 fi
 # >>> unattended mode >>>
 # A pty cannot tell a person from an agent. Agents explicitly opt out of
-# questions with --yes or PSEUDOLIFE_UNATTENDED=1; redirected stdin also does.
+# questions with --yes or PSEUDOLIFE_UNATTENDED=1; redirected stdin also does,
+# but it chooses nothing: a first install then stops at "the user's answers".
 INSTALLER_UNATTENDED=""
+INSTALLER_UNASKED=""
 if [ -n "$YES" ] || [ "${PSEUDOLIFE_UNATTENDED:-}" = 1 ] || [ ! -t 0 ]; then
     INSTALLER_UNATTENDED=1
-    echo "Unattended install: no prompts; documented defaults apply (explicit flags override)."
+    if [ -z "$YES$EXTRACTOR$CLIENT_ONLY" ] && [ "${PSEUDOLIFE_UNATTENDED:-}" != 1 ]; then
+        INSTALLER_UNASKED=1
+    else
+        echo "Unattended install: no prompts; documented defaults apply (explicit flags override)."
+    fi
 fi
 # <<< unattended mode <<<
 echo "Native client install."
@@ -459,7 +475,10 @@ NATIVE_STAGED=""
 # then on an exit is told as a run that stopped part way, never "nothing
 # changed" (native_exit). NATIVE_INSTALLED_AT names the native client once
 # it is installed.
+# NATIVE_MAY_HAVE_CHANGED is set before a step that can change the host and
+# still fail without a word about it: such a failure is no refusal either.
 NATIVE_HOST_CHANGING=""
+NATIVE_MAY_HAVE_CHANGED=""
 NATIVE_INSTALLED_AT=""
 NATIVE_PART_WAY_SAID=""
 native_target() {  # echoes this host's release target triple, or nothing
@@ -663,11 +682,16 @@ native_unstage() {  # removes this run's staging directory
 native_exit() {  # the EXIT trap: the staged copy goes, and an exit after the first host change says so
     native_exit_status=$?
     native_unstage
+    # A failure before the first change is a refusal, whatever stopped it, and
+    # a refusal after one is a failure.
+    native_changed="$NATIVE_HOST_CHANGING${NATIVE_MAY_HAVE_CHANGED:-}"
+    case "$native_exit_status${native_changed:+:changed}" in 1) exit 2 ;; 2:changed) native_exit_status=1 ;; esac
     if [ "$native_exit_status" != 0 ] && [ -n "$NATIVE_HOST_CHANGING" ] && [ -z "$NATIVE_PART_WAY_SAID${NATIVE_RUN_DONE:-}" ]; then
         native_part="The install stopped part way: what the lines marked ==> above report stays as it is"
         [ -z "$NATIVE_INSTALLED_AT" ] || native_part="$native_part, the native client among it (installed at $NATIVE_INSTALLED_AT)"
         echo "$native_part. Rerun the installer to finish, once the cause this run reports is fixed." >&2
     fi
+    exit "$native_exit_status"
 }
 native_refuse() {  # $1 = cause, $2 = fix
     if [ -n "$NATIVE_HOST_CHANGING" ]; then
@@ -687,7 +711,7 @@ native_refuse() {  # $1 = cause, $2 = fix
         native_left=" Nothing else was changed: $native_kept in $native_dir is kept for a rerun (delete it to free the space)."
     fi
     echo "The native pseudolife-mcp client cannot be installed: $1. $2$native_left" >&2
-    exit 1
+    exit 2
 }
 # The one command that checks out the newest release tag, printed as the fix
 # when this checkout's release cannot serve this installer (issue #1994).
@@ -697,6 +721,8 @@ NATIVE_NEWEST_RELEASE="git fetch --tags origin && git checkout \"\$(git tag --li
 # runtime install itself refuses later, part way.
 NATIVE_TUNNEL_CAUSE="a tunnel is registered to start by itself through this machine's Python client, and the native client retired the tunnel command, so that registration would only fail"
 native_stage() {  # fetch, verify, extract and run the release binary; refuses on any failure
+    # The staged copy is only for this run; the verified download is kept.
+    trap native_exit EXIT
     # The release version is the native client crate's: `version` in the
     # [package] table of rust/shim/Cargo.toml (rust/ci/release_version.py),
     # a one-line basic or literal string; a leading byte-order mark is ignored.
@@ -797,8 +823,6 @@ native_stage() {  # fetch, verify, extract and run the release binary; refuses o
     esac
     [ -n "$native_stage_dir" ] ||
         native_refuse "no private staging directory could be made" "Free space in $native_stage_parent and rerun."
-    # The staged copy is only for this run; the verified download is kept.
-    trap native_exit EXIT
     # Git for Windows stopped shipping unzip in 2.56.1(2); Windows PowerShell
     # unpacks the archive there instead.
     native_unpacker=""
@@ -1023,12 +1047,71 @@ native_helper() {  # runs one installer step of this run's verified native clien
     "$NATIVE_STAGED" installer "$@"
 }
 # <<< native client <<<
+# >>> a bank on this computer >>>
+names_this_computer() {  # $1 = a daemon URL
+    printf '%s' "${1#*://}" |
+        grep -Eiq '^(([^]/:@[]*\.)?localhost|127(\.[0-9]{1,3}){3}|\[(0{0,4}:){2,7}0{0,3}1\]|\[::ffff:127(\.[0-9]{1,3}){3}\])([:/]|$)'
+}
+# Whether this run is about a bank on this computer, as far as the flags and
+# the environment say. Claude Code hands on the address that an earlier run
+# wrote into its settings, so that variable alone makes nothing a new install.
+bank_is_here() {
+    [ -z "${CLIENT_ONLY:-}" ] || return 1
+    [ -n "${DAEMON_URL:-}${PSEUDOLIFE_MCP_DAEMON_URL:-}" ] || return 0
+    names_this_computer "${DAEMON_URL:-$PSEUDOLIFE_MCP_DAEMON_URL}"
+}
+# <<< a bank on this computer <<<
+# >>> the user's answers >>>
+# No terminal to ask on, and no choice made: the defaults would decide about
+# many GB of disk and about where the user's notes go. Asked before anything is
+# downloaded. A rerun has its answers in the managed block of ops/.env, and so
+# has an install from before they were recorded there. An address of another
+# computer makes a client-only install; one of this computer does not.
+questions_for_the_user() {
+    local found="" agent
+    for agent in claude codex gemini; do
+        if command -v "$agent" >/dev/null 2>&1; then found="${found:+$found,}$agent"; fi
+    done
+    if [ -d "$HOME/.gemini/config" ] && [ "${TRANSPORT:-shim}" = shim ]; then found="${found:+$found,}antigravity"; fi
+    echo "Nothing was changed: there is no terminal to ask on, and neither --yes nor --extractor was given."
+    echo "If you are a coding agent, put these questions to the user, then run the installer with the answers."
+    echo ""
+    echo "  1. Where does the memory bank live?"
+    echo "     On this computer: no flag. It needs Docker; on Linux, members of the docker group can become root."
+    echo "     On another computer that already runs it: --client-only --daemon-url <url> --pairing-code <code>, and questions 3 and 4 only."
+    echo "  2. Which model reads the notes and turns them into facts?"
+    # >>> extractor catalogue: mode question >>>
+    echo "     --extractor sidecar: a local model on this computer. The notes stay here. Needs 13 GB of free disk, and 10 GB of memory for Docker."
+    echo "     --extractor claude-only: Claude, through this computer's Claude Code login (Max plan). The notes go to Anthropic. Needs 9 GB of free disk, and 4 GB of memory for Docker. No dreams while Claude does not answer."
+    echo "     --extractor claude-fallback: Claude as above, and the local model when Claude does not answer. Disk and memory as for sidecar."
+    echo "     --extractor openai-only: a GPT model, through this computer's Codex login (ChatGPT plan). The notes go to OpenAI. Needs 9 GB of free disk, and 4 GB of memory for Docker. No dreams while OpenAI does not answer."
+    echo "     --extractor openai-fallback: a GPT model as above, and the local model when OpenAI does not answer. Disk and memory as for sidecar."
+    echo "     --extractor endpoint --extractor-url <url> --model <name>: a model server you name (LM Studio, Ollama, vLLM, a hosted one). The notes go to that server. Needs 9 GB of free disk, and 4 GB of memory for Docker."
+    echo "     --extractor endpoint-fallback --extractor-url <url> --model <name>: that server, and the local model when it does not answer. Disk and memory as for sidecar."
+    # <<< extractor catalogue: mode question <<<
+    echo "  3. Which apps share the memory? --client <list>: claude, codex, gemini, claude-desktop, antigravity (found here: ${found:-none}), or generic: any other app, for which the installer prints a configuration to paste."
+    echo "  4. Only with codex: may Pseudolife's hooks run outside Codex's sandbox, and may Codex handle mail from other agents without asking?"
+    echo "     Yes: --codex-hook-trust yes. Later updates then approve the hooks of each release too."
+    echo "     No: --codex-hooks skip --instructions append. Codex then gets written instructions in ~/.codex/AGENTS.md, and so do Claude Code (~/.claude/CLAUDE.md) and Gemini CLI (~/.gemini/GEMINI.md) if you chose them."
+    echo ""
+    echo "For example: ops/install.sh --yes --client ${found:-generic} --extractor sidecar"
+    echo "If the user leaves all of it to the defaults: ops/install.sh --yes (the local model, every app found here, no Codex hooks)."
+}
+if [ -n "$INSTALLER_UNASKED" ]; then
+    if bank_is_here && ! { [ -f "$env_file" ] && grep -qF -- "$ENV_BEGIN" "$env_file"; }; then
+        questions_for_the_user
+        exit 2
+    fi
+    echo "Unattended install: no prompts; the recorded choices and documented defaults apply (explicit flags override)."
+fi
+# <<< the user's answers <<<
+
 # >>> native client stage >>>
 # Fetched and verified before anything here changes: a refusal leaves the
 # host as it was. A rerun reads its recorded choices through it, so it is
 # staged here; a first install stages it at stage 2, after its flags are
 # checked, so a mistyped flag is refused without a download.
-if [ -z "${CLIENT_ONLY:-}${DAEMON_URL:-}${PSEUDOLIFE_MCP_DAEMON_URL:-}" ] && [ -f "$env_file" ]; then
+if [ -f "$env_file" ] && bank_is_here; then
     native_stage
 fi
 # <<< native client stage <<<
@@ -1042,7 +1125,7 @@ RECORDED_INSTRUCTIONS_GENERIC=""
 restored_extractor=""
 restored_extractor_requested=""
 restored_client=""
-if [ -z "${CLIENT_ONLY:-}${DAEMON_URL:-}${PSEUDOLIFE_MCP_DAEMON_URL:-}" ] && [ -f "$env_file" ]; then
+if [ -f "$env_file" ] && bank_is_here; then
     recorded_choices="$(installer_state choices --env-file "$env_file")" || exit 2
     while IFS='=' read -r choice_key choice_value; do
         case "$choice_key" in
@@ -1268,12 +1351,14 @@ offer_shared_bank_expose() {
     ensure_shim
     if [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
         echo "WARNING: the pseudolife-mcp shim is unavailable (see above), so expose did not run: run pseudolife-mcp expose tailscale once it is installed." >&2
+        OPTIONAL_STEPS_OPEN="${OPTIONAL_STEPS_OPEN:-}Other computers cannot reach this bank yet. Run pseudolife-mcp expose tailscale once the client is installed."$'\n'
         return 0
     fi
     expose_rc=0
     "$SHIM_PATH" expose tailscale || expose_rc=$?
     if [ "$expose_rc" -ne 0 ]; then
         echo "WARNING: pseudolife-mcp expose tailscale exited $expose_rc (see its message above). The install itself is complete: run it again once that is fixed." >&2
+        OPTIONAL_STEPS_OPEN="${OPTIONAL_STEPS_OPEN:-}Other computers cannot reach this bank yet. Fix what pseudolife-mcp expose tailscale reported above and run it again."$'\n'
     fi
 }
 # <<< shared bank notes <<<
@@ -1307,6 +1392,7 @@ offer_maintainer_setup() {
     esac
     if [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
         echo "WARNING: the pseudolife-mcp shim is unavailable (see above), so the passkey setup did not run: run pseudolife-mcp maintainer setup once it is installed." >&2
+        OPTIONAL_STEPS_OPEN="${OPTIONAL_STEPS_OPEN:-}The passkeys are not set up. Run pseudolife-mcp maintainer setup in a terminal once the client is installed."$'\n'
         return 0
     fi
     setup_rc=0
@@ -1317,6 +1403,7 @@ offer_maintainer_setup() {
     fi
     if [ "$setup_rc" -ne 0 ]; then
         echo "WARNING: pseudolife-mcp maintainer setup exited $setup_rc (see its message above). The install itself is complete: run it again once that is fixed." >&2
+        OPTIONAL_STEPS_OPEN="${OPTIONAL_STEPS_OPEN:-}The passkeys are not set up. Fix what pseudolife-mcp maintainer setup reported above and run it again in a terminal."$'\n'
     fi
 }
 # <<< maintainer setup offer <<<
@@ -2104,6 +2191,7 @@ endpoint_preflight() {
     case "$endpoint_code" in
         2??) step "Extractor endpoint answered at $EXTRACTOR_URL/models." ;;
         401|403)
+            ENDPOINT_WANTS_KEY=1
             echo "WARNING: $EXTRACTOR_URL/models answered HTTP $endpoint_code: the server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env (outside the installer's managed block) before the first dream." >&2 ;;
         [1-5]??)
             echo "WARNING: $EXTRACTOR_URL/models answered HTTP $endpoint_code. The server is reachable; if dreams fail, check that the URL is its OpenAI-compatible base (usually ending in /v1)." >&2 ;;
@@ -2429,7 +2517,9 @@ if [ -z "$CLIENT_ONLY" ]; then
         exit 2
     fi
     # An unavailable Rust image or models refuse here with the helper's own
-    # cause and fix; nothing falls back to Python.
+    # cause and fix; nothing falls back to Python. By then the image, the model
+    # volume or a part of the models can be there.
+    NATIVE_MAY_HAVE_CHANGED=1
     engine_out="$(engine_helper prepare --repo "$repo" --engine "$COMPOSE_ENGINE")" || exit 1
     while IFS= read -r engine_file; do
         [ -z "$engine_file" ] || engine_files+=("$engine_file")
@@ -2596,7 +2686,7 @@ fi
 # predicted (a mint can still fail).
 if [ "${COMPOSE_ENGINE:-}" = rust ] && [ "$TOKEN_STATE" != minted ] && [ "$TOKEN_STATE" != present ]; then
     echo "The Rust daemon needs its bearer token, and this install has none ($TOKEN_STATE): set PSEUDOLIFE_MCP_TOKEN in ops/.env, or rerun with --no-token=0 --transport shim so the installer mints one. Nothing was started; any Rust image and models already downloaded stay for the rerun." >&2
-    exit 2
+    exit 1
 fi
 # <<< engine token <<<
 
@@ -3742,6 +3832,12 @@ for selected_client in $CLIENTS; do
             step "Google Antigravity: $(printf '%s' "$ag_report" | native_helper json-field status)"
         else
             ag_why=$(printf '%s' "$ag_report" | native_helper json-field recovery) || ag_why=""
+            case "$ag_why" in "Custom entry preserved. Nothing to do if "*)
+                # An entry of the user's own, which may well work.
+                ANTIGRAVITY_NOTE="$ag_why"
+                echo "WARNING: Google Antigravity: $ag_why" >&2
+                continue ;;
+            esac
             warn_client_failure antigravity "${ag_why:-The native client stopped before it could report. Check ~/.gemini/config/mcp_config.json, then rerun.}"
         fi
         continue
@@ -4354,6 +4450,7 @@ esac
 # daemon is up, the endpoint is asked from inside its container, the only
 # place the answer means anything.
 ENDPOINT_CONTAINER=""
+ENDPOINT_FIX=""
 container_http_probe() {  # status 0 when the daemon's container gets any HTTP answer from $1/models
     case "${COMPOSE_ENGINE:-python}" in
         python)
@@ -4380,6 +4477,7 @@ endpoint_container_probe() {
         step "The daemon's container reaches the extractor endpoint at $probe_url."
     else
         ENDPOINT_CONTAINER=unreachable
+        ENDPOINT_FIX="Make the server listen where the container can reach it, not only on 127.0.0.1; the warning above says how."
         if [ "$EXTRACTOR" = endpoint-fallback ]; then endpoint_until="dreams fall back to the sidecar"
         else endpoint_until="dreams pause"; fi
         echo "WARNING: the daemon's container cannot reach the extractor endpoint at $probe_url/models. A server on this machine must listen where the container can reach it, not only on 127.0.0.1: OLLAMA_HOST=0.0.0.0 (or the docker bridge address) for Ollama, llama-server --host <bridge address>, LM Studio's \"Serve on Local Network\". Restart the server so; the daemon retries every sweep, and until then $endpoint_until." >&2
@@ -4467,12 +4565,14 @@ shim_container_probe() {
     ENDPOINT_CONTAINER=unreachable
     case "$EXTRACTOR" in *-fallback) shim_until="dreams fall back to the sidecar" ;; *) shim_until="dreams pause" ;; esac
     bridge="$(docker_bridge_address)"; bridge="${bridge:-172.17.0.1}"
+    ENDPOINT_FIX="Check the shim: systemctl --user status $shim_unit."
     # Any HTTP answer counts, without -f: a shim whose CLI is signed out
     # serves /health as 503 but is up, and the firewall is still the cause.
     if ! curl --noproxy '*' -sS --max-time 5 -o /dev/null "http://$bridge:$SHIM_PORT/health" >/dev/null 2>&1; then
         echo "WARNING: the $shim_name is not answering at $bridge:$SHIM_PORT, so the daemon's container cannot reach it either. Check it: systemctl --user status $shim_unit (log: journalctl --user -u $shim_unit). The daemon retries every sweep, and until then $shim_until." >&2
         return 0
     fi
+    ENDPOINT_FIX="Allow traffic from the docker networks to $bridge port $SHIM_PORT/tcp in this host's firewall; the warning above says more."
     if ! ufw_drops_input; then
         echo "WARNING: the $shim_name answers on this host at $bridge:$SHIM_PORT, but the daemon's container cannot reach it: a host firewall (nftables, firewalld or iptables rules) drops traffic from the docker networks to $bridge port $SHIM_PORT/tcp. Allow it; the daemon retries every sweep, and until then $shim_until." >&2
         return 0
@@ -4483,6 +4583,7 @@ shim_container_probe() {
         return 0
     fi
     echo "WARNING: the $shim_name answers on this host at $bridge:$SHIM_PORT, but the daemon's container cannot reach it; ufw is enabled with a dropping input policy, the likely cause. This rule lets only the daemon's network through, to that one port: sudo ufw allow from $subnet to $bridge port $SHIM_PORT proto tcp comment 'pseudolife dream shim'. If a later docker compose down gives the network another subnet, the installer's next run names the new rule." >&2
+    ENDPOINT_FIX="Allow it in the firewall: sudo ufw allow from $subnet to $bridge port $SHIM_PORT proto tcp comment 'pseudolife dream shim'."
     if firewall_rule_wanted; then
         # Without a terminal on both sides sudo must not ask for a password
         # (it could still prompt on /dev/tty and wait): -n fails instead.
@@ -4494,6 +4595,7 @@ shim_container_probe() {
                 step "Added the ufw rule: the daemon's container now reaches the $shim_name at $probe_url."
                 return 0
             fi
+            ENDPOINT_FIX="Another firewall rule may drop it: sudo ufw status numbered."
             echo "WARNING: the ufw rule was added, but the daemon's container still cannot reach the $shim_name: another firewall rule may drop it (sudo ufw status numbered)." >&2
         else
             echo "WARNING: the ufw rule was not added (see above): run the command above yourself." >&2
@@ -4524,11 +4626,13 @@ setup_test_login() {
     ensure_shim
     if [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
         echo "WARNING: the native client is unavailable (see above), so the test suite's Postgres login was not set up. Later: pseudolife-mcp test-login create" >&2
+        OPTIONAL_STEPS_OPEN="${OPTIONAL_STEPS_OPEN:-}The test suite's Postgres login was not set up. Run pseudolife-mcp test-login create once the client is installed."$'\n'
         return 0
     fi
     step "Setting up the test suite's Postgres login (it cannot open the bank)..."
     if ! "$SHIM_PATH" test-login create </dev/null; then
         echo "WARNING: the test suite's Postgres login was not set up (see above); the install is unaffected. Re-run later: $SHIM_PATH test-login create" >&2
+        OPTIONAL_STEPS_OPEN="${OPTIONAL_STEPS_OPEN:-}The test suite's Postgres login was not set up. Fix what is reported above and run $SHIM_PATH test-login create."$'\n'
     fi
     return 0
 }
@@ -4567,6 +4671,10 @@ remove_shim_unit() {  # $1 = unit, $2 = the shim family it runs
 [ -n "${claude_shim_mode:-}" ] || [ -n "$CLIENT_ONLY" ] || remove_shim_unit pseudolife-sonnet-shim.service Claude
 shim_autostart_family=""
 EXTRACTOR_AUTOSTART_WARNING=""
+EXTRACTOR_AUTOSTART_NOTE=""
+shim_answers() {  # any HTTP answer, also of a shim whose CLI is signed out; $1 = -f: only one that can work
+    curl -sS ${1:+"$1"} --noproxy '*' --max-time 3 -o /dev/null "http://127.0.0.1:$SHIM_PORT/health" >/dev/null 2>&1
+}
 if [ -n "${claude_shim_mode:-}" ]; then shim_autostart_family=claude
 elif [ -n "${codex_shim_mode:-}" ]; then shim_autostart_family=codex; fi
 if [ -n "$shim_autostart_family" ]; then
@@ -4577,6 +4685,11 @@ if [ -n "$shim_autostart_family" ]; then
         printf -v manual_shim '%q ' "${SHIM_PATH:-pseudolife-mcp}" extractor-shim "$shim_autostart_family" \
             --repo "$repo" --port "$SHIM_PORT" --model "$MODEL"
         EXTRACTOR_AUTOSTART_WARNING="Native shim autostart is unavailable on macOS. Start the shim by hand with ${manual_shim% }, or rerun the installer with --extractor sidecar."
+        # Started by hand already, it needs that again only after a restart.
+        if shim_answers -f; then EXTRACTOR_AUTOSTART_NOTE=1
+        elif shim_answers; then
+            EXTRACTOR_AUTOSTART_WARNING="The model that reads the notes ($EXTRACTOR): its shim runs, but says that it cannot work yet, usually because its app is signed out. The reason: curl http://127.0.0.1:$SHIM_PORT/health"
+        fi
         printf 'WARNING: %s\n' "$EXTRACTOR_AUTOSTART_WARNING" >&2
     elif [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
         echo "WARNING: shim autostart was not registered: the native client is unavailable (see above)" >&2
@@ -4590,7 +4703,8 @@ if [ -n "$shim_autostart_family" ]; then
         autostart_code=$?
         if [ "$autostart_code" -eq 3 ]; then
             # The Windows registrar has already printed the task and its repair.
-            if [ -n "${extractor_requested:-}" ] && [ -z "${restored_extractor:-}" ]; then
+            # A rerun has nothing to add while that task's shim answers.
+            if { [ -n "${extractor_requested:-}" ] && [ -z "${restored_extractor:-}" ]; } || ! shim_answers; then
                 EXTRACTOR_AUTOSTART_FAILURE="An existing Windows scheduled task was left unchanged because it was registered from an elevated shell, belongs to another account, or its run-as account could not be verified. Ask the task owner or a Windows administrator to remove it before rerunning the installer with the same extractor mode."
             fi
         else
@@ -4935,7 +5049,7 @@ client_schedule_existing() {
         "$CLIENT_SCHEDULE_WHERE" 2>/dev/null | head -n 1 || true)"
     return 0
 }
-offer_client_update_schedule() {
+client_update_schedule_step() {
     sched_mode="$(printf '%s' "${CLIENT_UPDATE_SCHEDULE:-ask}" | tr '[:upper:]' '[:lower:]')"
     sched_url="${CLIENT_DAEMON_URL%/}"
     case "$sched_mode" in
@@ -4956,6 +5070,8 @@ offer_client_update_schedule() {
             echo "Automatic client updates: not offered from Git Bash; ops\\install.ps1 offers them on Windows, or $sched_cmd sets them up."
             return 0 ;;
         *)
+            # No scheduler that the client knows, a Mac's case: nothing the user could finish.
+            CLIENT_SCHEDULE_STATE=unavailable
             if [ "$sched_mode" != ask ]; then
                 echo "Automatic client updates: --client-update-schedule $sched_mode does nothing here, since the daily job needs systemd (Linux) or Task Scheduler (Windows); run $upd_cmd update --clients-only after the daemon upgrades." >&2
             fi
@@ -5035,6 +5151,11 @@ offer_client_update_schedule() {
     fi
     CLIENT_SCHEDULE_STATE=scheduled
 }
+offer_client_update_schedule() {
+    client_update_schedule_step
+    # Asked for on the command line, it is an open point when it did not happen.
+    case "$sched_mode:$CLIENT_SCHEDULE_STATE" in ask:*|no:*|*:scheduled|*:elsewhere|*:unavailable) ;; *) CLIENT_SCHEDULE_STATE=failed ;; esac
+}
 # <<< client update schedule offer <<<
 if [ -n "$CLIENT_ONLY" ]; then offer_client_update_schedule; fi
 print_update_line
@@ -5043,9 +5164,9 @@ codex_hook_completion_reason() {
     case "${HOOK_CODEX:-}" in
         pending)
             if [[ "${CODEX_HOOK_RECOVERY:-}" == "PseudoLife hooks await approval."* ]]; then
-                echo "Hooks await approval. Open /hooks in the Codex CLI or Settings > Hooks in the Codex app. Review and trust the Pseudolife handlers, then start a new session."
+                echo "Hooks await approval, so Codex sessions start without a memory briefing. The user decides: open /hooks in the Codex CLI or Settings > Hooks in the Codex app, review and trust the Pseudolife handlers, then start a new session."
             else
-                echo "Hooks are not installed. Rerun the installer with --codex-hook-trust yes."
+                echo "Hooks are not installed, so Codex sessions start without a memory briefing. The user decides: rerun the installer with --codex-hook-trust yes, which installs them, lets them run outside Codex's sandbox, now and after each update, and lets Codex handle mail from other agents without asking; or with --codex-hooks skip, and Codex goes without them."
             fi ;;
         unavailable)
             case "${CODEX_HOOK_RECOVERY:-}" in
@@ -5055,16 +5176,20 @@ codex_hook_completion_reason() {
             esac ;;
     esac
 }
+# What the installer cannot see for itself: said, but not counted as open.
+client_setup_notes() {
+    if [ -n "${HTTP_CREDENTIAL_WARNINGS:-}" ]; then printf '%s\n' "$HTTP_CREDENTIAL_WARNINGS"; fi
+    if [ -n "${ANTIGRAVITY_NOTE:-}" ]; then printf 'Google Antigravity: %s\n' "$ANTIGRAVITY_NOTE"; fi
+    case " ${CLIENTS:-} " in *" generic "*) echo "Any other app (generic): it reaches the memory once the configuration printed above is in its settings." ;; esac
+    if [ -n "${EXTRACTOR_AUTOSTART_NOTE:-}" ]; then printf 'The extractor shim runs now. After a restart of this computer: %s\n' "$EXTRACTOR_AUTOSTART_WARNING"; fi
+}
+dream_key_given() {  # in the environment or in ops/.env, in each form that Compose reads
+    [ -z "${PSEUDOLIFE_DREAM_API_KEY:-}" ] || return 0
+    grep -Eq "^[[:space:]]*(export[[:space:]]+)?PSEUDOLIFE_DREAM_API_KEY[[:space:]]*[=:][[:space:]]*[\"']?[^\"'#[:space:]]" "$env_file" 2>/dev/null
+}
 client_setup_warnings() {
     local state
-    if [ -n "${HTTP_CREDENTIAL_WARNINGS:-}" ]; then printf '%s\n' "$HTTP_CREDENTIAL_WARNINGS"; fi
     if [ "${LEGACY_CLAUDE:-}" = error ]; then echo "Claude Code legacy hook cleanup failed. See the repair above."; fi
-    if [ -z "${CODEX_CREDENTIAL_BOOTSTRAP_FAILED:-}" ]; then
-        case "${HOOK_CODEX:-}:${CODEX_HOOKS:-}" in
-            pending:*|unavailable:skip)
-                printf 'Codex hook setup needs attention. %s\n' "$(codex_hook_completion_reason)" ;;
-        esac
-    fi
     if [ "${CODEX_RUNTIME_DEFAULTS:-}" = failed ]; then printf 'Codex runtime defaults were not confirmed. %s\n' "$CODEX_RUNTIME_RECOVERY"; fi
     if [ -n "${GEMINI_GUARD_WARNING:-}" ]; then echo "Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in ${GEMINI_SETTINGS_FILE:-~/.gemini/settings.json}."; fi
     if [ -n "${GEMINI_CREDENTIAL_WARNING:-}" ]; then printf '%s\n' "$GEMINI_CREDENTIAL_WARNING"; fi
@@ -5072,11 +5197,18 @@ client_setup_warnings() {
     for state in "${INSTR_CLAUDE:-}" "${INSTR_CODEX:-}" "${INSTR_GEMINI:-}" "${INSTR_GENERIC:-}"; do
         case "$state" in failed:*) printf 'Standing instructions could not be written to %s. Check permissions and rerun.\n' "${state#*:}" ;; esac
     done
-    if [ -n "${EXTRACTOR_AUTOSTART_FAILURE:-}" ] && [ -z "${extractor_requested:-}" ]; then
-        printf 'Extractor setup incomplete (%s). %s\n' "$EXTRACTOR" "$EXTRACTOR_AUTOSTART_FAILURE"
+    if [ -n "${EXTRACTOR_AUTOSTART_FAILURE:-}" ]; then
+        printf 'The model that reads the notes (%s): %s\n' "$EXTRACTOR" "$EXTRACTOR_AUTOSTART_FAILURE"
+    elif [ "${ENDPOINT_CONTAINER:-}" = unreachable ]; then
+        case "$EXTRACTOR" in *-fallback) state="the local model does its work" ;; *) state="no notes are turned into facts" ;; esac
+        printf "The model that reads the notes (%s): The daemon's container cannot reach it, and until it can, %s. %s\n" "$EXTRACTOR" "$state" "$ENDPOINT_FIX"
     fi
-    if [ -n "${EXTRACTOR_AUTOSTART_WARNING:-}" ]; then printf '%s\n' "$EXTRACTOR_AUTOSTART_WARNING"; fi
-    if [ "${CLIENT_SCHEDULE_STATE:-}" = failed ]; then echo "Automatic client updates were not scheduled. See the scheduling command above."; fi
+    if [ -n "${ENDPOINT_WANTS_KEY:-}" ] && ! dream_key_given; then
+        printf "The model that reads the notes (%s): The server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env, outside the installer's managed block, and rerun the installer.\n" "$EXTRACTOR"
+    fi
+    if [ -n "${EXTRACTOR_AUTOSTART_WARNING:-}" ] && [ -z "${EXTRACTOR_AUTOSTART_NOTE:-}" ]; then printf '%s\n' "$EXTRACTOR_AUTOSTART_WARNING"; fi
+    if [ "${CLIENT_SCHEDULE_STATE:-}" = failed ]; then echo "Automatic client updates were not scheduled. See the line about them above."; fi
+    if [ -n "${OPTIONAL_STEPS_OPEN:-}" ]; then printf '%s' "$OPTIONAL_STEPS_OPEN"; fi
     if [ -n "${CONSOLE_SIGNIN_WARNING:-}" ]; then echo "Console sign-in did not finish. Run pseudolife-mcp console once the reported problem is fixed."; fi
 }
 client_completion_reasons() {
@@ -5094,15 +5226,21 @@ client_completion_reasons() {
                 printf '%s\n' "$CLIENT_HOOK_SETTINGS_WARNING"
             fi ;;
         codex)
-            if [ -z "${CODEX_CREDENTIAL_BOOTSTRAP_FAILED:-}" ] && [ "${CODEX_HOOKS:-}" != skip ] && [ "${HOOK_CODEX:-}" = unavailable ]; then
-                codex_hook_completion_reason
-            fi ;;
+            # Who said no to the hooks, in this run or an earlier one, misses nothing.
+            case "${CODEX_CREDENTIAL_BOOTSTRAP_FAILED:-}:${HOOK_CODEX:-}:${CODEX_HOOKS:-}:${CODEX_HOOK_RECOVERY:-}" in
+                1:*|:pending:skip:*|:pending:*:"PseudoLife hooks stay off in Codex, as the user chose"*) ;;
+                :unavailable:skip:*)
+                    case "${INSTR_CODEX:-}" in
+                        appended|present) ;;
+                        *) echo "Codex setup did not finish, so Codex has no written instructions either. Fix the problem reported above and rerun the installer." ;;
+                    esac ;;
+                *) codex_hook_completion_reason ;;
+            esac ;;
     esac
     if [ -n "$connection_failure" ]; then printf '%s\n' "$connection_failure"; fi
 }
 finish_client_setup() {
-    local provider reason label warnings connection_failure failures="" newline=$'\n'
-    warnings="$(client_setup_warnings)"
+    local provider reason label connection_failure connected="" missing="" notes="" newline=$'\n'
     for provider in $CLIENTS; do
         connection_failure="$(client_setup_failure "$provider")"
         connection_failure="${connection_failure//$'\n'/ }"
@@ -5113,24 +5251,33 @@ finish_client_setup() {
             codex) label="Codex" ;;
             antigravity) label="Google Antigravity" ;;
             gemini) label="Gemini CLI" ;;
+            *) label="" ;;
         esac
+        if [ "$provider" = antigravity ] && [ -n "${ANTIGRAVITY_NOTE:-}" ]; then label=""; fi
+        if [ -n "$label" ] && [ -z "$connection_failure" ]; then connected="${connected:+$connected, }$label"; fi
         while IFS= read -r reason; do
-            case " ${REQUESTED_CLIENTS:-} " in
-                *" $provider "*) failures="${failures:+$failures$newline}Requested client setup incomplete ($label). $reason" ;;
-                *) warnings="${warnings:+$warnings$newline}Detected client setup incomplete ($label). $reason" ;;
-            esac
+            missing="${missing:+$missing$newline}  - $label: $reason"
         done < <(client_completion_reasons "$provider" "$connection_failure")
     done
-    if [ -n "${extractor_requested:-}" ] && [ -n "${EXTRACTOR_AUTOSTART_FAILURE:-}" ]; then
-        failures="${failures:+$failures$newline}Requested extractor setup incomplete ($EXTRACTOR). $EXTRACTOR_AUTOSTART_FAILURE"
+    while IFS= read -r reason; do
+        [ -z "$reason" ] || missing="${missing:+$missing$newline}  - $reason"
+    done < <(client_setup_warnings)
+    while IFS= read -r reason; do
+        [ -z "$reason" ] || notes="${notes:+$notes$newline}  - $reason"
+    done < <(client_setup_notes)
+    NATIVE_RUN_DONE=1
+    echo ""
+    if [ -n "$connected" ]; then echo "Apps set up: $connected."; fi
+    if [ -n "$notes" ]; then
+        echo "The installer cannot check this for you:"
+        printf '%s\n' "$notes"
     fi
-    if [ -n "$warnings" ]; then printf '\nWarnings\n%s\n' "$warnings" >&2; fi
-    if [ -n "$failures" ]; then
-        NATIVE_RUN_DONE=1
-        printf '%s\n' "$failures" >&2
+    if [ -n "$missing" ]; then
+        echo "Set up, but not finished. This needs you:"
+        printf '%s\n' "$missing"
+        echo "Everything else is set up. Run the installer again after a fix: it keeps what is there and checks these points."
         return 5
     fi
-    NATIVE_RUN_DONE=1
     echo "Done. First session: tell your coding agent to remember something."
 }
 finish_client_setup

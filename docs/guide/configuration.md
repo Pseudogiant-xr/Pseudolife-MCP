@@ -4664,7 +4664,7 @@ before it changes anything and names the cause and its fix
 
 The Python client is retired: `PSEUDOLIFE_SHIM_ENGINE=python` is refused
 (exit 2), and so is a Python choice an earlier install recorded in
-`~/.pseudolife-mcp/client-engine` (exit 1) until a run with
+`~/.pseudolife-mcp/client-engine` (exit 2) until a run with
 `PSEUDOLIFE_SHIM_ENGINE=native` moves the machine and removes the record.
 Any other value is refused before anything changes.
 

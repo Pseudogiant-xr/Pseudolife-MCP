@@ -172,8 +172,44 @@ def test_resolved_instruction_choice_and_custom_target_survive_a_rerun(tmp_path,
 
 def block(script, name):
     source = (ROOT / "ops" / script).read_text(encoding="utf-8")
+    if name == "recorded choices":  # it asks whether the bank is here
+        return _marked(source, "a bank on this computer") + _marked(source, name)
+    return _marked(source, name)
+
+
+def _marked(source, name):
     marker = f"# >>> {name} >>>\n"
     return source.split(marker, 1)[1].split(f"# <<< {name} <<<", 1)[0] if marker in source else ""
+
+
+@pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
+@pytest.mark.parametrize("flag,variable,restored", [
+    ("", "http://127.0.0.1:8765", True), ("", "http://localhost:8765", True), ("http://[::1]:8765", "", True),
+    ("", "https://bank.example.com", False), ("https://bank.example.com", "http://127.0.0.1:8765", False),
+    ("http://127.0.0.1:8765", "https://bank.example.com", True)])
+def test_a_rerun_keeps_its_choices_when_the_environment_names_this_computers_bank(tmp_path, script, flag, variable, restored):
+    """Claude Code hands on the address that the installer wrote into its settings."""
+    env = tmp_path / ".env"
+    env.write_text(managed(PSEUDOLIFE_INSTALL_EXTRACTOR="claude-only", PSEUDOLIFE_INSTALL_MODEL="haiku",
+                           PSEUDOLIFE_INSTALL_CLIENT="codex"), encoding="utf-8")
+    extra = {**_native_env(), "PSEUDOLIFE_MCP_DAEMON_URL": variable}
+    if script.endswith(".ps1"):
+        proc = _PowerShell(tmp_path).run(
+            HELPER_PS + f"$envFile='{_q(env)}'\n$EnvBegin='{BEGIN}'\n$EnvEnd='{END}'\nfunction Assert-ExtractorArgs {{ }}\n"
+            f"$ClientOnly=$false; $DaemonUrl='{flag}'; $Client=''; $Extractor=''; $Model=''; $ExtractorUrl=''; $ShimPort=0\n"
+            + block(script, "recorded choices") + '\n"KEPT=$Extractor|$Model|$Client|"\n', extra_env=extra)
+    else:
+        variants = _bash_variants()
+        if not variants:
+            pytest.skip("Bash unavailable")
+        shell = _Shell(variants[0], tmp_path)
+        proc = shell.run(
+            HELPER_SH + f"env_file='{shell.path(env)}'\nENV_BEGIN='{BEGIN}'\nENV_END='{END}'\ncheck_extractor_args() {{ :; }}\n"
+            f"CLIENT_ONLY='' DAEMON_URL='{flag}' CLIENT='' EXTRACTOR='' MODEL='' EXTRACTOR_URL='' SHIM_PORT=0 EXPLICIT_ARGS=''\n"
+            + block(script, "recorded choices") + '\necho "KEPT=$EXTRACTOR|$MODEL|$CLIENT|"\n', extra_env=extra)
+    assert proc.returncode == 0, _output(proc)
+    assert ("KEPT=claude-only|haiku|codex|" if restored else "KEPT=|||") in proc.stdout, _output(proc)
+
 
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
 @pytest.mark.parametrize("marker,explicit", [(None, 0), ("claude", 0), ("codex", 1)])

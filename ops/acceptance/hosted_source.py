@@ -342,8 +342,10 @@ def source_peer(build, release, repo, path, scratch, budget):
             profile = Profile(scratch / "owner", path)
             budget.note("owner Codex home", fixture_note=CODEX_HOME_NOTE)
             label = f"{installer()} <owner client-only>"
+            # An install that leaves the hooks' question open ends with status 5.
             installed = install(repo, profile, ["--yes", "--client-only", "--client", "codex",
-                                "--daemon-url", url, "--token-file", str(token_file)], timeout=300)
+                                "--codex-hook-trust", "no", "--daemon-url", url, "--token-file", str(token_file)],
+                                timeout=300)
             budget.note(label, exit_code=installed.code, seconds=installed.seconds,
                         client_engine=client_engine(installed, profile, release))
             if installed.code != 0 or not (profile.codex / "config.toml").is_file():

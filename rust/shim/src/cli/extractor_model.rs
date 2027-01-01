@@ -121,7 +121,9 @@ impl Move<'_> {
             if !cancelled() {
                 self.forget();
             }
-            if self.installer {
+            // An image of the user's own may start without our script and its
+            // `fetch`.
+            if self.installer && image.starts_with(SERVER_IMAGE) {
                 self.first_model(u, &image)?;
             }
             return Ok(Outcome::Current);
