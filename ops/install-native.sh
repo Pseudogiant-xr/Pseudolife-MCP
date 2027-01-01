@@ -2688,7 +2688,7 @@ if [ -z "$CLIENT_ONLY" ]; then
             if [ "$compose_plan" = start ]; then
                 step "Starting Docker stack with existing images (no build)..."
             else
-                step "Building and starting the Docker stack (checkout or images changed)..."
+                step "Starting the Docker stack (checkout or images changed)..."
             fi
             NATIVE_HOST_CHANGING=1
             # The native step runs the stack's docker compose up. While a

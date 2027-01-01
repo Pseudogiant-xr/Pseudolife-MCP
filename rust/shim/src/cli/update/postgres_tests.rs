@@ -886,6 +886,34 @@ fn the_python_steps_versioned_bundle_counts_as_packaged() {
 }
 
 #[test]
+fn a_rolled_back_postgres_gets_a_rollback_tag_docker_accepts() {
+    // The installer keeps the service on the rollback tag it runs.
+    let scope = "a".repeat(64);
+    let rolled_back = format!("{PG_REPOSITORY}:18-0.35.0-pre-update-pl-{scope}-20270101-101112");
+    for (image, named) in [
+        (rolled_back.as_str(), format!("{PG_REPOSITORY}:18-0.35.0")),
+        (
+            "pseudolife-pg:18-pre-install-20270101-101112",
+            "pseudolife-pg:18".to_owned(),
+        ),
+        (
+            "registry:5000/my-pre-update-pg",
+            "registry:5000/my-pre-update-pg:latest".to_owned(),
+        ),
+        (IMAGE, IMAGE.to_owned()),
+    ] {
+        assert_eq!(without_rollback(image), named);
+        for suffix in [
+            format!("pre-update-pl-{scope}-20270102-101112"),
+            "pre-install-20270102-101112".to_owned(),
+        ] {
+            let tag = rollback_reference(&without_rollback(image), &suffix);
+            assert!(repository_and_tag(&tag).1.len() <= MAX_TAG, "{tag}");
+        }
+    }
+}
+
+#[test]
 fn rollback_references_drop_digests_and_keep_registry_ports() {
     assert_eq!(rollback_reference(IMAGE, "s"), format!("{IMAGE}-s"));
     assert_eq!(
@@ -3038,6 +3066,28 @@ fn an_image_pinned_by_a_long_tag_still_moves_and_can_go_back() {
             "{taken}"
         );
         assert_eq!(taken.contains("-pre-update-pl-"), scoped_form, "{taken}");
+        assert!(tags(&host).contains(&taken.to_owned()), "{taken}");
+    }
+}
+
+#[test]
+fn a_postgres_on_its_rollback_tag_still_moves_and_can_go_back() {
+    // Issue #2226: the installer names the rollback tag that PostgreSQL runs.
+    for kept in ["pre-update-pl", "pre-install"] {
+        let (layout, host) = standard();
+        let mut u = scoped(&host, &layout, 2);
+        let scope = u.rollback_scope.clone().unwrap();
+        let named = format!("{PG_REPOSITORY}:18-0.27.0-{kept}-{scope}-20260601-000000");
+        host.set(|s| s.release["services"][PG_SERVICE]["image"] = json!(named));
+        let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+        assert_eq!(plan.image, named);
+        u.postgres_apply(&plan, "daemon-id").unwrap();
+        let taken = u.report.rollback["postgres"]["tag"].as_str().unwrap();
+        assert!(
+            taken.starts_with(&format!("{PG_REPOSITORY}:18-0.27.0-pre-update-pl-")),
+            "{taken}"
+        );
+        assert!(repository_and_tag(taken).1.len() <= MAX_TAG, "{taken}");
         assert!(tags(&host).contains(&taken.to_owned()), "{taken}");
     }
 }

@@ -254,7 +254,7 @@ What each part keeps on disk once it is installed:
 |---|---|
 | The daemon's image | about 0.3 GB (measured 2026-11-10) |
 | The daemon's pinned models, downloaded once into their own volume | about 2.5 GB |
-| The PostgreSQL image, built at install | about 0.6 GB (measured 2026-08-20) |
+| The PostgreSQL image, downloaded at install | about 0.6 GB (measured 2026-08-20) |
 | The extractor sidecar's image | 1.2 GB (measured 2027-01-01) |
 | The extractor sidecar's model, downloaded once into its own volume | 5.3 GB |
 | The `pseudolife-mcp` client | about 18 MB as a download (release 0.33.0, Linux) |
@@ -277,8 +277,8 @@ image from the same version tag on either architecture.
 
 On ARM, the installer and updater check the selected release's
 `RELEASE-READY.json` for both `linux/amd64` and `linux/arm64`.
-The installer pulls the daemon and builds PostgreSQL locally, as on
-x86_64. A release update that recreates PostgreSQL pulls its published
+The installer pulls the daemon's and PostgreSQL's images, as on x86_64. A
+release update that recreates PostgreSQL pulls its published
 image after checking the Compose definition. For each release image
 they pull, the installer and updater check that Docker selected Linux
 arm64 and that the repository digest matches the release's image index.
@@ -498,6 +498,20 @@ accepted record.
 Follow the printed pull command to restore the native image and rerun.
 A rollback tag is local, so restore it with the printed pull and tag
 commands if it is missing.
+
+**PostgreSQL's image.** A first install runs the release's own image,
+`ghcr.io/pseudogiant-xr/pseudolife-pg:18-<version>`, and builds none. A rerun
+keeps the image PostgreSQL runs; `pseudolife-mcp update` moves it to the next
+release's. A PostgreSQL that the installer of release 0.35.0 or earlier built
+stays a local build, which a rerun can build again, until the next update. With
+the container removed (`docker compose down`), a rerun uses a local build where
+there is one, and otherwise the image of the release this host runs. An
+image or a `build:` of your own in `docker-compose.override.yml` is always kept.
+
+The installer reads the Compose files without filling in their variables. So an
+`extends:` in your override whose `file:` path holds a variable, such as
+`${PARTS}/common.yml`, stops it with `Cannot render the stack's Compose
+configuration`, before anything starts. Write that path out, then rerun.
 
 **PostgreSQL on a rerun.** A rerun that would not replace the PostgreSQL
 container leaves it as it is and takes no backup. When it would (a rebuilt

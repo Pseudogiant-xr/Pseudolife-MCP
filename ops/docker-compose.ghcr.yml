@@ -1,6 +1,7 @@
 # The published images, laid over docker-compose.yml. Release-mode
 # `pseudolife-mcp update` applies this file; do not install or start from it
-# by hand. The installers do not use it, and a stack manager uses
+# by hand. The installers name the same PostgreSQL image in an overlay of
+# their own, and a stack manager uses
 # docker-compose.stack.yml instead.
 #
 # PostgreSQL is this release's own build, named literally (the

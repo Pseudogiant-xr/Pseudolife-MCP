@@ -3,7 +3,7 @@
 //! separately, before running even the image's preflight command.
 use super::{Result, Update, UpdateError, Value, json, release::RUST_IMAGE, seams};
 
-const PG_IMAGE: &str = "ghcr.io/pseudogiant-xr/pseudolife-pg";
+pub(crate) const PG_IMAGE: &str = "ghcr.io/pseudogiant-xr/pseudolife-pg";
 
 pub(crate) fn asset_base(target: &str) -> Result<String> {
     let base = std::env::var("PSEUDOLIFE_RELEASE_BASE_URL").unwrap_or_else(|_| {

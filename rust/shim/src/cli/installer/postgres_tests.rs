@@ -103,6 +103,7 @@ fn config_with(fault: &str) -> Value {
     let pg = &mut config["services"][PG_SERVICE];
     match fault {
         "no-image" => pg["image"] = json!(""),
+        "release-image" => pg["image"] = json!("ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.35.0"),
         "nested" => pg["volumes"].as_array_mut().unwrap().push(
             json!({"type": "bind", "source": "/srv/other", "target": "/var/lib/postgresql/18"}),
         ),
@@ -954,6 +955,29 @@ fn an_image_the_containerd_store_dropped_is_kept_from_its_container_once() {
             "others"
         ]
     );
+}
+
+#[test]
+fn the_images_of_all_releases_are_kept_under_one_name() {
+    // Issue #2226: one name per release would keep every release's image.
+    let run = Run::new();
+    run.host.set(|w| w.fault = "release-image");
+    let (_, result) = run.stage(true, false);
+    result.unwrap();
+    let calls = run.host.0.lock().unwrap().calls.clone();
+    let kept: Vec<_> = calls
+        .iter()
+        .filter(|c| c[0] == "tag" && c[2].ends_with("-installer-running"))
+        .collect();
+    assert_eq!(kept, [&["tag", RUNNING_IMAGE, ANCHOR]]);
+    for (image, name) in [
+        (IMAGE, IMAGE),
+        ("ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.35.0", IMAGE),
+        ("ghcr.io/pseudogiant-xr/pseudolife-pg:18", IMAGE),
+        ("my-postgres:18", "my-postgres:18"),
+    ] {
+        assert_eq!(anchored(image), name);
+    }
 }
 
 #[test]
