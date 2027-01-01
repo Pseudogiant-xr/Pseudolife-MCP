@@ -104,7 +104,7 @@ async fn after_a_dream(corrected_last: bool) -> (Arc<Ready>, i64) {
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_correction_made_after_the_note_stays() {
-    let (ready, _) = after_a_dream(true).await;
+    let (ready, run) = after_a_dream(true).await;
     let mut got = Vec::new();
     for (attribute, left) in [
         ("standup", want(&[("ten", "current")])),
@@ -122,6 +122,13 @@ async fn a_correction_made_after_the_note_stays() {
         }
     }
     assert!(got.is_empty(), "{got:#?}");
+    // An ignored claim leaves nothing to undo; the mascot's is a confirm.
+    let journal = journal_rows(&ready, run).await;
+    let journal: Vec<_> = journal
+        .iter()
+        .map(|(action, .., prev, _)| (action.as_str(), prev.as_deref()))
+        .collect();
+    assert_eq!(journal, [("confirmed", Some("otter"))]);
 }
 
 /// The near miss: the notes are the newer word.
