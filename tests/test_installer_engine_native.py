@@ -812,13 +812,13 @@ def test_an_unreleased_checkout_is_refused_before_anything_is_pulled(tmp_path):
 PG_RELEASE = "ghcr.io/pseudogiant-xr/pseudolife-pg"
 
 
-def _postgres_step(tmp_path, *, container=None, here=(), volume=False, bind=None, override=None, pull=0, silent="",
-                   env_file=False, accepted=None):
-    """`engine prepare` against a docker that has the images in ``here`` and, with ``volume``, the bank.
-    ``container`` is the image that PostgreSQL's container was made from, ``override`` what the user's
-    override file makes of the service, and ``silent`` a command that Docker does not answer. ``bind`` is a folder
-    of the user's own for the bank, ``accepted`` the release that this host runs, where it is not the checkout's, and
-    with ``env_file`` a service names an env file that is not there yet."""
+def _postgres_step(tmp_path, *, container=None, here=(), override=None, pull=0, silent="", env_file=False,
+                   accepted=None):
+    """`engine prepare` against a docker that has the images in ``here``. ``container`` is the image that
+    PostgreSQL's container was made from, ``override`` what the user's override file makes of the service,
+    ``silent`` a command that Docker does not answer and ``accepted`` the release that this host runs, where it is
+    not the checkout's. With ``env_file`` a service names an env file that is not there yet, which Compose only
+    passes over when it does not interpolate."""
     from tests.test_installer_existing_upgrade_native import _fixture_env
     binary = require_native_binary()
     repo = _fixture_repo(tmp_path, "1.2.3")
@@ -826,8 +826,6 @@ def _postgres_step(tmp_path, *, container=None, here=(), volume=False, bind=None
     (repo / "ops" / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
     service = {"image": "pseudolife-pg:18", "build": {"context": str(repo / "ops"), "dockerfile": "Dockerfile.pg"},
                "volumes": [{"type": "volume", "source": "bank", "target": "/var/lib/postgresql"}]}
-    if bind:  # the bank in a folder of the user's own
-        service["volumes"] = [{"type": "bind", "source": str(bind), "target": "/var/lib/postgresql"}]
     config = {"services": {"pseudolife-pg": {**service, **(override or {})}}, "volumes": {"bank": {"name": "the-bank"}}}
     calls = tmp_path / "docker-calls.txt"
     env = _fixture_env(tmp_path / "env")
@@ -848,7 +846,7 @@ if args[0] == 'info':
     print('x86_64')
 elif 'df' in args or args[0] == 'start':
     print('/dev/x 99999999 1 99999998 1% /')
-elif args[0] == 'compose' and {env_file!r} and '--no-env-resolution' not in args:
+elif args[0] == 'compose' and {env_file!r} and '--no-interpolate' not in args:
     sys.exit('env file ops/.env not found')
 elif args[0] == 'compose':
     print({json.dumps(config)!r})
@@ -856,12 +854,8 @@ elif args[0] == 'inspect' and args[-1] == 'pseudolife-mcp-postgres' and {contain
     print({container!r})
 elif args[0] == 'inspect':
     sys.exit('Error: No such object: ' + args[-1])
-elif args[:2] == ['image', 'ls']:  # a guess from this list is what the tests below rule out
-    print('\\n'.join(image for image in {list(here)!r} if image.startswith(args[-1])))
 elif args[:2] == ['image', 'inspect'] and args[-1] not in {list(here)!r}:
     sys.exit('Error: No such image: ' + args[-1])
-elif args[:2] == ['volume', 'inspect'] and args[-1] == 'the-bank' and not {volume!r}:
-    sys.exit('Error response from daemon: get the-bank: no such volume')
 elif args[0] == 'pull' and {PG_RELEASE!r} in line:
     sys.exit({pull!r})
 """, encoding="utf-8")
@@ -873,13 +867,10 @@ elif args[0] == 'pull' and {PG_RELEASE!r} in line:
 
 
 @pytest.mark.parametrize("state", [
-    {}, {"volume": True}, {"here": ["pseudolife-pg:18"]}, {"here": [f"{PG_RELEASE}:18-1.2.3"], "pull": 1},
-    # Interrupted after it pulled and created the bank, on a machine with an old local build.
-    {"volume": True, "here": ["pseudolife-pg:18", f"{PG_RELEASE}:18-1.2.3"], "pull": 1},
+    {}, {"here": [f"{PG_RELEASE}:18-1.2.3"], "pull": 1},
     # An override with `env_file: .env`, which the installer writes after this step.
     {"env_file": True},
-], ids=["clean-machine", "bank-without-an-image", "image-of-a-removed-install", "image-here-and-no-network",
-        "interrupted-beside-an-old-build", "env-file-not-there-yet"])
+], ids=["clean-machine", "image-here-and-no-network", "env-file-not-there-yet"])
 def test_a_first_install_names_the_releases_postgresql_image(tmp_path, state):
     # Issue #2226: it built one from the checkout, on a base that moves with its publisher.
     proc, overlays, pulled = _postgres_step(tmp_path, **state)
@@ -894,50 +885,21 @@ def test_a_first_install_names_the_releases_postgresql_image(tmp_path, state):
     assert len(pulled) == (0 if state.get("pull") else 1)
 
 
-def _bank_folder(tmp_path, *held):
-    folder = tmp_path / "bank"
-    folder.mkdir()
-    for name in held:
-        (folder / name).mkdir()
-    return folder
-
-
-def test_an_empty_folder_is_no_bank(tmp_path):
-    # Beside the local build of a removed install.
-    proc, overlays, pulled = _postgres_step(tmp_path, bind=_bank_folder(tmp_path), here=["pseudolife-pg:18"])
-    assert proc.returncode == 0, proc.stderr
-    assert len(overlays) == 1 and len(pulled) == 1, proc.stdout
-
-
-@pytest.mark.parametrize("folder", [False, True], ids=["volume", "folder"])
 @pytest.mark.parametrize("here", [True, False], ids=["its-image-here", "its-image-removed"])
-def test_a_bank_without_its_container_returns_on_the_accepted_release(tmp_path, folder, here):
-    # After `docker compose down`, from a checkout of another release. A newer image proves nothing: a failed update
-    # pulls one, and a downgrade leaves one.
-    bank = {"bind": _bank_folder(tmp_path, "18")} if folder else {"volume": True}
-    images = [f"{PG_RELEASE}:18-1.2.3", f"{PG_RELEASE}:18-1.10.0", *([f"{PG_RELEASE}:18-1.1.0", "pseudolife-pg:18"] if here else [])]
-    proc, overlays, pulled = _postgres_step(tmp_path, accepted="1.1.0", here=images, **bank)
+def test_a_removed_container_without_a_local_build_returns_on_the_accepted_release(tmp_path, here):
+    # After `docker compose down`, from a checkout of another release.
+    images = [f"{PG_RELEASE}:18-1.2.3", *([f"{PG_RELEASE}:18-1.1.0"] if here else [])]
+    proc, overlays, pulled = _postgres_step(tmp_path, accepted="1.1.0", here=images)
     assert proc.returncode == 0, proc.stderr
     with open(overlays[0], encoding="utf-8") as written:
         assert f'image: "{PG_RELEASE}:18-1.1.0"' in written.read()
     assert len(pulled) == (0 if here else 1)
 
 
-@pytest.mark.parametrize("folder", [False, True], ids=["volume", "folder"])
-def test_a_bank_on_a_local_build_returns_on_it_after_a_failed_update(tmp_path, folder):
-    # The update pulled its image and failed: the host still runs 1.1.0, whose installer built PostgreSQL.
-    bank = {"bind": _bank_folder(tmp_path, "18")} if folder else {"volume": True}
-    proc, overlays, pulled = _postgres_step(tmp_path, accepted="1.1.0",
-                                            here=["pseudolife-pg:18", f"{PG_RELEASE}:18-1.2.3"], **bank)
-    assert proc.returncode == 0, proc.stderr
-    assert overlays == [] and pulled == [] and len(proc.stdout.splitlines()) == 1
-
-
 @pytest.mark.parametrize("tag", ["18", "18-1.2.3", "18-1.1.0", "18-1.1.0-pre-update-pl-" + "a" * 64 + "-20261231-101112"])
 def test_a_rerun_keeps_the_release_image_postgresql_runs(tmp_path, tag):
     # The checkout's own file would take it back to a local build.
-    proc, overlays, pulled = _postgres_step(tmp_path, container=f"{PG_RELEASE}:{tag}", volume=True,
-                                            here=["pseudolife-pg:18"])
+    proc, overlays, pulled = _postgres_step(tmp_path, container=f"{PG_RELEASE}:{tag}", here=["pseudolife-pg:18"])
     assert proc.returncode == 0, proc.stderr
     with open(overlays[0], encoding="utf-8") as written:
         assert f'image: "{PG_RELEASE}:{tag}"' in written.read()
@@ -945,13 +907,16 @@ def test_a_rerun_keeps_the_release_image_postgresql_runs(tmp_path, tag):
 
 
 @pytest.mark.parametrize("state", [
-    {"container": "pseudolife-pg:18", "volume": True},
-    {"volume": True, "here": ["pseudolife-pg:18"]},
+    {"container": "pseudolife-pg:18"},
+    # No container beside a local build: as before issue #2226, whatever else is here. Which image the bank ran
+    # last is not known (issue #2407).
+    {"here": ["pseudolife-pg:18"]},
+    {"accepted": "1.1.0", "here": ["pseudolife-pg:18", f"{PG_RELEASE}:18-1.1.0", f"{PG_RELEASE}:18-1.2.3"]},
     {"override": {"image": "my-postgres:18"}},
     {"override": {"build": {"context": "/elsewhere", "dockerfile": "Dockerfile.pg"}}},
     {"container": f"{PG_RELEASE}:18-1.1.0", "override": {"image": f"{PG_RELEASE}:18-1.0.0"}},
-], ids=["built-by-an-older-installer", "its-container-removed", "image-of-the-users", "recipe-of-the-users",
-        "image-pinned-by-the-user"])
+], ids=["built-by-an-older-installer", "its-container-removed", "updated-and-its-container-removed", "image-of-the-users",
+        "recipe-of-the-users", "image-pinned-by-the-user"])
 def test_a_postgresql_that_is_not_ours_to_choose_stays_with_its_files(tmp_path, state):
     proc, overlays, pulled = _postgres_step(tmp_path, **state)
     assert proc.returncode == 0, proc.stderr
@@ -963,9 +928,8 @@ def test_a_postgresql_that_is_not_ours_to_choose_stays_with_its_files(tmp_path, 
     ({"pull": 1}, f"Cannot pull {PG_RELEASE}:18-1.2.3"),
     ({"silent": "inspect -f {{.Config.Image}}"}, "Docker did not say"),
     ({"silent": "image inspect"}, "Cannot inspect"),
-    ({"silent": "volume inspect the-bank"}, "Cannot inspect the volume the-bank"),
     ({"silent": "compose"}, "Cannot render the stack's Compose configuration"),
-], ids=["no-network", "container", "image", "volume", "definition"])
+], ids=["no-network", "container", "image", "definition"])
 def test_an_install_that_cannot_settle_postgresqls_image_starts_nothing(tmp_path, state, said):
     proc, _, _ = _postgres_step(tmp_path, **state)
     assert proc.returncode == 1 and proc.stdout == "", proc.stdout

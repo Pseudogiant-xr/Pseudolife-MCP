@@ -27,7 +27,7 @@
 //! Progress goes to stderr; stdout carries only the machine-readable answer.
 use crate::cli::update::engine::{
     ACTIVATION_LABEL, CHECKOUT_LABEL, ENGINE_LABEL, PYTHON_ACCEPTED, RELEASE_LABEL, SELECTION,
-    record_choice, release_accepted, selection,
+    compose_config_with, record_choice, release_accepted, selection,
 };
 use crate::cli::update::images::{ArmImages, PG_IMAGE};
 use crate::cli::update::postgres::PG_SERVICE;
@@ -375,80 +375,28 @@ fn overlay_body(image: &str, labels: &Map<String, Value>, arm: bool) -> String {
     lines.join("\n") + "\n"
 }
 
-/// The release image PostgreSQL runs here, or `None` where the checkout's own
-/// Compose files decide, as they did before issue #2226: an override that
-/// names another image or recipe, a container that an older installer built,
-/// or a bank without a container that its local build ran. `version` is the
-/// release that this host accepted, or the checkout's on a first install.
-fn postgres_image(config: &Value, repo: &Path, found: &Found, version: &str) -> Option<String> {
+/// Whether the checkout's own recipe for PostgreSQL is in force: no override
+/// names another image or recipe.
+fn shipped_recipe(config: &Value, repo: &Path) -> bool {
     let service = &config["services"][PG_SERVICE];
     let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
     let build = &service["build"];
-    let shipped = service["image"] == LOCAL_PG
+    service["image"] == LOCAL_PG
         && build["dockerfile"] == "Dockerfile.pg"
         && build.as_object().is_some_and(|keys| keys.len() == 2)
         && build["context"]
             .as_str()
-            .is_some_and(|context| same(Path::new(context), &repo.join("ops")));
-    if !shipped {
-        return None;
-    }
-    match found {
-        // The image it runs, also an update's or a rollback's: a rerun of the
-        // installer does not change PostgreSQL's version.
-        Found::Container(image) => image
-            .strip_prefix(PG_IMAGE)
-            .is_some_and(|tag| tag == ":18" || tag.starts_with(":18-"))
-            .then(|| image.clone()),
-        Found::Built => None,
-        Found::Nothing => Some(format!("{PG_IMAGE}:18-{version}")),
-    }
+            .is_some_and(|context| same(Path::new(context), &repo.join("ops")))
 }
 
-/// What a host has of PostgreSQL.
-#[derive(Debug)]
-enum Found {
-    /// Its container, made from this image.
-    Container(String),
-    /// The bank without a container (`docker compose down`), a local build,
-    /// and no image of the release this host accepted: an update that moves
-    /// PostgreSQL off the local build pulls that image and then records the
-    /// release, so the bank never left the local build. Other releases' images
-    /// prove nothing: a failed update pulls one, a downgrade leaves one.
-    Built,
-    Nothing,
-}
-
-/// Whether the bank that the rendered `config` mounts is there: its volume,
-/// or a folder of the user's own.
-fn has_bank(config: &Value) -> Result<bool> {
-    let mounts = config["services"][PG_SERVICE]["volumes"].as_array();
-    for mount in mounts.into_iter().flatten() {
-        let source = mount["source"].as_str().unwrap_or_default();
-        if !mount["target"]
-            .as_str()
-            .is_some_and(|target| target.starts_with("/var/lib/postgresql"))
-        {
-            continue;
-        }
-        let there = match config["volumes"][source]["name"].as_str() {
-            Some(volume) => has_volume(volume)?,
-            // An empty folder holds no bank yet; one that cannot be read may.
-            None => {
-                mount["type"] == "bind"
-                    && Path::new(source).exists()
-                    && !fs::read_dir(source).is_ok_and(|mut held| held.next().is_none())
-            }
-        };
-        if there {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// The overlay that names PostgreSQL's release image, so that no install
-/// builds one on a base that moves with upstream. Its file is named after the
+/// The overlay that names PostgreSQL's release image, so that no first
+/// install builds one on a base that moves with upstream; `None` where the
+/// checkout's own Compose files decide, as they did before issue #2226: an
+/// override that names another image or recipe, a container that an older
+/// installer built, or no container beside a local build. `version` is the
+/// release that this host accepted, or the checkout's on a first install.
+/// A bank without a container is not checked against the image it ran last
+/// (issue #2407), here or by those files. The overlay's file is named after the
 /// image and never rewritten for another: a PostgreSQL container needs the
 /// files it was created from for a rollback. Update drops the file from the
 /// release's definition by its name (`update::release::engine_overlay`).
@@ -480,51 +428,52 @@ fn postgres_overlay(
             files.extend([flag.to_owned(), path.to_string_lossy().into_owned()]);
         }
     }
-    // The installer may mint the bearer only after this step, and an override
-    // may require it. Its value has no bearing on PostgreSQL.
-    let mut env: crate::cli::update::seams::Environment = std::env::vars().collect();
-    env.insert(
-        "PSEUDOLIFE_MCP_TOKEN".to_owned(),
-        "not-read-here".to_owned(),
-    );
-    // An `env_file: .env` of the user's own names a file that the installer
-    // writes only after this step: then without the services' env files.
-    use crate::cli::update::engine;
-    let u = Update::new(Options::default());
-    let unrendered = "Cannot render the stack's Compose configuration (docker compose config); check ops/.env and the override files, then rerun the installer. Nothing was started.";
-    let config = engine::compose_config(&u, &files, &env, unrendered)
-        .or_else(|_| {
-            engine::compose_config_with(&u, &files, &env, &["--no-env-resolution"], unrendered)
-        })
-        .map_err(|error| refusal(error.message))?;
-    let found = match container {
-        Some(image) => Found::Container(image),
-        None if has_bank(&config)?
-            && has_image(LOCAL_PG)?
-            && !has_image(&format!("{PG_IMAGE}:18-{version}"))? =>
-        {
-            Found::Built
-        }
-        None => Found::Nothing,
-    };
-    let Some(image) = postgres_image(&config, repo, &found, version) else {
+    // Not interpolated, and so without the services' env files: the
+    // installer writes ops/.env after this step, and an override may name that
+    // file or require a variable from it. Neither bears on PostgreSQL's image.
+    let config = compose_config_with(
+        &Update::new(Options::default()),
+        &files,
+        &std::env::vars().collect(),
+        &["--no-interpolate"],
+        "Cannot render the stack's Compose configuration (docker compose config); check the override files, then rerun the installer. Nothing was started.",
+    )
+    .map_err(|error| refusal(error.message))?;
+    if !shipped_recipe(&config, repo) {
         return Ok(None);
-    };
-    let container = matches!(found, Found::Container(_));
-    if !container && !has_image(&image)? {
-        let _ = writeln!(
-            io::stderr().lock(),
-            "Pulling the PostgreSQL image {image}..."
-        );
-        if !docker(&["pull", &image], false, 7200).is_ok_and(|ran| ran.code == 0) {
-            return Err(unavailable(format!(
-                "Cannot pull {image}: check the network and registry access, or check out a release that publishes its PostgreSQL image, then rerun. Nothing was started."
-            )));
+    }
+    let image = match container {
+        // The image it runs, also an update's or a rollback's: a rerun of the
+        // installer does not change PostgreSQL's version.
+        Some(image) => {
+            let released = image
+                .strip_prefix(PG_IMAGE)
+                .is_some_and(|tag| tag == ":18" || tag.starts_with(":18-"));
+            if !released {
+                return Ok(None);
+            }
+            image
         }
-    }
-    if !container && let Some(images) = arm {
-        verify(images, &image)?;
-    }
+        None if has_image(LOCAL_PG)? => return Ok(None),
+        None => {
+            let image = format!("{PG_IMAGE}:18-{version}");
+            if !has_image(&image)? {
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "Pulling the PostgreSQL image {image}..."
+                );
+                if !docker(&["pull", &image], false, 7200).is_ok_and(|ran| ran.code == 0) {
+                    return Err(unavailable(format!(
+                        "Cannot pull {image}: check the network and registry access, or check out a release that publishes its PostgreSQL image, then rerun. Nothing was started."
+                    )));
+                }
+            }
+            if let Some(images) = arm {
+                verify(images, &image)?;
+            }
+            image
+        }
+    };
     let tag = image.rsplit(':').next().unwrap_or_default();
     let path = overlay_path().with_file_name(format!("docker-compose.engine-postgres-{tag}.yml"));
     let body = format!(
@@ -533,17 +482,6 @@ fn postgres_overlay(
     );
     write_text(&path, body).map_err(|_| refusal(BAD_OVERLAY))?;
     Ok(Some(path))
-}
-
-/// Whether Docker has the volume; a Docker that does not say is refused.
-fn has_volume(volume: &str) -> Result<bool> {
-    let ran = docker(&["volume", "inspect", volume], true, 60)?;
-    if ran.code == 0 || ran.stderr.to_ascii_lowercase().contains("no such volume") {
-        return Ok(ran.code == 0);
-    }
-    Err(refusal(format!(
-        "Cannot inspect the volume {volume}. Check docker info and rerun. Nothing was started."
-    )))
 }
 
 /// Whether Docker has the image; a Docker that does not say is refused.

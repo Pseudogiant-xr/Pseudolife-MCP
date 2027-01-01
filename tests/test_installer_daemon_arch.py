@@ -297,8 +297,6 @@ if sys.argv[1] == "info":
     print("aarch64")
 elif sys.argv[1] == "compose":
     print({json.dumps(config)!r})
-elif sys.argv[1:] == ["volume", "inspect", "the-bank"]:
-    sys.exit("no such volume")
 elif sys.argv[1] == "inspect" and sys.argv[-1] == "pseudolife-mcp-postgres":
     print({f"{pg}:18-1.2.3"!r}) if {rerun} else sys.exit("No such object: pseudolife-mcp-postgres")
 elif sys.argv[1] == "inspect":
@@ -307,6 +305,8 @@ elif sys.argv[1] == "pull" and {fault!r} in ("cached", "pull-failed"):
     sys.exit("registry unavailable")
 elif sys.argv[1] == "exec":
     sys.exit(1)
+elif sys.argv[1:3] == ["image", "inspect"] and sys.argv[-1] == "pseudolife-pg:18":
+    sys.exit("No such image")
 elif sys.argv[1:3] == ["image", "inspect"]:
     repo = sys.argv[-1].split("@")[0].split(":")[0]
     if {fault!r} == "inspect-failed":

@@ -60,7 +60,7 @@ x-logging: &default-logging
 services:
   # A first install and every release update run this release's published image
   # instead (docker-compose.ghcr.yml names it). Built here: a deploy from a
-  # checkout, and a container that an installer of 0.35.0 or earlier made.
+  # checkout, and a host where an installer of 0.35.0 or earlier built it.
   pseudolife-pg:
     build:
       context: .
