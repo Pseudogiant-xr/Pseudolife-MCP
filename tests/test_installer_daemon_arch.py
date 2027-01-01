@@ -237,10 +237,10 @@ def test_ps_arm_needs_the_selected_releases_images(tmp_path, ps_script, platform
 
 
 @pytest.mark.parametrize("fault", [
-    "", "amd64", "wrong-daemon", "old-release",
+    "", "amd64", "wrong-daemon", "wrong-postgres", "old-release",
     "cached", "pruned", "pull-failed", "wrong-cache", "inspect-failed", "old-accepted",
 ])
-def test_native_arm_prepare_leaves_postgres_to_the_base_project(tmp_path, fault):
+def test_native_arm_prepare_checks_what_a_first_install_pulls(tmp_path, fault):
     from functools import partial
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
     from threading import Thread
@@ -251,6 +251,12 @@ def test_native_arm_prepare_leaves_postgres_to_the_base_project(tmp_path, fault)
 
     binary = require_native_binary()
     repo = _fixture_repo(tmp_path, "1.2.3")
+    (repo / "ops").mkdir()
+    (repo / "ops" / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    config = {"services": {"pseudolife-pg": {
+        "image": "pseudolife-pg:18", "build": {"context": str(repo / "ops"), "dockerfile": "Dockerfile.pg"},
+        "volumes": [{"type": "volume", "source": "bank", "target": "/var/lib/postgresql"}],
+    }}, "volumes": {"bank": {"name": "the-bank"}}}
     calls = tmp_path / "calls"
     env = _fixture_env(tmp_path / "env")
     env["PSEUDOLIFE_MCP_DATA_DIR"] = str(tmp_path / "data")
@@ -265,7 +271,7 @@ def test_native_arm_prepare_leaves_postgres_to_the_base_project(tmp_path, fault)
     (assets / "v1.2.3" / "RELEASE-READY.json").write_text(json.dumps(marker), encoding="utf-8")
     overlay_path = tmp_path / "data/update-engine/docker-compose.engine-installer.yml"
     labels = None
-    rerun = fault not in ("", "amd64", "wrong-daemon", "old-release")
+    rerun = fault not in ("", "amd64", "wrong-daemon", "wrong-postgres", "old-release")
     missing = daemon if fault in ("pruned", "pull-failed") else None
     if rerun:
         version = "1.2.2" if fault == "old-accepted" else "1.2.3"
@@ -289,20 +295,28 @@ def test_native_arm_prepare_leaves_postgres_to_the_base_project(tmp_path, fault)
     script.write_text(stub + f"""
 if sys.argv[1] == "info":
     print("aarch64")
+elif sys.argv[1] == "compose":
+    print({json.dumps(config)!r})
+elif sys.argv[1] == "inspect" and sys.argv[-1] == "pseudolife-mcp-postgres":
+    print({f"{pg}:18-1.2.3"!r}) if {rerun} else sys.exit("No such object: pseudolife-mcp-postgres")
 elif sys.argv[1] == "inspect":
     print(json.dumps([{{"Config": {{"Labels": labels}}, "State": {{"Running": False}}}}]))
 elif sys.argv[1] == "pull" and {fault!r} in ("cached", "pull-failed"):
     sys.exit("registry unavailable")
 elif sys.argv[1] == "exec":
     sys.exit(1)
+elif sys.argv[1:3] == ["image", "inspect"] and sys.argv[-1] == "pseudolife-pg:18":
+    sys.exit("No such image")
 elif sys.argv[1:3] == ["image", "inspect"]:
     repo = sys.argv[-1].split("@")[0].split(":")[0]
     if {fault!r} == "inspect-failed":
         sys.exit("cannot connect to Docker")
-    if repo == {missing!r} and "docker|pull " + repo not in open({str(calls)!r}).read():
+    if repo in ({missing!r}, {None if rerun else pg!r}) and "docker|pull " + repo not in open({str(calls)!r}).read():
         sys.exit("No such image")
     digest = {digests!r}[repo.split("/")[-1]]
     if repo == {daemon!r} and {fault!r} in ("wrong-daemon", "wrong-cache"):
+        digest = "sha256:" + "4" * 64
+    if repo == {pg!r} and {fault!r} == "wrong-postgres":
         digest = "sha256:" + "4" * 64
     print("linux/{'amd64' if fault == 'amd64' else 'arm64'}", json.dumps([repo + "@" + digest]))
 elif sys.argv[1] not in ("volume", "pull", "run"):
@@ -324,7 +338,8 @@ elif sys.argv[1] not in ("volume", "pull", "run"):
     assert probe.returncode == 0, probe.stderr
     assert probe.stdout.strip() == ("unsupported" if fault == "old-release" else "ready")
     log = calls.read_text(encoding="utf-8")
-    assert pg not in log
+    # PostgreSQL's image is pulled once, for a first install; a rerun keeps the one it runs.
+    assert log.count(f"docker|pull {pg}:18-1.2.3") == (1 if fault in ("", "wrong-postgres") else 0), log
     if rerun:
         assert accepted.read_text(encoding="utf-8") == record
         pulls = [line for line in log.splitlines() if line.startswith("docker|pull ")]
@@ -334,8 +349,9 @@ elif sys.argv[1] not in ("volume", "pull", "run"):
         expected = [f"docker|pull {missing}:1.2.3"] if missing else []
         assert pulls == expected
     if fault not in ("", "cached", "pruned"):
-        assert proc.returncode == 1 and "docker|run" not in log, (proc, log)
-        assert "docker|volume" not in log
+        assert proc.returncode == 1 and proc.stdout == "", (proc, log)
+        assert "docker|run" not in log or fault == "wrong-postgres", log
+        assert ("docker|volume create" not in log) or fault == "wrong-postgres"
         if rerun:
             assert overlay_path.read_text(encoding="utf-8") == "# last working overlay"
         else:

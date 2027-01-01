@@ -275,8 +275,7 @@ function sourceAfter(groups: KnobGroup[], patch: Patch): "env" | "config" | "" {
 /**
  * What the settings here lack for a dream that goes by them alone (source
  * `config`), as `build_extractor_with_fallback` decides. Without a "primary"
- * the daemon has no extractor, and a dream acknowledges its memories with no
- * facts. In mode auto a fallback serves instead, also for an endpoint without
+ * the daemon has no extractor, and new memories wait. In mode auto a fallback serves instead, also for an endpoint without
  * a model. Without the "fallback" that its mode asks for every dream fails.
  */
 function lacks(groups: KnobGroup[], patch: Patch): "" | "primary" | "fallback" {
@@ -308,7 +307,7 @@ export function endpointNote(groups: KnobGroup[], patch: Patch): string {
   }
   const missing = source && lacks(groups, patch);
   if (missing === "primary") {
-    return 'With the settings source "config" and no endpoint URL with a model filled in here, dreams have no extractor: they go through new memories without extracting facts from them, and do not come back to them. Fill in the endpoint URL and the model.';
+    return 'With the settings source "config" and no endpoint URL with a model filled in here, dreams have no extractor, so new memories wait and no facts are drawn from them. Fill in the endpoint URL and the model.';
   }
   if (missing === "fallback") {
     return 'With the settings source "config", the extractor mode "fallback" and no fallback URL with a model filled in here, every dream fails. Fill them in, or choose another mode.';

@@ -179,7 +179,11 @@ impl Shared {
             self.requests.lock().unwrap().push(body);
             self.wait_if_held(kind);
             let replies = self.replies.lock().unwrap();
-            let content = replies.get(kind).map_or("{}", String::as_str);
+            let nothing = match kind {
+                "claims" => r#"{"claims": []}"#,
+                _ => "{}",
+            };
+            let content = replies.get(kind).map_or(nothing, String::as_str);
             json!({"model": model, "choices": [{"message": {"content": content}}]})
         } else {
             self.wait_if_held("health");

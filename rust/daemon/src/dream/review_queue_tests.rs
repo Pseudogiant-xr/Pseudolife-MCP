@@ -117,11 +117,12 @@ async fn fill(c: &Client, sql: &str) {
         .unwrap_or_else(|e| panic!("fixture: {sql}: {e}"));
 }
 
-/// Answer every request on `port` with a refusal that repeats a key: as it
-/// is, in an encoded address, and in the body.
-fn repeat_a_key(port: u16) {
+/// Listen on `socket` and answer every request with a refusal that repeats a
+/// key: as it is, in an encoded address, and in the body.
+fn repeat_a_key(socket: tokio::net::TcpSocket) {
     use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let listener = socket.listen(16).unwrap().into_std().unwrap();
+    listener.set_nonblocking(false).unwrap();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { return };
@@ -157,9 +158,12 @@ fn repeat_a_key(port: u16) {
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn the_status_names_waiting_queues_and_failing_judges() {
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = free.local_addr().unwrap().port();
-    drop(free);
+    // Bound and not listening: nobody else can take the port before the
+    // fourth sweep, and Linux and Windows, where this runs, refuse a call to
+    // it. (macOS would drop the call, and the sweeps would wait.)
+    let silent = tokio::net::TcpSocket::new_v4().unwrap();
+    silent.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = silent.local_addr().unwrap().port();
     let tweak = |config: &mut Config| {
         config.deep_dream = DeepDreamConfig {
             auto_tick: false,
@@ -251,7 +255,7 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
     );
 
     // An endpoint that answers: its status is said, none of its words are.
-    repeat_a_key(port);
+    repeat_a_key(silent);
     crate::dream::ticks::sweep(&svc, &ready, &rx).await.unwrap();
     let refused = block().await;
     let link = &refused["judge_failures"]["link"];
