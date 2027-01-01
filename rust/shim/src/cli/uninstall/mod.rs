@@ -20,6 +20,7 @@
 //! an entry the user changed stays, and is named with its file.
 mod apps;
 mod background;
+mod backups;
 mod codex;
 mod cut;
 mod files;

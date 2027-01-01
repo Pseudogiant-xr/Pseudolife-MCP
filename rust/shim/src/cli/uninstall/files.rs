@@ -195,7 +195,9 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, bank: bool, sta
         ));
     }
     let mut remove = |what: String, wanted: Item| {
-        if all.iter().any(|(_, item)| *item == wanted) {
+        let goes: Vec<_> = all.iter().filter(|(_, item)| *item == wanted).collect();
+        if !goes.is_empty() {
+            super::backups::stop(plan, goes.into_iter().map(|(path, _)| path));
             plan.step(GROUP, what, move || {
                 for (path, item) in found(machine) {
                     if item == wanted {
@@ -217,6 +219,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, bank: bool, sta
         Some((cache, mine.pop()?))
     });
     if let Some((cache, notes)) = notes {
+        super::backups::stop(plan, [&notes]);
         plan.step(
             GROUP,
             format!("records in {}", machine.shown(&notes)),

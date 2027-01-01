@@ -182,6 +182,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, stack: bool) {
     let near = near_data(&compose);
     let goes = stack && compose.is_dir() && link_to(base, &compose).is_none() && !near;
     if goes {
+        super::backups::stop(plan, [&compose]);
         plan.step(
             GROUP,
             format!("the bank's Compose files in {}", machine.shown(&compose)),
@@ -199,6 +200,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, stack: bool) {
         };
         plan.stays(GROUP, format!("{} ({why})", machine.shown(&path)));
     }
+    super::backups::stop(plan, [&layout.root, &base.join("bin")]);
     if !earlier(layout).is_empty() {
         plan.step(GROUP, "its earlier versions", move || {
             // What an earlier run moved out of the way can still be in use.

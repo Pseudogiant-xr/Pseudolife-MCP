@@ -988,6 +988,7 @@ pub(super) const NEAR_DATA: &str =
 
 /// Those of `paths` that are there and ours to remove: no link leads to them,
 /// and the user's data folder is not near. The others stay, and are named.
+/// A backup in one of them stops everything.
 pub(super) fn removable(
     machine: &Machine,
     plan: &mut Plan,
@@ -1001,6 +1002,7 @@ pub(super) fn removable(
     for path in near {
         plan.stays(group, format!("{} ({NEAR_DATA})", machine.shown(&path)));
     }
+    super::backups::stop(plan, &ours);
     ours
 }
 

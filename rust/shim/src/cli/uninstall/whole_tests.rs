@@ -894,6 +894,8 @@ fn stops_it_first(home: &Home, data: Option<&Path>, place: &str) {
                 && text.contains("set PSEUDOLIFE_MCP_DATA_DIR to that place"),
             "{place}: {text}"
         );
+        // One reason and one folder to move, not two.
+        assert!(!text.contains("is a backup of"), "{place}: {text}");
     }
 }
 
@@ -930,7 +932,7 @@ fn backups_in_a_folder_of_the_program_stop_it_first() {
             stops_it_first(&home, Some(&data), place);
         }
         std::fs::create_dir_all(data.join("backups")).unwrap();
-        std::fs::write(data.join("backups/1.dump"), "mine").unwrap();
+        std::fs::write(data.join("backups").join(DUMP), "mine").unwrap();
         stops_it_first(&home, Some(&data), place);
         if !matches!(place, "runtimes/mine" | "notes/mine") {
             continue;
@@ -1063,8 +1065,210 @@ fn a_last_backup_in_a_folder_of_ours_stays() {
     let (code, text) = home.run_with(backups.parent(), None, &["--yes"]);
     assert_eq!(code, 0, "{text}");
     assert!(home.things("c").is_empty(), "{text}");
-    assert!(backups.join("last.dump").is_file(), "{text}");
+    assert!(backups.join(DUMP).is_file(), "{text}");
     assert!(cache.join("pseudolife-memory/x").is_file(), "{text}");
+}
+
+/// A backup as the daily job names it.
+const DUMP: &str = "pseudolife_memory-20270102-030000-0a1b2c3d.sql.gz";
+
+/// One folder in each place that goes as a whole: of the program, of its
+/// notes, of our own folder, and of both plugins.
+fn in_what_goes(home: &Home) -> Vec<PathBuf> {
+    let layout = home.layout();
+    let version = runtime::current_runtime(&layout).unwrap().path;
+    let plugin = "plugins/cache/pseudolife-mcp/mine";
+    vec![
+        version.join("mine"),
+        layout.root.parent().unwrap().join("compose/mine"),
+        notes(home).join("mine"),
+        home.path(".pseudolife-mcp/downloads/mine"),
+        home.path(".pseudolife-mcp/agent-state/mine"),
+        home.path(".claude").join(plugin),
+        home.path(".codex").join(plugin),
+    ]
+}
+
+/// Every way of looking and removing names the folder to move, and changes
+/// nothing. No variable says here where the backups are.
+fn stops_for_backups(home: &Home, folder: &Path) {
+    let before = home.files();
+    let folder = folder.display().to_string();
+    for arguments in [&["--dry-run"][..], &["--yes"], &["--yes", "--clients-only"]] {
+        // That one leaves the bank's Compose files where they are.
+        if arguments.len() == 2 && folder.contains("compose") {
+            continue;
+        }
+        let (code, text) = home.run(arguments);
+        assert_eq!(home.files(), before, "{folder}: {text}");
+        assert_eq!(code, 2, "{folder}: {text}");
+        let told = format!("Move the folder {folder} with everything in it to another place");
+        assert_eq!(text.matches(&told).count(), 1, "{folder}: {text}");
+    }
+}
+
+/// The daily backup's own settings can name a folder that the shell knows
+/// nothing of. Its backups are recognised by their names.
+#[test]
+fn backups_that_no_variable_names_stop_it_first() {
+    for place in 0..7 {
+        let home = Home::new();
+        home.install();
+        let data = in_what_goes(&home).swap_remove(place);
+        std::fs::create_dir_all(data.join("backups")).unwrap();
+        std::fs::write(data.join("backups").join(DUMP), "mine").unwrap();
+        std::fs::create_dir_all(data.join("documents")).unwrap();
+        std::fs::write(data.join("documents/a"), "mine").unwrap();
+        stops_for_backups(&home, &data);
+        // As it says: everything in that folder is still there afterwards.
+        let moved = home.path("moved");
+        std::fs::rename(&data, &moved).unwrap();
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{}: {text}", data.display());
+        assert!(!home.layout().launcher.exists(), "{text}");
+        for kept in [Path::new("backups").join(DUMP), "documents/a".into()] {
+            assert!(moved.join(&kept).is_file(), "{}: {text}", kept.display());
+        }
+    }
+}
+
+/// Each name that an update, a backup, a restore or a move writes, and the
+/// ones of the retired lite bank; also where the file lies by itself.
+#[test]
+fn every_name_of_a_backup_stops_it_first() {
+    let home = Home::new();
+    home.install();
+    let folder = home.path(".pseudolife-mcp/downloads/mine");
+    std::fs::create_dir_all(folder.join("moves/1")).unwrap();
+    for name in [
+        DUMP,
+        "pseudolife_state-20270102-030000-0a1b2c3d.tgz",
+        "pseudolife_memory-20270102-030000.sql.gz",
+        "pseudolife_safety_memory-20270102-030000-0a1b2c3d.sql.gz",
+        "pseudolife_safety_state-20270102-030000-AbCdEfGh.tgz",
+        "pseudolife_move_memory-20270102-030000-0a1b2c3d.sql.gz",
+        "pseudolife_lite_memory-20270102-030000.sql.gz",
+        "pseudolife_lite_state-20270102-030000.tar.gz",
+        "moves/1/pseudolife_memory.sql.gz",
+    ] {
+        std::fs::write(folder.join(name), "mine").unwrap();
+        stops_for_backups(&home, &folder);
+        std::fs::remove_file(folder.join(name)).unwrap();
+    }
+}
+
+/// A name that only looks like one, and a backup in a folder that stays,
+/// stop nothing.
+#[test]
+fn what_only_looks_like_a_backup_stops_nothing() {
+    let home = Home::new();
+    let before = home.files();
+    home.install();
+    for folder in in_what_goes(&home) {
+        std::fs::create_dir_all(folder.join("backups").join(DUMP)).unwrap();
+        for name in [
+            "pseudolife_memory-20270102-030000-0a1b2c3d.sql.gz.part",
+            "my_pseudolife_memory-20270102-030000.sql.gz",
+            "pseudolife_memories-20270102.sql.gz",
+            "pseudolife_memory-20270102.json",
+            "pseudolife_state-20270102.sql.gz",
+            "pseudolife_memory-20270102.tgz",
+            "pseudolife-compose-0.34.0.tar.gz",
+            "memory.sql.gz",
+        ] {
+            std::fs::write(folder.join("backups").join(name), "not one").unwrap();
+        }
+    }
+    let kept = [
+        home.path(".pseudolife-mcp/backups").join(DUMP),
+        home.path("mine").join(DUMP),
+        home.layout().root.with_file_name("mine").join(DUMP),
+    ];
+    for backup in &kept {
+        std::fs::create_dir_all(backup.parent().unwrap()).unwrap();
+        std::fs::write(backup, "mine").unwrap();
+    }
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    for backup in &kept {
+        assert_eq!(std::fs::read_to_string(backup).unwrap(), "mine", "{text}");
+        std::fs::remove_file(backup).unwrap();
+    }
+    assert_eq!(home.files(), before, "{text}");
+}
+
+/// A link in a folder that goes is removed and what it leads to stays, so
+/// nobody looks there. Links that lead back would be followed without end.
+#[test]
+fn a_look_for_backups_follows_no_link() {
+    let home = Home::new();
+    home.install();
+    home.write(&format!("mine/{DUMP}"), "mine");
+    let folder = home.path(".pseudolife-mcp/downloads");
+    link_folder(&home.path("mine"), &folder.join("a-link"));
+    for back in ["a", "b", "c", "d"] {
+        link_folder(&folder, &folder.join(back));
+    }
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(home.read(&format!("mine/{DUMP}")), "mine", "{text}");
+    assert!(!folder.exists(), "{text}");
+}
+
+/// A folder that cannot be read can hold backups.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_stops_it_first() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    home.install();
+    // In the last one the names can be seen, and nothing behind them.
+    let named = [
+        home.path(".pseudolife-mcp"),
+        home.path(".pseudolife-mcp/digests"),
+    ];
+    let nothing = in_what_goes(&home)
+        .into_iter()
+        .map(|at| (at.clone(), at, 0));
+    for (folder, named, closed) in nothing.chain([(named[0].clone(), named[1].clone(), 0o600)]) {
+        std::fs::create_dir_all(&folder).unwrap();
+        let mode = |mode| {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(closed);
+        // The system's own administrator reads everything.
+        if std::fs::read_dir(named.join("")).is_ok() {
+            return;
+        }
+        let before = home.files();
+        for arguments in [&["--dry-run"][..], &["--yes"]] {
+            let (code, text) = home.run(arguments);
+            let said = format!("{} cannot be read", named.display());
+            assert!(code == 2 && text.contains(&said), "{said}: {text}");
+            assert_eq!(home.files(), before, "{text}");
+        }
+        mode(0o700);
+    }
+}
+
+/// Wherever the variable leads the last backup of a run, it is there when the
+/// run has ended.
+#[cfg(unix)]
+#[test]
+fn a_last_backup_is_never_in_what_goes_after_it() {
+    for place in 0..8 {
+        let home = Home::with_a_bank();
+        let inside = in_what_goes(&home);
+        let data = inside.get(place);
+        let (code, text) = home.run_with(data.map(PathBuf::as_path), None, &["--yes"]);
+        let own = home.path(".pseudolife-mcp");
+        let backup = data.unwrap_or(&own).join("backups").join(DUMP);
+        // In a folder of the program none is made: that is refused before.
+        let refused = place < 3;
+        assert_eq!(code, if refused { 2 } else { 0 }, "{place}: {text}");
+        assert_eq!(backup.is_file(), !refused, "{place}: {text}");
+        assert_eq!(home.things("c").is_empty(), !refused, "{place}: {text}");
+    }
 }
 
 /// An update holds the lock in the folder that it works in, and the record
@@ -1807,7 +2011,7 @@ echo "$*" >> "$s/log"
 plain() { printf %s "$1" | tr / +; }
 case "$1 $2" in
   "last-backup ") rm -f "$s"/o/*; [ ! -e "$s/no-backup" ] || exit 1
-    b="${PSEUDOLIFE_MCP_DATA_DIR:-$HOME/.pseudolife-mcp}"; mkdir -p "$b/backups"; echo '{}' > "$b/backup-computer.json"; echo new > "$b/backups/last.dump"
+    b="${PSEUDOLIFE_MCP_DATA_DIR:-$HOME/.pseudolife-mcp}"; mkdir -p "$b/backups"; echo '{}' > "$b/backup-computer.json"; echo new > "$b/backups/pseudolife_memory-20270102-030000-0a1b2c3d.sql.gz"
     if [ -e "$s/restarts" ]; then c="$s/c/pseudolife-mcp-postgres"; sed 's/2026-12-31T/2027-01-01T/' "$c" > "$s/new" && mv "$s/new" "$c"; fi ;;
   "ps --all") case "$4" in
     label=pseudolife.restore-helper) for f in "$s"/h/*; do [ -e "$f" ] && printf '%s\tpseudolife-mcp-daemon\n' "${f##*/}"; done; echo "theirs	another-daemon" ;;
