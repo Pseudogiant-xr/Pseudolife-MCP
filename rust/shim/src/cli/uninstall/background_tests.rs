@@ -13,7 +13,7 @@ pub(in crate::cli::uninstall) fn machine() -> Machine {
             user_path: false,
         },
         data: base.join("data"),
-        backed_up: false.into(),
+        backed_up: None.into(),
     }
 }
 
@@ -239,8 +239,25 @@ fn a_task_that_no_installer_wrote_is_only_named() {
     );
     // The scripts of `ops/` write these; one that was changed is only named.
     let backup = "try { & 'C:\\it''s\\ops\\backup.ps1' -OutDir 'C:\\b' *&gt;&gt; $log }";
+    let encoded = crate::cli::update::schedules::backup_job::encoded;
+    let registered = |script: &str| {
+        let words = encoded(script);
+        let (_, script) = words.split_once("-EncodedCommand ").unwrap();
+        xml(
+            r"C:\Program Files\PowerShell\7\pwsh.exe",
+            &format!("-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {script}"),
+        )
+    };
+    let daily = "Pseudolife-MCP daily backup";
+    let written = registered("& 'C:\\it''s\\ops\\backup.ps1' -OutDir 'C:\\b' *>> $log");
+    assert_eq!(task(&machine, daily, &written), Task::Script);
+    let second = written.replace("</Exec>", "</Exec><Exec><Command>mine.exe</Command></Exec>");
+    let longer = written.replace("</Arguments>", " -Mine</Arguments>");
+    for changed in [second, longer] {
+        assert_eq!(task(&machine, daily, &changed), Task::Named, "{changed}");
+    }
     for (name, call, whose) in [
-        ("Pseudolife-MCP daily backup", backup, Task::Script),
+        ("Pseudolife-MCP daily backup", backup, Task::Named),
         (
             "Pseudolife-MCP daily backup",
             "& 'C:\\mine.ps1'",

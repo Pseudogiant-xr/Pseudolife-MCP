@@ -7,8 +7,18 @@ use crate::cli::maintainer::setup;
 
 const GROUP: &str = "Network";
 
-pub(super) fn add(plan: &mut Plan<'_>) {
-    let port = expose::DEFAULT_PORT;
+/// `port`: where the bank answered on this computer, as far as it is known.
+/// `goes`: the bank's programs go, and so its addresses do.
+pub(super) fn add(plan: &mut Plan<'_>, port: Option<u16>, goes: bool) {
+    let port = port.unwrap_or(expose::DEFAULT_PORT);
+    let kept = |plan: &mut Plan<'_>, option: String| {
+        plan.stays(
+            GROUP,
+            format!(
+                "what Tailscale serves with {option} (it leads to the bank, which stays). To take it back: tailscale serve {option} off"
+            ),
+        );
+    };
     let mixed = |plan: &mut Plan<'_>, option: String| {
         plan.stays(
             GROUP,
@@ -17,12 +27,13 @@ pub(super) fn add(plan: &mut Plan<'_>) {
             ),
         );
     };
-    match expose::forward() {
+    match expose::forward(port) {
         Ok(None) => {}
+        Ok(Some(_)) if !goes => kept(plan, format!("--tcp={port}")),
         Ok(Some(true)) => plan.step(
             GROUP,
             format!("the bank's address for your other computers (Tailscale, port {port})"),
-            expose::remove_forward,
+            move || expose::remove_forward(port),
         ),
         Ok(Some(false)) => mixed(plan, format!("--tcp={port}")),
         Err(why) => plan.stays(
@@ -42,7 +53,9 @@ pub(super) fn add(plan: &mut Plan<'_>) {
         Vec::new()
     });
     for (https, ours) in serves {
-        if ours {
+        if !goes {
+            kept(plan, format!("--https={https}"));
+        } else if ours {
             plan.step(
                 GROUP,
                 format!("the Console's address for your other computers (Tailscale, port {https})"),

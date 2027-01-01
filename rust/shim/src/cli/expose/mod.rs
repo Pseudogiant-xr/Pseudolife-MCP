@@ -560,10 +560,10 @@ async fn forwarded(host: &impl Host, ip: std::net::IpAddr, port: u16) -> bool {
     config.is_ok_and(|config| tailscale::port_state(&config, port).0 == State::Ours)
 }
 
-/// How Tailscale passes the bank's port on to this computer: `Some(true)` as
+/// How Tailscale passes the bank's `port` on to this computer: `Some(true)` as
 /// `expose` set it up, `Some(false)` with something of the user's own set on
 /// the port beside it, `None` when it does not.
-pub(super) fn forward() -> Result<Option<bool>, String> {
+pub(super) fn forward(port: u16) -> Result<Option<bool>, String> {
     let host = Real::default();
     let Some(binary) = host.find() else {
         return Ok(None);
@@ -573,7 +573,6 @@ pub(super) fn forward() -> Result<Option<bool>, String> {
         .build()
         .map_err(|error| error.to_string())?;
     let config = runtime.block_on(tailscale::serve_config(&host, &binary))?;
-    let port = DEFAULT_PORT;
     if !tailscale::still_forwards(&config, port) {
         return Ok(None);
     }
@@ -583,8 +582,9 @@ pub(super) fn forward() -> Result<Option<bool>, String> {
 }
 
 /// `expose off --yes`, for `uninstall`: the error is the reason alone.
-pub(super) fn remove_forward() -> Result<(), String> {
-    let out = decide(&["off".into(), "--yes".into()], &Real::default());
+pub(super) fn remove_forward(port: u16) -> Result<(), String> {
+    let words = ["off", "--yes", "--port", &port.to_string()].map(str::to_owned);
+    let out = decide(&words, &Real::default());
     if out.code == EXIT_OK {
         return Ok(());
     }

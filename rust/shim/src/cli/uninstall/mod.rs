@@ -70,8 +70,8 @@ pub(super) struct Machine {
     /// The folder in which an update works: our own one, or the one that
     /// `PSEUDOLIFE_MCP_DATA_DIR` names.
     data: PathBuf,
-    /// This run made one last backup of the bank here.
-    backed_up: std::cell::Cell<bool>,
+    /// The last backup that this run made of the bank here.
+    backed_up: std::cell::RefCell<Option<stack::Backup>>,
 }
 
 impl Machine {
@@ -81,7 +81,7 @@ impl Machine {
             layout: runtime::default_layout()?,
             data: std::path::absolute(crate::cli::update::data_dir())
                 .map_err(|why| format!("the folder of PSEUDOLIFE_MCP_DATA_DIR: {why}"))?,
-            backed_up: false.into(),
+            backed_up: None.into(),
         })
     }
 
@@ -459,8 +459,9 @@ fn uninstall(options: &Options) -> u8 {
     }
     // Before the locks: a backup takes the update's lock itself.
     if found.backup {
+        let of = stack::running_now();
         match stack::last_backup() {
-            0 => machine.backed_up.set(true),
+            0 => *machine.backed_up.borrow_mut() = of,
             INTERRUPTED => {
                 say("Stopped; nothing was removed.\n");
                 return NOT_DONE;

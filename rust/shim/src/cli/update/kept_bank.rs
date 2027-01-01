@@ -50,12 +50,16 @@ pub(in crate::cli) fn opened_again() {
 }
 
 fn forget(kept: &Path, runs_on: impl Fn(&str) -> bool) {
-    // Without the record the uninstall was stopped before it removed anything.
-    if let Ok(record) = std::fs::read(kept.join(RECORD)) {
-        let record: Value = serde_json::from_slice(&record).unwrap_or_default();
-        if !record["bank"].as_str().is_some_and(runs_on) {
-            return;
+    match std::fs::read(kept.join(RECORD)) {
+        Ok(record) => {
+            let record: Value = serde_json::from_slice(&record).unwrap_or_default();
+            if !record["bank"].as_str().is_some_and(runs_on) {
+                return;
+            }
         }
+        // That uninstall was stopped before it removed anything.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return,
     }
     for name in [PASSWORD, RECORD, READ_ME, ENGINE] {
         let _ = std::fs::remove_file(kept.join(name));
@@ -100,6 +104,12 @@ mod tests {
         keep(Some(r#"{"bank": "mine"}"#));
         forget(&folder, |volume| volume == "mine");
         assert!(!folder.exists());
+        // Notes that cannot be read say nothing.
+        keep(None);
+        std::fs::create_dir(folder.join(RECORD)).unwrap();
+        forget(&folder, |_| true);
+        assert!(folder.join(PASSWORD).exists());
+        std::fs::remove_dir(folder.join(RECORD)).unwrap();
         keep(None);
         forget(&folder, |_| false);
         assert!(!folder.exists());

@@ -1161,6 +1161,11 @@ The end of the output names the command, and so does the file
 password of the bank, which only you can read. Keep the folder for as long
 as you keep the memory. An install that opens the bank again removes it.
 
+If the bank's containers were gone before you ran the command, for example
+after `docker compose down`, there is no such folder. The records of the bank
+then stay, and the installer opens the bank with them: run it again from the
+checkout that has your `ops/.env`.
+
 ### Another profile
 
 Close the app first. Run these commands with `CLAUDE_CONFIG_DIR` or

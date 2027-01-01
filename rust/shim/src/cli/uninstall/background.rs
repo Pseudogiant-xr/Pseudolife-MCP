@@ -565,7 +565,9 @@ enum Task {
 }
 
 fn task(machine: &Machine, name: &str, xml: &str) -> Task {
-    use crate::cli::update::schedules::{one_action, own_backup, own_launcher, task_text};
+    use crate::cli::update::schedules::{
+        one_action, own_backup, own_launcher, powershell_alone, task_text,
+    };
     use crate::extractor_shim::restart::native_registration;
     let ours = |program: &Path| machine.runs_us(&program.to_string_lossy());
     for kind in ["claude", "codex"] {
@@ -582,10 +584,11 @@ fn task(machine: &Machine, name: &str, xml: &str) -> Task {
         return Task::Scheduled;
     }
     let runs = task_text(xml);
-    if SCRIPTS
-        .iter()
-        .any(|(task, call)| name == *task && runs.to_lowercase().contains(call))
-    {
+    if powershell_alone(xml).is_some_and(|script| {
+        SCRIPTS
+            .iter()
+            .any(|(task, call)| name == *task && script.to_lowercase().contains(call))
+    }) {
         return Task::Script;
     }
     if uses_us(machine, &runs) {

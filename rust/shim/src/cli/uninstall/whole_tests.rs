@@ -1508,10 +1508,12 @@ echo "$*" >> "$s/log"
 plain() { printf %s "$1" | tr / +; }
 case "$1 $2" in
   "last-backup ") rm -f "$s"/o/*; [ ! -e "$s/no-backup" ] || exit 1
-    b="$HOME/.pseudolife-mcp"; mkdir -p "$b/backups"; echo '{}' > "$b/backup-computer.json"; echo new > "$b/backups/last.dump" ;;
+    b="$HOME/.pseudolife-mcp"; mkdir -p "$b/backups"; echo '{}' > "$b/backup-computer.json"; echo new > "$b/backups/last.dump"
+    if [ -e "$s/restarts" ]; then c="$s/c/pseudolife-mcp-postgres"; sed 's/2026-12-31T/2027-01-01T/' "$c" > "$s/new" && mv "$s/new" "$c"; fi ;;
   "ps --all") case "$4" in
     label=pseudolife.restore-helper) for f in "$s"/h/*; do [ -e "$f" ] && printf '%s\tpseudolife-mcp-daemon\n' "${f##*/}"; done; echo "theirs	another-daemon" ;;
     label=*) ls "$s/k" ;;
+    network=*) cat "$s/on-the-network" 2>/dev/null; for f in "$s"/c/*; do [ -e "$f" ] && echo "${f##*/}"; done ;;
     ancestor=*) grep -l "\"Image\":\"${4#ancestor=}\"" "$s"/[ckho]/* 2>/dev/null | sed 's|.*/||' ;;
     *) for f in "$s"/c/*; do [ -e "$f" ] && printf '%s\tpseudolife-mcp\t\n' "${f##*/}"; done
        for f in "$s"/k/*; do [ -e "$f" ] && printf '%s\t\t\n' "${f##*/}"; done ;;
@@ -1521,15 +1523,18 @@ case "$1 $2" in
   "exec -e") [ "$PGPASSWORD" = 'p w' ] ;;
   "stop -t") shift 3
     for n; do [ ! -e "$s/h/$n" ] || continue; sed 's/"Running":true/"Running":false/' "$s/c/$n" > "$s/new" && mv "$s/new" "$s/c/$n"; done ;;
-  "rm "*) shift; for n; do rm "$s"/[ch]/"$n" || exit 1; done ;;
-  "network ls") ls "$s/n" ;;
+  "rm "*) shift; left=0; for n; do if grep -qsx "$n" "$s/cannot-go"; then left=1; else rm "$s"/[ch]/"$n" || exit 1; fi; done; exit $left ;;
+  "network ls") if [ -e "$s/silent" ] && [ -z "$(ls "$s/c")" ]; then echo "cannot connect" >&2; exit 1; fi; ls "$s/n" ;;
   "network rm") rm "$s/n/$3" ;;
   "image ls") ls "$s/i" | tr + / ;;
   "image inspect") cat "$s/i/$(plain "$5")" ;;
   "image rm") rm "$s/i/$(plain "$3")" ;;
-  "volume ls") if [ "$3" = --filter ]; then for f in "$s"/v/*; do l="$(cat "$f")"; [ -n "$l" ] && printf '%s\t%s\n' "${f##*/}" "$l"; done; exit 0; else ls "$s/v"; fi ;;
+  "volume ls") if [ "$3" = --filter ]; then for f in "$s"/v/*; do read -r p l < "$f"; [ "$p" = "${4##*=}" ] && printf '%s\t%s\n' "${f##*/}" "$l"; done; exit 0; else ls "$s/v"; fi ;;
   "volume rm") rm "$s/v/$3" ;;
   "volume inspect") [ -e "$s/v/$3" ] ;;
+  "volume create") for n; do :; done; echo "pseudolife-mcp pseudolife_rust_models" > "$s/v/$n" ;;
+  "run --rm") echo ready ;;
+  "inspect pseudolife-mcp-daemon") echo "No such object: $2" >&2; exit 1 ;;
   "inspect -f") [ -e "$s/c/$4" ] || { echo "No such container: $4" >&2; exit 1; }; echo '{"org.pseudolife.engine":"rust"}' ;;
   *) echo "unexpected: $*"; exit 9 ;;
 esac
@@ -1537,26 +1542,27 @@ esac
 
 /// The engine selection of a bank that runs a release.
 #[cfg(unix)]
-const ENGINE: &str = r#"{"services": {"pseudolife-daemon": {"image": "pseudolife-daemon:0.34.0", "labels": {"org.pseudolife.engine": "rust", "org.pseudolife.release": "0.34.0"}}}}"#;
+const ENGINE: &str = r#"{"services": {"pseudolife-daemon": {"image": "pseudolife-daemon:0.34.0", "labels": {"org.pseudolife.activation": "a1", "org.pseudolife.engine": "rust", "org.pseudolife.release": "0.34.0"}}}}"#;
 
 /// A stand-in for Tailscale, with an address of the user's own beside those
 /// that the files in `things/t` stand for.
 #[cfg(unix)]
 const TAILSCALE: &str = r#"#!/bin/sh
 s="$(dirname "$0")/things"
+port="$(cat "$s/port" 2>/dev/null || echo 8765)"
 case "$*" in
   "status --json") echo '{"BackendState":"Running"}' ;;
   "serve status --json")
     [ ! -e "$s/t/unreadable" ] || exit 1
     tcp='"443":{"HTTPS":true}'
     web='"box.invalid:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3000"}}}'
-    if [ -e "$s/t/tcp" ]; then tcp="$tcp,\"8765\":{\"TCPForward\":\"127.0.0.1:8765\"}"; fi
+    if [ -e "$s/t/tcp" ]; then tcp="$tcp,\"$port\":{\"TCPForward\":\"127.0.0.1:$port\"}"; fi
     if [ -e "$s/t/https" ]; then
       tcp="$tcp,\"8443\":{\"HTTPS\":true}"
-      web="$web,\"box.invalid:8443\":{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:8765\"}}}"
+      web="$web,\"box.invalid:8443\":{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:$port\"}}}"
     fi
     printf '{"TCP":{%s},"Web":{%s}}\n' "$tcp" "$web" ;;
-  "serve --tcp=8765 off") rm "$s/t/tcp" ;;
+  "serve --tcp=$port off") rm "$s/t/tcp" ;;
   "serve --https=8443 off") rm "$s/t/https" ;;
   *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
@@ -1579,6 +1585,7 @@ impl Home {
         home.docker(DOCKER);
         home.write("checkout/ops/.env", "POSTGRES_PASSWORD='p w'\n");
         home.write("checkout/ops/install.sh", "");
+        home.write("checkout/pyproject.toml", "");
         home.write(".pseudolife-mcp/backups/1.dump", "a backup");
         home.write(
             ".pseudolife-mcp/update-engine/docker-compose.release-accepted.json",
@@ -1598,8 +1605,11 @@ impl Home {
                     "Id": format!("id-of-{name}"),
                     "State": {"Running": true, "StartedAt": "2026-12-31T00:00:00Z"},
                     "Mounts": mounts,
+                    "HostConfig": {"PortBindings": {"8765/tcp": [{"HostPort": "8765"}]}},
                     "Config": {"Image": image, "Env": [env], "Labels": {
                         "com.docker.compose.project": "pseudolife-mcp",
+                        "com.docker.compose.project.config_files": format!("{0}/docker-compose.yml,{0}/docker-compose.ghcr.yml", ops.display()),
+                        "org.pseudolife.activation": "a1",
                         "com.docker.compose.project.working_dir": ops,
                         "com.docker.compose.project.environment_file": ops.join(".env"),
                         "org.pseudolife.release": "0.34.0",
@@ -1667,14 +1677,15 @@ impl Home {
             ("my-bank", ""),
             ("my-state", ""),
             ("pseudolife-mcp-bank-copy", ""),
-            ("pseudolife-mcp_mine", "mine"),
+            ("pseudolife-mcp_mine", "pseudolife-mcp mine\n"),
+            ("renamed-models", "pseudolife-mcp pseudolife_rust_models\n"),
             (
                 "pseudolife-mcp_pseudolife_rust_models",
-                "pseudolife_rust_models",
+                "pseudolife-mcp pseudolife_rust_models\n",
             ),
             (
                 "pseudolife-mcp_pseudolife_extractor_model",
-                "pseudolife_extractor_model",
+                "pseudolife-mcp pseudolife_extractor_model\n",
             ),
         ] {
             home.write(&format!("stand-in/things/v/{volume}"), label);
@@ -1703,7 +1714,8 @@ impl Home {
                 "my-bank",
                 "my-state",
                 "pseudolife-mcp-bank-copy",
-                "pseudolife-mcp_mine"
+                "pseudolife-mcp_mine",
+                "renamed-models"
             ],
             "{text}"
         );
@@ -1838,6 +1850,27 @@ fn the_installer_opens_a_bank_again_that_an_uninstall_kept() {
     assert_eq!(code, 0, "{text}");
     assert_eq!(home.read(".pseudolife-mcp/kept-bank/engine.json"), ENGINE);
     assert_eq!(detected(&home), "rust");
+    // The models went, and a server that fetches them at its first start is
+    // not ready in the time that the installer gives it.
+    let checkout = home.path("checkout").display().to_string();
+    let prepare = [
+        "installer",
+        "engine",
+        "prepare",
+        "--engine",
+        "rust",
+        "--repo",
+        &checkout,
+    ];
+    let (code, text) = home.run(&prepare);
+    assert_eq!(code, 0, "{text}");
+    let asked = home.read("stand-in/things/log");
+    assert!(
+        asked.lines().any(|line| line.starts_with("run --rm")
+            && line.contains("pseudolife-mcp_pseudolife_rust_models:")
+            && line.ends_with("pseudolife-daemon:0.34.0 provision models --if-missing")),
+        "{asked}"
+    );
     std::fs::remove_file(home.path("stand-in/things/v/my-bank")).unwrap();
     assert_eq!(detected(&home), "none");
 }
@@ -1870,6 +1903,280 @@ fn the_notes_about_an_earlier_bank_stay() {
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 0, "{text}");
     assert!(home.read(note).contains("BANK_VOLUME=my-bank"));
+}
+
+/// Docker can remove some of the containers and not the others. The next run
+/// knows the bank by the notes, whichever are left, and the notes stay whole.
+#[cfg(unix)]
+#[test]
+fn a_bank_that_docker_removed_in_part_goes_with_the_next_run() {
+    const ALL: [&str; 3] = [
+        "pseudolife-mcp-daemon",
+        "pseudolife-mcp-extractor",
+        "pseudolife-mcp-postgres",
+    ];
+    for left in 1..7_usize {
+        let home = Home::with_a_bank();
+        let left: Vec<_> = (0..3)
+            .filter(|i| left >> i & 1 == 1)
+            .map(|i| ALL[i])
+            .collect();
+        home.write("stand-in/things/cannot-go", &(left.join("\n") + "\n"));
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 1, "{left:?}: {text}");
+        assert_eq!(home.things("c"), left);
+        let note = ".pseudolife-mcp/kept-bank/bank.json";
+        let noted = home.read(note);
+        std::fs::remove_file(home.path("stand-in/things/cannot-go")).unwrap();
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{left:?}: {text}");
+        home.keeps_its_memory(&format!("{left:?}: {text}"));
+        let whole = |text: &str| {
+            let mut all: serde_json::Value = serde_json::from_str(text).unwrap();
+            // The time of the last backup.
+            all["backup"] = serde_json::Value::Null;
+            all
+        };
+        assert_eq!(whole(&home.read(note)), whole(&noted), "{left:?}");
+    }
+}
+
+/// Nobody noted anything, and PostgreSQL's container is gone: nothing says
+/// what holds the memories, so what is left of the bank stays.
+#[cfg(unix)]
+#[test]
+fn a_bank_whose_volume_nobody_can_name_stays() {
+    let home = Home::with_a_bank();
+    std::fs::remove_file(home.path("stand-in/things/c/pseudolife-mcp-postgres")).unwrap();
+    let docker = |home: &Home| ["c", "n", "i", "v", "t", "k"].map(|kind| home.things(kind));
+    let before = docker(&home);
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("nothing says which Docker volume"), "{text}");
+    assert_eq!(docker(&home), before);
+    assert!(home.path(".pseudolife-mcp/update-engine").exists());
+    // A database at another place has no container here.
+    let home = Home::with_a_bank();
+    std::fs::remove_file(home.path("stand-in/things/c/pseudolife-mcp-postgres")).unwrap();
+    home.change(
+        "stand-in/things/c/pseudolife-mcp-daemon",
+        "@pseudolife-pg:",
+        "@db.example.com:",
+    );
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(home.things("c").is_empty(), "{text}");
+    // Nothing says which volume holds a bank, so none goes.
+    assert_eq!(home.things("v").len(), 7, "{text}");
+}
+
+/// `docker compose down` came first, as the guide said before this command.
+/// The installer opens that bank with the records, so they stay.
+#[cfg(unix)]
+#[test]
+fn the_records_of_a_bank_that_was_taken_down_stay() {
+    for protected in [true, false] {
+        let home = Home::with_a_bank();
+        for kind in ["c", "h", "o", if protected { "c" } else { "k" }] {
+            let _ = std::fs::remove_dir_all(home.path("stand-in/things").join(kind));
+            std::fs::create_dir(home.path("stand-in/things").join(kind)).unwrap();
+        }
+        home.write("stand-in/things/v/pseudolife-mcp-bank-pg18", "");
+        let docker = |home: &Home| ["n", "i", "v", "t", "k"].map(|kind| home.things(kind));
+        let before = docker(&home);
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{text}");
+        assert_eq!(docker(&home), before);
+        let accepted = ".pseudolife-mcp/update-engine/docker-compose.release-accepted.json";
+        assert_eq!(home.read(accepted), ENGINE);
+        assert!(!home.layout().launcher.exists());
+        for named in [
+            "Docker volume pseudolife-mcp-bank-pg18",
+            "its records stay",
+            "tailscale serve --tcp=8765 off",
+        ] {
+            assert!(text.contains(named), "{named}: {text}");
+        }
+        let warned = text.contains("\"docker volume prune -a\" would delete");
+        assert_eq!(warned, !protected, "{text}");
+    }
+}
+
+/// The bank started again after the backup, so it can hold more than that.
+#[cfg(unix)]
+#[test]
+fn a_bank_that_ran_again_after_its_backup_stays_protected() {
+    let home = Home::with_a_bank();
+    home.write("stand-in/things/restarts", "");
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!((home.things("c").len(), home.things("v").len()), (0, 5));
+    assert_eq!(home.things("k"), [KEEPER]);
+    assert!(
+        text.contains(&format!("docker rm --force {KEEPER}")),
+        "{text}"
+    );
+}
+
+/// After a rollback the accepted release is a name that only this computer
+/// has: without the image nothing opens the bank again.
+#[cfg(unix)]
+#[test]
+fn an_image_that_no_server_has_stays_for_the_way_back() {
+    let home = Home::with_a_bank();
+    let scope = crate::cli::update::rollback_scope("pseudolife-mcp", "my-state");
+    let image = format!("pseudolife-daemon:0.33.0-pre-update-pl-{scope}-20261201-101112");
+    let accepted = ".pseudolife-mcp/update-engine/docker-compose.release-accepted.json";
+    home.change(accepted, "pseudolife-daemon:0.34.0", &image);
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(home.things("i").contains(&image), "{text}");
+    assert!(
+        !home
+            .things("i")
+            .contains(&"pseudolife-daemon:0.34.0".into())
+    );
+    assert!(
+        text.contains(&format!("the image {image} (the bank needs it")),
+        "{text}"
+    );
+}
+
+/// Without an answer from Docker no step says that it is done.
+#[cfg(unix)]
+#[test]
+fn a_step_that_docker_does_not_answer_can_be_done_again() {
+    let home = Home::with_a_bank();
+    home.write("stand-in/things/silent", "");
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("stopped at Docker, their network: Docker did not answer: cannot connect"),
+        "{text}"
+    );
+    assert!(home.layout().launcher.exists());
+    std::fs::remove_file(home.path("stand-in/things/silent")).unwrap();
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    home.keeps_its_memory(&text);
+}
+
+/// A stopped container of the user's does not start without its network.
+#[cfg(unix)]
+#[test]
+fn a_network_that_another_container_uses_stays() {
+    let home = Home::with_a_bank();
+    home.write("stand-in/things/on-the-network", "theirs\n");
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(home.things("n").len(), 1);
+    assert!(
+        text.contains("the network pseudolife-mcp_default: a container"),
+        "{text}"
+    );
+}
+
+/// The bank can answer at another port. What Tailscale serves from 8765 is
+/// then another program's.
+#[cfg(unix)]
+#[test]
+fn only_the_addresses_of_the_banks_own_port_go() {
+    for (served, left) in [("9876", 0), ("8765", 2)] {
+        let home = Home::with_a_bank();
+        home.change(
+            "stand-in/things/c/pseudolife-mcp-daemon",
+            "\"HostPort\":\"8765\"",
+            "\"HostPort\":\"9876\"",
+        );
+        home.write("stand-in/things/port", served);
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{text}");
+        assert_eq!(home.things("t").len(), left, "{served}: {text}");
+    }
+}
+
+/// Each of these alone keeps a volume with the name of our models.
+#[cfg(unix)]
+#[test]
+fn a_volume_that_could_hold_something_else_is_not_taken_for_models() {
+    const MODELS: &str = "pseudolife-mcp_pseudolife_rust_models";
+    let another_project: fn(&Home) = |home| {
+        home.write(
+            &format!("stand-in/things/v/{MODELS}"),
+            "mine pseudolife_rust_models\n",
+        );
+    };
+    let used_for_more: fn(&Home) = |home| {
+        home.change(
+            "stand-in/things/c/pseudolife-mcp-extractor",
+            "/extractor-model\"",
+            "/extractor-model\"},{\"Type\":\"volume\",\"Name\":\"pseudolife-mcp_pseudolife_rust_models\",\"Destination\":\"/mine\"",
+        );
+    };
+    let unknown_settings: fn(&Home) = |home| {
+        home.change(
+            "stand-in/things/c/pseudolife-mcp-daemon",
+            "\"Destination\":\"/data\"",
+            "\"Destination\":\"/elsewhere\"",
+        );
+    };
+    for (case, change) in [
+        ("another project", another_project),
+        ("used for more", used_for_more),
+        ("unknown settings", unknown_settings),
+    ] {
+        let home = Home::with_a_bank();
+        change(&home);
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{case}: {text}");
+        assert!(home.things("v").contains(&MODELS.into()), "{case}: {text}");
+        assert!(home.things("c").is_empty(), "{case}: {text}");
+    }
+}
+
+/// The guide gives a stack manager the name of our own project. Its files are
+/// not ours, and ours are also known after the checkout was deleted.
+#[cfg(unix)]
+#[test]
+fn a_bank_that_a_stack_manager_started_under_our_name_stays() {
+    let docker = |home: &Home| ["c", "n", "i", "v", "t", "k"].map(|kind| home.things(kind));
+    let started_with = |file: &str, mark: &str| {
+        let home = Home::with_a_bank();
+        let ops = home.path("checkout/ops").display().to_string();
+        for name in home.things("c") {
+            let name = format!("stand-in/things/c/{name}");
+            let files = format!("{ops}/docker-compose.yml,{ops}/docker-compose.ghcr.yml");
+            home.change(&name, &files, file);
+            home.change(
+                &name,
+                &format!("working_dir\":\"{ops}\""),
+                "working_dir\":\"/no/such\"",
+            );
+            home.change(
+                &name,
+                "activation\":\"a1\"",
+                &format!("activation\":\"{mark}\""),
+            );
+        }
+        home
+    };
+    for (file, mark) in [
+        ("/data/compose/3/docker-compose.yml", "a1"),
+        ("/opt/stacks/pseudolife-mcp/docker-compose.stack.yml", ""),
+        ("/data/compose/3/ops/docker-compose.yml", ""),
+    ] {
+        let home = started_with(file, mark);
+        let before = docker(&home);
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{file}: {text}");
+        assert_eq!(docker(&home), before, "{file}: {text}");
+        assert!(text.contains(&format!("started with {file}")), "{text}");
+        assert!(!home.layout().launcher.exists());
+    }
+    let home = started_with("/deleted/checkout/ops/docker-compose.yml", "a1");
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    home.keeps_its_memory(&text);
 }
 
 /// The command that opens the bank again runs an installer that knows how.
@@ -1952,7 +2259,7 @@ fn a_bank_without_a_last_backup_stays_protected() {
     home.write("stand-in/things/no-backup", "");
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 0, "{text}");
-    assert_eq!((home.things("c").len(), home.things("v").len()), (0, 4));
+    assert_eq!((home.things("c").len(), home.things("v").len()), (0, 5));
     assert_eq!(home.things("k"), [KEEPER]);
     let how = format!("docker rm --force {KEEPER}");
     assert!(
@@ -2023,7 +2330,7 @@ fn a_bank_that_does_not_run_stays_protected() {
     }
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 0, "{text}");
-    assert_eq!((home.things("c").len(), home.things("v").len()), (0, 4));
+    assert_eq!((home.things("c").len(), home.things("v").len()), (0, 5));
     assert_eq!(home.things("k"), [KEEPER]);
     assert!(
         text.contains("the bank does not run, so no last backup"),
@@ -2032,18 +2339,33 @@ fn a_bank_that_does_not_run_stays_protected() {
     assert!(!home.read("stand-in/things/log").contains("last-backup"));
 }
 
-/// Nothing goes while the way back is not written down.
+/// Nothing goes while the way back cannot be written down, and --dry-run says
+/// so, too.
 #[cfg(unix)]
 #[test]
-fn a_bank_whose_password_does_not_open_it_keeps_its_containers() {
-    let home = Home::with_a_bank();
-    home.docker(&DOCKER.replace("[ \"$PGPASSWORD\" = 'p w' ]", "exit 2"));
-    let (code, text) = home.run(&["--yes"]);
-    assert_eq!(code, 1, "{text}");
-    assert!(text.contains("its containers stay"), "{text}");
-    assert_eq!((home.things("c").len(), home.things("v").len()), (3, 6));
-    assert_eq!(home.things("t").len(), 2, "its address stays with it");
-    assert!(home.layout().launcher.exists());
+fn a_bank_whose_password_does_not_open_it_keeps_everything() {
+    let refused = Home::with_a_bank();
+    refused.docker(&DOCKER.replace("[ \"$PGPASSWORD\" = 'p w' ]", "echo no entry; exit 2"));
+    let quoted = Home::with_a_bank();
+    quoted.docker(&DOCKER.replace("[ \"$PGPASSWORD\" = 'p w' ]", "exit 0"));
+    quoted.change("stand-in/things/c/pseudolife-mcp-daemon", "p%20w", "p%27w");
+    for (home, why) in [(refused, "no entry"), (quoted, "holds a quote")] {
+        let before = home.files();
+        for arguments in [["--dry-run"], ["--yes"]] {
+            let (code, text) = home.run(&arguments);
+            assert_eq!(code, 2, "{text}");
+            assert!(
+                text.contains(why) && text.contains("--clients-only"),
+                "{text}"
+            );
+        }
+        // Without the stand-in's own log.
+        let same = |mut files: std::collections::BTreeMap<_, _>| {
+            files.retain(|name: &String, _| !name.ends_with("things/log"));
+            files
+        };
+        assert!(same(home.files()) == same(before));
+    }
 }
 
 #[cfg(unix)]
@@ -2095,7 +2417,7 @@ fn clients_only_leaves_docker_alone_whatever_docker_says() {
         text.contains("(Docker does not answer: cannot connect)"),
         "{text}"
     );
-    assert_eq!((home.things("c").len(), home.things("v").len()), (3, 6));
+    assert_eq!((home.things("c").len(), home.things("v").len()), (3, 7));
     assert!(home.path(".pseudolife-mcp/update-engine").exists());
     assert!(!home.layout().launcher.exists());
     // An app's address alone proves nothing: it can be an SSH tunnel's.

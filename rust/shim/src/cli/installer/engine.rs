@@ -499,6 +499,12 @@ fn provision(image: &str, arm: Option<&ArmImages>) -> Result<()> {
     if let Some(images) = arm {
         verify(images, image)?;
     }
+    provision_models(image)
+}
+
+/// Downloads the daemon's models into their volume, where they are missing:
+/// a daemon that does it at its first start is not ready in time.
+fn provision_models(image: &str) -> Result<()> {
     let volume = format!("{PROJECT}_{MODELS_VOLUME}");
     if docker(&["volume", "inspect", &volume], true, 60)?.code != 0 {
         // Created the way Compose would, so `up` adopts it quietly.
@@ -646,6 +652,10 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
                 return Err(refusal(BAD_OVERLAY));
             }
             ensure_accepted_image(images, &image)?;
+        }
+        // No container: an uninstall removed the models with it.
+        if found.is_none() {
+            provision_models(&image)?;
         }
         documents_folder(&image)?;
         return written(write_overlay(&image, &labels, arm.is_some()));

@@ -60,6 +60,7 @@ fn container(project: Option<&str>, folder: &str) -> Value {
         "Config": {"Labels": {
             PROJECT_LABEL: project,
             "com.docker.compose.project.working_dir": folder,
+            FILES_LABEL: "/c/data/update-engine/docker-compose.engine.json",
         }},
     })
 }
@@ -67,11 +68,14 @@ fn container(project: Option<&str>, folder: &str) -> Value {
 #[test]
 fn a_container_of_another_stack_or_user_is_left_alone() {
     let mine = |_: &Path| None;
-    assert_eq!(foreign(&container(Some(PROJECT), "/c/ops"), mine), None);
-    let why = foreign(&container(Some("portainer-7"), "/c/ops"), mine).unwrap();
+    assert_eq!(
+        foreign(&container(Some(PROJECT), "/c/ops"), false, mine),
+        None
+    );
+    let why = foreign(&container(Some("portainer-7"), "/c/ops"), false, mine).unwrap();
     assert!(why.contains("the stack portainer-7"), "{why}");
-    assert!(foreign(&container(None, "/c/ops"), mine).is_some());
-    let why = foreign(&container(Some(PROJECT), "/c/ops"), |_| {
+    assert!(foreign(&container(None, "/c/ops"), false, mine).is_some());
+    let why = foreign(&container(Some(PROJECT), "/c/ops"), false, |_| {
         Some("which belongs to another user".into())
     });
     assert!(why.unwrap().contains("started from /c/ops, which belongs"));
@@ -93,21 +97,53 @@ fn a_settings_file_gives_back_the_password_it_was_given() {
     assert!(quoted("it's").is_err() && quoted("a\nb").is_err());
 }
 
+/// `update --checkout` deletes one of the files that it started the bank with.
+/// What it accepted says the same; without it there is no command.
 #[test]
 fn a_bank_built_here_keeps_the_command_that_starts_it() {
-    let labels = json!({
-        "com.docker.compose.project.config_files": "/c/ops/docker-compose.yml,/c/data/engine.json",
-        "com.docker.compose.project.environment_file": "/c/ops/.env",
-        "org.pseudolife.checkout": "/c",
-    });
-    let record = describe(&[json!({"Config": {"Labels": labels}})]);
-    assert_eq!(
-        record.start.unwrap(),
+    let checkout = std::env::temp_dir().join(format!("pl-start-{}", uuid::Uuid::new_v4()));
+    let engine = checkout.join("data/update-engine");
+    let ops = checkout.join("ops");
+    std::fs::create_dir_all(&engine).unwrap();
+    std::fs::create_dir(&ops).unwrap();
+    for file in ["docker-compose.yml", ".env"] {
+        std::fs::write(ops.join(file), "").unwrap();
+    }
+    let started = engine.join("docker-compose.engine-candidate.json");
+    let accepted = engine.join("docker-compose.engine.json");
+    let record = || {
+        let labels = json!({
+            FILES_LABEL: format!("{},{}", ops.join("docker-compose.yml").display(), started.display()),
+            "com.docker.compose.project.environment_file": ops.join(".env"),
+            engine::CHECKOUT_LABEL: checkout,
+            engine::ACTIVATION_LABEL: "a1",
+        });
+        describe(&[json!({"Config": {"Labels": labels}})])
+    };
+    let accept = |mark: &str| {
+        let labels = json!({engine::ACTIVATION_LABEL: mark});
+        let text = json!({"services": {"pseudolife-daemon": {"labels": labels}}});
+        std::fs::write(&accepted, text.to_string()).unwrap();
+    };
+    assert_eq!(record().start, None);
+    accept("another start");
+    assert_eq!(record().start, None);
+    accept("a1");
+    assert_eq!(record().checkout.as_ref(), Some(&checkout));
+    let command = |engine: &Path| {
         format!(
-            "docker compose -p {PROJECT} -f '/c/ops/docker-compose.yml' -f '/c/data/engine.json' --env-file '/c/ops/.env' up -d --no-build --pull never"
+            "docker compose -p {PROJECT} -f '{}' -f '{}' --env-file '{}' up -d --no-build --pull never",
+            ops.join("docker-compose.yml").display(),
+            engine.display(),
+            ops.join(".env").display()
         )
-    );
-    assert_eq!(record.checkout.unwrap(), Path::new("/c"));
+    };
+    assert_eq!(record().start, Some(command(&accepted)));
+    std::fs::write(&started, "{}").unwrap();
+    assert_eq!(record().start, Some(command(&started)));
+    std::fs::remove_file(ops.join(".env")).unwrap();
+    assert_eq!(record().start, None);
+    std::fs::remove_dir_all(checkout).unwrap();
 }
 
 /// A backup counts only for the run of the bank that it was made of.
