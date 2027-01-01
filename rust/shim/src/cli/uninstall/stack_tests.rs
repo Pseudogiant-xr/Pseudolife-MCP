@@ -88,6 +88,21 @@ fn a_container_of_another_stack_or_user_is_left_alone() {
     });
 }
 
+/// The Python updater kept the files that it started PostgreSQL with in a
+/// folder for each version.
+#[test]
+fn the_files_of_an_older_updater_are_ours() {
+    let ours = |file: &str| our_compose_file(Path::new(file), false);
+    let folder = "/home/<user>/.pseudolife-mcp/compose";
+    assert!(ours(&format!(
+        "{folder}/0.27.0-0123456789ab/docker-compose.yml"
+    )));
+    assert!(!ours(&format!("{folder}/0.27.0-mine/docker-compose.yml")));
+    assert!(!ours(
+        "/stacks/compose/0.27.0-0123456789ab/docker-compose.yml"
+    ));
+}
+
 #[test]
 fn a_settings_file_gives_back_the_password_it_was_given() {
     assert_eq!(quoted("abc-1_2").unwrap(), "abc-1_2");

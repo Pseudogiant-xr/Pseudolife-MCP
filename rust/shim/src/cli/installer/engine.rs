@@ -240,11 +240,12 @@ fn detect(repo: Option<&Path>) -> Result<&'static str> {
         let release = accepted_release();
         // A release-mode switch back to Python leaves a python record: it counts too.
         let record = recorded();
-        let mut newest = if record.is_some() {
-            mtime_ns(&release_accepted()).unwrap_or(-1)
+        let source = if record.is_some() {
+            Some(release_accepted())
         } else {
-            -1
+            release.is_some().then(kept_bank::engine)
         };
+        let mut newest = source.and_then(|file| mtime_ns(&file)).unwrap_or(-1);
         let mut choice = if release.is_some() {
             "rust"
         } else if record.is_some() {

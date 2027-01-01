@@ -11,11 +11,19 @@ const GROUP: &str = "Network";
 /// `goes`: the bank's programs go, and so its addresses do.
 pub(super) fn add(plan: &mut Plan<'_>, port: Option<u16>, goes: bool) {
     let port = port.unwrap_or(expose::DEFAULT_PORT);
-    let kept = |plan: &mut Plan<'_>, option: String| {
+    let kept = |plan: &mut Plan<'_>, option: String, ours: bool| {
+        let (more, it) = if ours {
+            ("", "it")
+        } else {
+            (
+                ", and you have set more there than Pseudolife did",
+                "all of it",
+            )
+        };
         plan.stays(
             GROUP,
             format!(
-                "what Tailscale serves with {option} (it leads to the bank, which stays). To take it back: tailscale serve {option} off"
+                "what Tailscale serves with {option} (it leads to the bank, which stays{more}). To take {it} back: tailscale serve {option} off"
             ),
         );
     };
@@ -29,7 +37,7 @@ pub(super) fn add(plan: &mut Plan<'_>, port: Option<u16>, goes: bool) {
     };
     match expose::forward(port) {
         Ok(None) => {}
-        Ok(Some(_)) if !goes => kept(plan, format!("--tcp={port}")),
+        Ok(Some(ours)) if !goes => kept(plan, format!("--tcp={port}"), ours),
         Ok(Some(true)) => plan.step(
             GROUP,
             format!("the bank's address for your other computers (Tailscale, port {port})"),
@@ -54,7 +62,7 @@ pub(super) fn add(plan: &mut Plan<'_>, port: Option<u16>, goes: bool) {
     });
     for (https, ours) in serves {
         if !goes {
-            kept(plan, format!("--https={https}"));
+            kept(plan, format!("--https={https}"), ours);
         } else if ours {
             plan.step(
                 GROUP,

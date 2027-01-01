@@ -11,8 +11,9 @@
 use super::files::{containers, docker};
 use super::{Machine, Plan};
 use crate::cli::update::{
-    automatic_rollback, checkout_release_version, connection_fields, engine, kept_bank,
-    plain_release, release, rollback_scope, version_key,
+    DAEMON_CONTAINER, automatic_rollback, checkout_release_version, connection_fields, engine,
+    kept_bank, plain_release, postgres::python_versioned_bundle, release, rollback_scope,
+    version_key,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -85,8 +86,10 @@ pub(super) struct Record {
 /// A last backup, and the run of the bank that it was made of.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub(super) struct Backup {
-    /// When, in this computer's time.
+    /// When, in this computer's time, and as a number to compare.
     at: String,
+    #[serde(default)]
+    made: i64,
     /// The PostgreSQL container and its start. Once it started again, the
     /// bank can hold more than the backup does.
     container: String,
@@ -100,6 +103,7 @@ impl Backup {
             .find(|container| holds_the_bank(container))?;
         Some(Self {
             at: chrono::Local::now().format("%-d %B %Y, %H:%M").to_string(),
+            made: chrono::Utc::now().timestamp(),
             container: postgres["Id"].as_str()?.to_owned(),
             started: postgres["State"]["StartedAt"].as_str()?.to_owned(),
         })
@@ -124,6 +128,22 @@ impl Backup {
                     && postgres["State"]["StartedAt"].as_str() == Some(&self.started)
             })
     }
+}
+
+/// The server's container: it has the folder with its settings.
+fn holds_the_settings(container: &Value) -> bool {
+    container["Mounts"]
+        .as_array()
+        .is_some_and(|mounts| mounts.iter().any(|mount| mount["Destination"] == "/data"))
+}
+
+/// Whether a container was made after `time`. An install makes the one that
+/// keeps the volumes, so then the bank ran again.
+fn made_after(container: &Value, time: i64) -> bool {
+    container["Created"]
+        .as_str()
+        .and_then(|created| chrono::DateTime::parse_from_rfc3339(created).ok())
+        .is_some_and(|created| created.timestamp() > time)
 }
 
 fn holds_the_bank(container: &Value) -> bool {
@@ -227,7 +247,29 @@ fn our_compose_file(file: &Path, installed: bool) -> bool {
     // People delete the checkout. Its path alone could also be one inside a
     // stack manager, so then our own record has to name the bank.
     let deleted = installed && folder.is_some_and(|ops| ops.ends_with("ops") && !ops.exists());
-    engine || release::packaged_compose(file) || deleted
+    engine || release::packaged_compose(file) || python_versioned_bundle(file) || deleted
+}
+
+/// Whether the installer could open this bank again with what it accepted
+/// last. It asks the same before it starts one: after an update that failed,
+/// the server that ran and the accepted release are not the same. A bank that
+/// was built here has a command of its own.
+fn accepted(containers: &[Value]) -> bool {
+    let record = service(&engine::release_accepted());
+    containers
+        .iter()
+        .filter(|container| holds_the_settings(container))
+        .all(|daemon| {
+            built_here(std::slice::from_ref(daemon))
+                || [engine::ACTIVATION_LABEL, engine::RELEASE_LABEL]
+                    .iter()
+                    .all(|name| {
+                        let noted = record.as_ref().map(|it| &it["labels"][*name]);
+                        noted.and_then(Value::as_str).is_some_and(|noted| {
+                            !noted.is_empty() && label(daemon, name) == Some(noted)
+                        })
+                    })
+        })
 }
 
 /// Whether the record of an install on this computer names the bank of these
@@ -249,7 +291,14 @@ fn installed_here(machine: &Machine, containers: &[Value]) -> bool {
             .is_some_and(|mark| marks.iter().any(|ours| ours == mark))
     }) || recorded(machine).is_some_and(|earlier| {
         let now = describe(containers);
-        (now.bank.is_some() || now.state.is_some()) && same_bank(&earlier, &now)
+        // The extractor has no volume of the memory, but runs a noted image.
+        let known = now.bank.is_some()
+            || now.state.is_some()
+            || now
+                .images
+                .iter()
+                .any(|image| earlier.images.contains(image));
+        known && same_bank(&earlier, &now)
     })
 }
 
@@ -310,9 +359,10 @@ fn describe(containers: &[Value]) -> Record {
             }
             record.memory.insert(volume);
         }
-        if let (Some(image), Some(id)) = (
+        if let (Some(image), Some(id), None) = (
             container["Config"]["Image"].as_str(),
             container["Image"].as_str(),
+            not_ours(container),
         ) {
             record.images.push((image.to_owned(), id.to_owned()));
         }
@@ -335,6 +385,23 @@ fn describe(containers: &[Value]) -> Record {
     record.images.sort();
     record.images.dedup();
     record
+}
+
+/// The image of a container, when a Compose file of the user's own beside ours
+/// chose it, or can have built it under our name.
+fn not_ours(container: &Value) -> Option<&str> {
+    let image = container["Config"]["Image"].as_str()?;
+    let repository = image.rsplit_once(':').map_or(image, |(name, _)| name);
+    if !REPOSITORIES.contains(&repository) {
+        return Some(image);
+    }
+    let own_file = label(container, FILES_LABEL)?.split(',').any(|file| {
+        // The installer writes one, too, and says so in its first line.
+        file.ends_with("docker-compose.override.yml")
+            && !std::fs::read_to_string(file)
+                .is_ok_and(|text| text.starts_with("# pseudolife-mcp install: managed override"))
+    });
+    (own_file && !repository.starts_with("ghcr.io/")).then_some(image)
 }
 
 /// Whether the bank runs images that were built on this computer.
@@ -423,7 +490,7 @@ fn completed(mut now: Record, earlier: Option<Record>) -> Record {
 }
 
 /// Why nobody can say what holds the memory: the bank had its PostgreSQL
-/// here, and that container is gone.
+/// here, and that container is gone, or the one of its server is.
 fn lost(record: &Record, containers: &[Value]) -> bool {
     let elsewhere = containers
         .iter()
@@ -431,7 +498,8 @@ fn lost(record: &Record, containers: &[Value]) -> bool {
         .and_then(connection_fields)
         .and_then(|fields| fields.get("host").cloned())
         .is_some_and(|host| !POSTGRES.contains(&host.as_str()));
-    record.bank.is_none() && !elsewhere
+    (record.bank.is_none() && !elsewhere)
+        || (record.state.is_none() && !containers.iter().any(holds_the_settings))
 }
 
 /// The password in the first part of a `postgresql://` address, which
@@ -621,8 +689,16 @@ fn quoted(value: &str) -> Result<String, String> {
 
 const REPOSITORY: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP";
 
+/// The command that gives a checkout the kept settings file.
+fn put_back(machine: &Machine, settings: &Path) -> String {
+    let quote = |path: &Path| crate::cli::update::seams::quote(&path.display().to_string());
+    let kept = quote(&folder(machine).join(kept_bank::PASSWORD));
+    let word = if cfg!(windows) { "copy" } else { "cp" };
+    format!("{word} {kept} {}", quote(settings))
+}
+
 /// How to open the bank again where its checkout still is.
-fn way_back(record: &Record) -> String {
+fn way_back(machine: &Machine, record: &Record) -> String {
     if let Some(start) = &record.start {
         return format!("To use it again, run:\n  {start}\n");
     }
@@ -639,6 +715,12 @@ fn way_back(record: &Record) -> String {
         return String::new();
     };
     let run = checkout.join("ops").join(installer).display().to_string();
+    let settings = checkout.join("ops").join(".env");
+    let run = if settings.is_file() {
+        run
+    } else {
+        format!("{}\n  {run}", put_back(machine, &settings))
+    };
     // An installer from before this command refuses a bank that nothing runs.
     let ours = env!("CARGO_PKG_VERSION");
     let knows = checkout_release_version(checkout)
@@ -721,7 +803,7 @@ fn read_me(machine: &Machine, record: &Record) -> Result<String, String> {
          Then delete this folder. Backups are files of their own, in\n{}.\n\n{prune}",
         volume(&record.bank, "the memories"),
         volume(&record.state, "the settings of the memory server"),
-        way_back(record),
+        way_back(machine, record),
         names.join(" "),
         machine.data.join("backups").display(),
     ))
@@ -743,7 +825,7 @@ pub(super) fn farewell(machine: &Machine) -> Option<String> {
     };
     Some(format!(
         "Your memory is still on this computer.\n{}Everything about it, also how to delete it for good, is in\n  {}\nThat folder holds the bank's password. {prune}\n",
-        way_back(&record),
+        way_back(machine, &record),
         folder(machine).join(kept_bank::READ_ME).display()
     ))
 }
@@ -897,19 +979,22 @@ fn remove_models(record: &Record) -> Result<(), String> {
 }
 
 /// The containers that keep volumes in use: those that keep only this bank's,
-/// and the others. One that cannot be looked at is among the others.
+/// and the others.
 fn keepers(record: &Record) -> Result<(Vec<String>, Vec<String>), String> {
-    Ok(found_by(&format!("label={KEEPER}"))?
-        .into_iter()
-        .partition(|name| {
-            inspect(std::slice::from_ref(name)).is_ok_and(|found| {
-                let kept: Vec<_> = found.iter().flat_map(volumes).collect();
-                !kept.is_empty()
-                    && kept
-                        .iter()
-                        .all(|(volume, _)| record.memory.contains(volume))
-            })
-        }))
+    let (mut ours, mut others) = (Vec::new(), Vec::new());
+    for name in found_by(&format!("label={KEEPER}"))? {
+        let found = inspect(std::slice::from_ref(&name))?;
+        let kept: Vec<_> = found.iter().flat_map(volumes).collect();
+        let only_ours = kept
+            .iter()
+            .all(|(volume, _)| record.memory.contains(volume));
+        if only_ours && !kept.is_empty() {
+            ours.push(name);
+        } else {
+            others.push(name);
+        }
+    }
+    Ok((ours, others))
 }
 
 /// The bank's PostgreSQL while it runs; only then it can be asked anything.
@@ -962,10 +1047,12 @@ fn names(containers: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// The containers that a backup or a restore of the containers `of` left when
-/// it was stopped in the middle, by the label it gives them. While this
-/// command holds the update's lock, neither can run.
-fn helpers(of: &[String]) -> Result<Vec<String>, String> {
+/// The containers that a backup or a restore of this bank left when it was
+/// stopped in the middle, by the label it gives them: the name of the bank's
+/// server. Docker gives that name to one container only, and the caller knows
+/// that it is no other bank's; it can be gone already. While this command
+/// holds the update's lock, neither can run.
+fn helpers() -> Result<Vec<String>, String> {
     let label = crate::cli::restore_cli::HELPER_LABEL;
     let filter = format!("label={label}");
     let format = format!("{{{{.Names}}}}\t{{{{.Label \"{label}\"}}}}");
@@ -973,7 +1060,7 @@ fn helpers(of: &[String]) -> Result<Vec<String>, String> {
         list(&["ps", "--all", "--filter", &filter, "--format", &format])?
             .iter()
             .filter_map(|line| line.split_once('\t'))
-            .filter(|(_, daemon)| of.iter().any(|name| name == daemon))
+            .filter(|(_, daemon)| *daemon == DAEMON_CONTAINER)
             .map(|(name, _)| name.to_owned())
             .collect(),
     )
@@ -1019,8 +1106,11 @@ fn remove_containers(machine: &Machine) -> Result<(), String> {
         )
     })?;
     crate::fault::point();
-    let mut names = names(&found);
-    names.extend(helpers(&names)?);
+    // Helpers first: what is left of a stopped removal is the bank's own.
+    take_away(&[helpers()?, names(&found)].concat())
+}
+
+fn take_away(names: &[String]) -> Result<(), String> {
     // Postgres gets the time to end by itself.
     for verb in [&["stop", "-t", "60"][..], &["rm"]] {
         let mut words = verb.to_vec();
@@ -1079,28 +1169,41 @@ fn look<'a>(machine: &'a Machine, plan: &mut Plan<'a>, running: &[String]) -> Re
         let mut now = completed(now, noted);
         let stuck = if lost(&now, &found) {
             Some(
-                "the container of its PostgreSQL is gone, so nothing says which Docker volume holds the memories. Start the bank with its installer, then run this again",
+                "the container of its PostgreSQL or the one of its server is gone, so nothing says which Docker volume holds what. Start the bank with its installer, then run this again",
             )
         } else if built_here(&found) && now.start.is_none() {
             Some(
                 "it runs images that were built on this computer, and a file that starts them is gone. Run pseudolife-mcp update --checkout with the folder that it was built in, then run this again",
             )
+        } else if !accepted(&found) {
+            Some(
+                "its server is not the release that was accepted last, as after an update that failed. Run pseudolife-mcp update, then run this again",
+            )
         } else {
             None
         };
-        if let Some(why) = stuck {
-            plan.stays(
-                GROUP,
-                format!("the container(s) {}: {why}", running.join(", ")),
-            );
+        // Before anything goes, also for --dry-run.
+        let unsure = match stuck {
+            Some(why) => Some(why.to_owned()),
+            None => opens(&now, &found, is_noted)
+                .err()
+                .map(|why| format!("{why}. Once that is solved, run this again")),
+        };
+        if let Some(why) = unsure {
+            plan.refuse(format!(
+                "nothing could open the memory bank again: {why}. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only"
+            ));
             name_memory(plan, &now)?;
             return Ok(false);
         }
-        // Before anything goes, also for --dry-run.
-        if let Err(why) = opens(&now, &found, is_noted) {
-            plan.refuse(format!(
-                "what opens the memory bank again could not be made sure of ({why}). Once that is solved, run this again. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only"
-            ));
+        for (name, image) in found
+            .iter()
+            .filter_map(|container| Some((self::name(container), not_ours(container)?)))
+        {
+            plan.stays(
+                GROUP,
+                format!("the image {image} of {name} (a Compose file of your own may have chosen or built it)"),
+            );
         }
         plan.backup = postgres(&found).is_some();
         now.backup = now.backup.filter(|backup| backup.still_holds(&found));
@@ -1111,9 +1214,20 @@ fn look<'a>(machine: &'a Machine, plan: &mut Plan<'a>, running: &[String]) -> Re
         );
         Some(now)
     };
-    let Some(record) = record else {
+    let Some(mut record) = record else {
         return gone_before(plan);
     };
+    if let (true, Some(backup)) = (running.is_empty(), &record.backup) {
+        let kept = keepers(&record)?.0;
+        if !kept.is_empty()
+            && inspect(&kept)?
+                .iter()
+                .any(|keeper| made_after(keeper, backup.made))
+        {
+            record.backup = None;
+        }
+    }
+    let record = record;
     // Only now: a bank that has to stay keeps its address.
     super::forwards::add(plan, record.port, true);
     let firewall = std::fs::read_to_string("/etc/ufw/ufw.conf").unwrap_or_default();
@@ -1124,8 +1238,12 @@ fn look<'a>(machine: &'a Machine, plan: &mut Plan<'a>, running: &[String]) -> Re
         );
     }
     let mut users = running.clone();
-    let helpers = helpers(&running)?;
-    if !helpers.is_empty() {
+    let helpers = helpers()?;
+    if running.is_empty() && !helpers.is_empty() {
+        plan.step(GROUP, "what a stopped backup left there", || {
+            take_away(&self::helpers()?)
+        });
+    } else if !helpers.is_empty() {
         // A note, because one can appear until the lock is held, and the list
         // of what goes must not change by that.
         plan.notes.push(format!(
@@ -1291,7 +1409,7 @@ fn gone_before(plan: &mut Plan<'_>) -> Result<bool, String> {
         ""
     };
     plan.notes.push(format!(
-        "The containers of this computer's memory bank were removed before, so its records stay: with them the installer opens the bank again.{prune}"
+        "The containers of this computer's memory bank were removed before, so its records stay: the bank is started again with them, the same way as until now.{prune}"
     ));
     Ok(false)
 }

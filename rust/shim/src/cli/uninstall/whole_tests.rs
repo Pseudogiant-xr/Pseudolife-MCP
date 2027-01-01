@@ -1499,6 +1499,14 @@ fn keeper(volumes: &[&str]) -> String {
     serde_json::json!({"Image": "pseudolife-pg:18", "Mounts": mounts}).to_string()
 }
 
+/// The containers of the bank.
+#[cfg(unix)]
+const BANK: [&str; 3] = [
+    "pseudolife-mcp-daemon",
+    "pseudolife-mcp-extractor",
+    "pseudolife-mcp-postgres",
+];
+
 /// A stand-in for Docker with one bank: it keeps its things as files, so a
 /// run that is stopped leaves what Docker would have left.
 #[cfg(unix)]
@@ -1558,8 +1566,9 @@ case "$*" in
     web='"box.invalid:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3000"}}}'
     if [ -e "$s/t/tcp" ]; then tcp="$tcp,\"$port\":{\"TCPForward\":\"127.0.0.1:$port\"}"; fi
     if [ -e "$s/t/https" ]; then
+      more=; [ ! -e "$s/t/mixed" ] || more=',"/mine":{"Proxy":"http://127.0.0.1:3000"}'
       tcp="$tcp,\"8443\":{\"HTTPS\":true}"
-      web="$web,\"box.invalid:8443\":{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:$port\"}}}"
+      web="$web,\"box.invalid:8443\":{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:$port\"}$more}}"
     fi
     printf '{"TCP":{%s},"Web":{%s}}\n' "$tcp" "$web" ;;
   "serve --tcp=$port off") rm "$s/t/tcp" ;;
@@ -1597,27 +1606,27 @@ impl Home {
                 .iter()
                 .map(|(name, at)| serde_json::json!({"Type": "volume", "Name": name, "Destination": at}))
                 .collect();
-            home.write(
-                &format!("stand-in/things/c/{name}"),
-                &serde_json::json!({
-                    "Name": format!("/{name}"),
-                    "Image": format!("id-{image}"),
-                    "Id": format!("id-of-{name}"),
-                    "State": {"Running": true, "StartedAt": "2026-12-31T00:00:00Z"},
-                    "Mounts": mounts,
-                    "HostConfig": {"PortBindings": {"8765/tcp": [{"HostPort": "8765"}]}},
-                    "Config": {"Image": image, "Env": [env], "Labels": {
-                        "com.docker.compose.project": "pseudolife-mcp",
-                        "com.docker.compose.project.config_files": format!("{0}/docker-compose.yml,{0}/docker-compose.ghcr.yml", ops.display()),
-                        "org.pseudolife.activation": "a1",
-                        "com.docker.compose.project.working_dir": ops,
-                        "com.docker.compose.project.environment_file": ops.join(".env"),
-                        "org.pseudolife.release": "0.34.0",
-                    }},
-                    "NetworkSettings": {"Networks": {"pseudolife-mcp_default": {"IPAddress": "10.0.0.2"}}},
-                })
-                .to_string(),
-            );
+            let mut made = serde_json::json!({
+                "Name": format!("/{name}"),
+                "Image": format!("id-{image}"),
+                "Id": format!("id-of-{name}"),
+                "State": {"Running": true, "StartedAt": "2026-12-31T00:00:00Z"},
+                "Mounts": mounts,
+                "HostConfig": {"PortBindings": {"8765/tcp": [{"HostPort": "8765"}]}},
+                "Config": {"Image": image, "Env": [env], "Labels": {
+                    "com.docker.compose.project": "pseudolife-mcp",
+                    "com.docker.compose.project.config_files": format!("{0}/docker-compose.yml,{0}/docker-compose.ghcr.yml", ops.display()),
+                    "com.docker.compose.project.working_dir": ops,
+                    "com.docker.compose.project.environment_file": ops.join(".env"),
+                }},
+                "NetworkSettings": {"Networks": {"pseudolife-mcp_default": {"IPAddress": "10.0.0.2"}}},
+            });
+            // As in Compose: only the server has the marks of its release.
+            if name == "pseudolife-mcp-daemon" {
+                made["Config"]["Labels"]["org.pseudolife.activation"] = "a1".into();
+                made["Config"]["Labels"]["org.pseudolife.release"] = "0.34.0".into();
+            }
+            home.write(&format!("stand-in/things/c/{name}"), &made.to_string());
             home.write(
                 &format!("stand-in/things/i/{image}"),
                 &format!("id-{image}\n"),
@@ -1691,6 +1700,16 @@ impl Home {
             home.write(&format!("stand-in/things/v/{volume}"), label);
         }
         home
+    }
+
+    /// Changes what Docker says about containers of the bank.
+    fn containers(&self, names: &[&str], change: impl Fn(&mut serde_json::Value)) {
+        for name in names {
+            let file = format!("stand-in/things/c/{name}");
+            let mut made = serde_json::from_str(&self.read(&file)).unwrap();
+            change(&mut made);
+            self.write(&file, &made.to_string());
+        }
     }
 
     fn things(&self, kind: &str) -> Vec<String> {
@@ -1842,10 +1861,16 @@ fn a_run_that_stops_on_a_banks_computer_is_finished_by_the_next() {
 fn the_installer_opens_a_bank_again_that_an_uninstall_kept() {
     let home = Home::with_a_bank();
     let detected = |home: &Home| {
-        let (code, text) = home.run(&["installer", "engine", "detect"]);
+        // From before a release update, which leaves it there.
+        let checkout = home.path("checkout").display().to_string();
+        let (code, text) = home.run(&["installer", "engine", "detect", "--repo", &checkout]);
         assert_eq!(code, 0, "{text}");
         text.lines().last().unwrap_or_default().to_owned()
     };
+    home.write(
+        "checkout/data/update-engine/docker-compose.engine.json",
+        "{}",
+    );
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 0, "{text}");
     assert_eq!(home.read(".pseudolife-mcp/kept-bank/engine.json"), ENGINE);
@@ -1871,6 +1896,8 @@ fn the_installer_opens_a_bank_again_that_an_uninstall_kept() {
             && line.ends_with("pseudolife-daemon:0.34.0 provision models --if-missing")),
         "{asked}"
     );
+    std::fs::remove_file(home.path("checkout/data/update-engine/docker-compose.engine.json"))
+        .unwrap();
     std::fs::remove_file(home.path("stand-in/things/v/my-bank")).unwrap();
     assert_eq!(detected(&home), "none");
 }
@@ -1910,21 +1937,26 @@ fn the_notes_about_an_earlier_bank_stay() {
 #[cfg(unix)]
 #[test]
 fn a_bank_that_docker_removed_in_part_goes_with_the_next_run() {
-    const ALL: [&str; 3] = [
-        "pseudolife-mcp-daemon",
-        "pseudolife-mcp-extractor",
-        "pseudolife-mcp-postgres",
-    ];
-    for left in 1..7_usize {
+    for left in 1..15_usize {
         let home = Home::with_a_bank();
-        let left: Vec<_> = (0..3)
+        // People delete the checkout; only the server's mark or the notes say
+        // then whose bank it is.
+        home.containers(&BANK, |made| {
+            let labels = &mut made["Config"]["Labels"];
+            labels["com.docker.compose.project.config_files"] =
+                "/deleted/checkout/ops/docker-compose.yml".into();
+            labels["com.docker.compose.project.working_dir"] = "/deleted/checkout/ops".into();
+        });
+        let mut left: Vec<_> = (0..4)
             .filter(|i| left >> i & 1 == 1)
-            .map(|i| ALL[i])
+            .map(|i| [BANK[0], BANK[1], BANK[2], "left_by_a_backup"][i])
             .collect();
         home.write("stand-in/things/cannot-go", &(left.join("\n") + "\n"));
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 1, "{left:?}: {text}");
+        let helper = left.pop_if(|name| !BANK.contains(name));
         assert_eq!(home.things("c"), left);
+        assert_eq!(home.things("h").len(), usize::from(helper.is_some()));
         let note = ".pseudolife-mcp/kept-bank/bank.json";
         let noted = home.read(note);
         std::fs::remove_file(home.path("stand-in/things/cannot-go")).unwrap();
@@ -1941,20 +1973,16 @@ fn a_bank_that_docker_removed_in_part_goes_with_the_next_run() {
     }
 }
 
-/// Nobody noted anything, and PostgreSQL's container is gone: nothing says
-/// what holds the memories, so what is left of the bank stays.
+/// Nobody noted anything, and PostgreSQL's container is gone, or the server's:
+/// nothing says what holds the memory, so what is left of the bank stays.
 #[cfg(unix)]
 #[test]
 fn a_bank_whose_volume_nobody_can_name_stays() {
-    let home = Home::with_a_bank();
-    std::fs::remove_file(home.path("stand-in/things/c/pseudolife-mcp-postgres")).unwrap();
-    let docker = |home: &Home| ["c", "n", "i", "v", "t", "k"].map(|kind| home.things(kind));
-    let before = docker(&home);
-    let (code, text) = home.run(&["--yes"]);
-    assert_eq!(code, 0, "{text}");
-    assert!(text.contains("nothing says which Docker volume"), "{text}");
-    assert_eq!(docker(&home), before);
-    assert!(home.path(".pseudolife-mcp/update-engine").exists());
+    for gone in ["pseudolife-mcp-postgres", "pseudolife-mcp-daemon"] {
+        let home = Home::with_a_bank();
+        std::fs::remove_file(home.path("stand-in/things/c").join(gone)).unwrap();
+        refuses_a_bank_that_nothing_could_open_again(&home, "nothing says which Docker volume");
+    }
     // A database at another place has no container here.
     let home = Home::with_a_bank();
     std::fs::remove_file(home.path("stand-in/things/c/pseudolife-mcp-postgres")).unwrap();
@@ -1970,6 +1998,148 @@ fn a_bank_whose_volume_nobody_can_name_stays() {
     assert_eq!(home.things("v").len(), 7, "{text}");
 }
 
+/// Changes nothing and says why, and that only the apps' part can go.
+#[cfg(unix)]
+fn refuses_a_bank_that_nothing_could_open_again(home: &Home, why: &str) {
+    let docker = || ["c", "h", "n", "i", "v", "t", "k"].map(|kind| home.things(kind));
+    let before = (docker(), home.files());
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 2, "{why}: {text}");
+    for named in [why, "uninstall --clients-only"] {
+        assert!(text.contains(named), "{named}: {text}");
+    }
+    assert!(before == (docker(), home.files()), "{why}: {text}");
+    let (code, text) = home.run(&["--yes", "--clients-only"]);
+    assert_eq!(code, 0, "{why}: {text}");
+    assert_eq!(docker(), before.0, "{why}");
+    assert!(!home.layout().launcher.exists(), "{why}");
+}
+
+/// The installer starts a bank only with the release that was accepted last,
+/// and the program that repairs the others goes with an uninstall.
+#[cfg(unix)]
+#[test]
+fn a_bank_whose_server_was_never_accepted_stays() {
+    const ACCEPTED: &str = ".pseudolife-mcp/update-engine/docker-compose.release-accepted.json";
+    // An update failed after it had started its server.
+    for (label, other) in [("activation", "a2"), ("release", "0.35.0")] {
+        let home = Home::with_a_bank();
+        home.containers(&BANK[..1], |made| {
+            made["Config"]["Labels"][format!("org.pseudolife.{label}")] = other.into();
+        });
+        refuses_a_bank_that_nothing_could_open_again(&home, "Run pseudolife-mcp update,");
+    }
+    let home = Home::with_a_bank();
+    std::fs::remove_file(home.path(ACCEPTED)).unwrap();
+    refuses_a_bank_that_nothing_could_open_again(&home, "Run pseudolife-mcp update,");
+    // It was built here, and a file that it was started with is gone.
+    let home = Home::with_a_bank();
+    home.containers(&BANK[..1], |made| {
+        let labels = made["Config"]["Labels"].as_object_mut().unwrap();
+        labels.remove("org.pseudolife.release");
+        labels.insert("org.pseudolife.checkout".into(), "abc".into());
+        let files = labels["com.docker.compose.project.config_files"]
+            .as_str()
+            .unwrap();
+        let files = format!(
+            "{files},{}",
+            home.path("checkout/ops/docker-compose.gone.yml").display()
+        );
+        labels.insert(
+            "com.docker.compose.project.config_files".into(),
+            files.into(),
+        );
+    });
+    refuses_a_bank_that_nothing_could_open_again(&home, "Run pseudolife-mcp update --checkout");
+}
+
+/// A Compose file of the user's own beside ours can choose an image, or build
+/// one under our name. Nobody can download that one again.
+#[cfg(unix)]
+#[test]
+fn an_image_of_the_users_own_stays() {
+    const OVERRIDE: &str = "checkout/ops/docker-compose.override.yml";
+    let with_an_override = |text: &str| {
+        let home = Home::with_a_bank();
+        home.write(OVERRIDE, text);
+        let file = home.path(OVERRIDE).display().to_string();
+        home.containers(&BANK, |made| {
+            let files = &mut made["Config"]["Labels"]["com.docker.compose.project.config_files"];
+            *files = format!("{},{file}", files.as_str().unwrap()).into();
+        });
+        home
+    };
+    let built = ["pseudolife-daemon:0.34.0", "pseudolife-extractor:0.34.0"];
+    for (text, stays) in [
+        (
+            "# pseudolife-mcp install: managed override\nservices: {}\n",
+            false,
+        ),
+        ("services: {}\n", true),
+    ] {
+        let home = with_an_override(text);
+        let (code, said) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{text}: {said}");
+        assert_eq!((home.things("c").len(), home.things("v").len()), (0, 5));
+        for image in built {
+            assert_eq!(
+                home.things("i").contains(&image.into()),
+                stays,
+                "{text}: {said}"
+            );
+            let named = format!("the image {image} of pseudolife-mcp-");
+            assert_eq!(said.contains(&named), stays, "{text}: {said}");
+        }
+    }
+    let home = Home::with_a_bank();
+    home.change(
+        "stand-in/things/c/pseudolife-mcp-extractor",
+        "\"Image\":\"pseudolife-extractor:0.34.0\"",
+        "\"Image\":\"mine:1\"",
+    );
+    home.write(
+        "stand-in/things/i/mine:1",
+        "id-pseudolife-extractor:0.34.0\n",
+    );
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(home.things("i").contains(&"mine:1".into()), "{text}");
+    assert!(
+        text.contains("the image mine:1 of pseudolife-mcp-extractor"),
+        "{text}"
+    );
+}
+
+/// The notes of an earlier uninstall name a last backup. A bank that was set
+/// up again since can hold more: the container that keeps its volumes is then
+/// a newer one, also when somebody took the bank down.
+#[cfg(unix)]
+#[test]
+fn a_backup_from_before_the_bank_was_set_up_again_counts_for_nothing() {
+    for (created, stays) in [
+        ("2020-01-02T03:04:05.6Z", false),
+        ("2099-01-02T03:04:05.6Z", true),
+    ] {
+        let home = Home::with_a_bank();
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{text}");
+        home.install();
+        let mut made: serde_json::Value =
+            serde_json::from_str(&keeper(&["my-bank", "my-state"])).unwrap();
+        made["Created"] = created.into();
+        home.write(&format!("stand-in/things/k/{KEEPER}"), &made.to_string());
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{text}");
+        assert_eq!(
+            home.things("k").len(),
+            usize::from(stays),
+            "{created}: {text}"
+        );
+        let named = format!("docker rm --force {KEEPER}");
+        assert_eq!(text.contains(&named), stays, "{created}: {text}");
+    }
+}
+
 /// `docker compose down` came first, as the guide said before this command.
 /// The installer opens that bank with the records, so they stay.
 #[cfg(unix)]
@@ -1982,6 +2152,9 @@ fn the_records_of_a_bank_that_was_taken_down_stay() {
             std::fs::create_dir(home.path("stand-in/things").join(kind)).unwrap();
         }
         home.write("stand-in/things/v/pseudolife-mcp-bank-pg18", "");
+        if protected {
+            home.write("stand-in/things/t/mixed", "");
+        }
         let docker = |home: &Home| ["n", "i", "v", "t", "k"].map(|kind| home.things(kind));
         let before = docker(&home);
         let (code, text) = home.run(&["--yes"]);
@@ -1997,6 +2170,9 @@ fn the_records_of_a_bank_that_was_taken_down_stay() {
         ] {
             assert!(text.contains(named), "{named}: {text}");
         }
+        // Who follows this takes back what they set there themselves, too.
+        let more = text.contains("and you have set more there than Pseudolife did");
+        assert_eq!(more, protected, "{text}");
         let warned = text.contains("\"docker volume prune -a\" would delete");
         assert_eq!(warned, !protected, "{text}");
     }
@@ -2114,11 +2290,10 @@ fn a_volume_that_could_hold_something_else_is_not_taken_for_models() {
         );
     };
     let unknown_settings: fn(&Home) = |home| {
-        home.change(
-            "stand-in/things/c/pseudolife-mcp-daemon",
-            "\"Destination\":\"/data\"",
-            "\"Destination\":\"/elsewhere\"",
-        );
+        home.containers(&BANK[..1], |made| {
+            made["Mounts"][0] =
+                serde_json::json!({"Type": "bind", "Source": "/mine", "Destination": "/data"});
+        });
     };
     for (case, change) in [
         ("another project", another_project),
@@ -2142,22 +2317,14 @@ fn a_bank_that_a_stack_manager_started_under_our_name_stays() {
     let docker = |home: &Home| ["c", "n", "i", "v", "t", "k"].map(|kind| home.things(kind));
     let started_with = |file: &str, mark: &str| {
         let home = Home::with_a_bank();
-        let ops = home.path("checkout/ops").display().to_string();
-        for name in home.things("c") {
-            let name = format!("stand-in/things/c/{name}");
-            let files = format!("{ops}/docker-compose.yml,{ops}/docker-compose.ghcr.yml");
-            home.change(&name, &files, file);
-            home.change(
-                &name,
-                &format!("working_dir\":\"{ops}\""),
-                "working_dir\":\"/no/such\"",
-            );
-            home.change(
-                &name,
-                "activation\":\"a1\"",
-                &format!("activation\":\"{mark}\""),
-            );
-        }
+        home.containers(&BANK, |made| {
+            let labels = &mut made["Config"]["Labels"];
+            labels["com.docker.compose.project.config_files"] = file.into();
+            labels["com.docker.compose.project.working_dir"] = "/no/such".into();
+            if labels.get("org.pseudolife.activation").is_some() {
+                labels["org.pseudolife.activation"] = mark.into();
+            }
+        });
         home
     };
     for (file, mark) in [
@@ -2198,6 +2365,28 @@ fn a_checkout_from_before_is_brought_to_this_version_first() {
             text.contains("checkout/ops/install.sh\n"),
             "{version}: {text}"
         );
+    }
+}
+
+/// The installer makes up a new password where it finds no settings file.
+#[cfg(unix)]
+#[test]
+fn a_checkout_without_its_settings_gets_the_kept_ones_first() {
+    for there in [true, false] {
+        let home = Home::with_a_bank();
+        if !there {
+            std::fs::remove_file(home.path("checkout/ops/.env")).unwrap();
+        }
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{text}");
+        let copy = format!(
+            "  cp '{}' '{}'\n",
+            home.path(".pseudolife-mcp/kept-bank/ops.env").display(),
+            home.path("checkout/ops/.env").display()
+        );
+        assert_eq!(text.contains(&copy), !there, "{copy}: {text}");
+        let read_me = home.read(".pseudolife-mcp/kept-bank/README.txt");
+        assert_eq!(read_me.contains(&copy), !there, "{read_me}");
     }
 }
 
