@@ -3,6 +3,7 @@ hour's list): a per-user service manager, asked for before anything is
 downloaded instead of after it, and a Claude Code that is signed in. Each case
 runs the installers' own blocks, with stand-ins for systemd and Docker.
 """
+import shlex
 import sys
 
 import pytest
@@ -14,6 +15,10 @@ from tests.test_installer_client_only_ps_native import _PowerShell, _output
 NO_MANAGER = "systemctl --user does not answer in this login"
 SIGNED_OUT = "Claude Code does not look signed in"
 RERUN = "if this run has ended by then, rerun the installer"
+
+
+# What Windows keeps for the user and for the computer, which no test may read.
+KEPT = "[Environment]::GetEnvironmentVariable($name, $_)"
 
 
 def _between(script, start, end):
@@ -111,7 +116,8 @@ def test_a_claude_that_is_not_signed_in_is_said_before_the_download(tmp_path, st
 
 @pytest.mark.parametrize("state, said", [
     ("signed-out", True), ("signed-in", False), ("api-key", True), ("key-helper", False), ("bedrock", False),
-    ("codex", False),
+    ("codex", False), ("User/ANTHROPIC_API_KEY", False), ("Machine/ANTHROPIC_AUTH_TOKEN", False),
+    ("User/CLAUDE_CONFIG_DIR", False), ("settings-in-use", True),
 ])
 def test_powershell_says_the_same(tmp_path, state, said):
     if sys.platform == "darwin":
@@ -127,13 +133,63 @@ def test_powershell_says_the_same(tmp_path, state, said):
                                               encoding="utf-8")
     env = {"ANTHROPIC_API_KEY": "fixture"} if state == "api-key" else {}
     block = _between("install-native.ps1", "# >>> extractor login check >>>", "# <<< extractor login check <<<")
-    proc = ps.run(f"$Extractor='claude-only'\n$claudeShimMode=${'false' if state == 'codex' else 'true'}\n" + block
+    assert block.count(KEPT) == 1
+    block = block.replace(KEPT, '$kept["$_/$name"]')
+    kept = ""
+    if state == "User/CLAUDE_CONFIG_DIR":
+        elsewhere = tmp_path / "another profile"
+        elsewhere.mkdir()
+        (elsewhere / ".credentials.json").write_text("{}", encoding="utf-8")
+        kept = f"$kept['{state}'] = '{elsewhere}'\n"
+    elif "/" in state:
+        kept = f"$kept['{state}'] = 'fixture'\n"
+    elif state == "settings-in-use":
+        # Claude Code may hold the file, or replace it, while this reads it.
+        (folder / "settings.json").write_text("{}", encoding="utf-8")
+        kept = ("function Get-Content { [CmdletBinding()] param($LiteralPath, [switch]$Raw) "
+                "Write-Error 'the file is in use' }\n")
+    proc = ps.run("$kept = @{}\n" + kept + f"$Extractor='claude-only'\n$claudeShimMode=${'false' if state == 'codex' else 'true'}\n" + block
                   + '\n"AFTER"\n', extra_env=env)
     output = _output(proc)
     assert proc.returncode == 0 and "AFTER" in output, output
     assert (SIGNED_OUT in output.replace("\n", " ")) == said, output
     block = block.replace("\n", " ")
     assert RERUN in block
+
+
+def test_the_printed_start_command_survives_a_space_in_a_path(tmp_path):
+    """The way on that the refusal names: the command of a -fallback install."""
+    variants = _bash_variants()
+    if not variants:
+        pytest.skip("Bash unavailable")
+    shell = _Shell(variants[0], tmp_path)
+    _stub(shell.bin / "uname", "echo Linux\n")
+    _stub(shell.bin / "systemctl", "exit 1\n")
+    launcher = shell.home / "my tools" / "pseudolife-mcp"
+    launcher.parent.mkdir()
+    _stub(launcher, "exit 1\n")
+    block = _between("install-native.sh", "# >>> shim autostart >>>", "# <<< shim autostart <<<")
+    proc = shell.run("step() { :; }\nensure_shim() { :; }\nCLIENT_ONLY=\nSHIM_OK=1\nEXTRACTOR=claude-fallback\n"
+                     "claude_shim_mode=1\nSHIM_PORT=8082\nMODEL=fixture\nrepo='/src/my checkout'\n"
+                     'SHIM_PATH="$HOME/my tools/pseudolife-mcp"\n' + block, strict="set -euo pipefail")
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    for said in ("  Re-run later: ", "  Or start it manually: "):
+        [line] = [line for line in output.splitlines() if line.startswith(said)]
+        words = shlex.split(line.removeprefix(said))
+        assert words[0].endswith("/my tools/pseudolife-mcp") and words[1] == "extractor-shim", output
+        assert words[words.index("--repo") + 1] == "/src/my checkout", output
+
+
+def test_powershell_prints_the_rerun_with_a_space_in_a_path(tmp_path):
+    ps = _PowerShell(tmp_path)
+    source = (ROOT / "ops" / "install-native.ps1").read_text(encoding="utf-8")
+    lines = [line.strip() for line in source.splitlines()
+             if line.strip().startswith(("$autostartArgs = ", "$typed = ", "$rerun = "))]
+    assert len(lines) == 3 and source.count("& $typed $autostartArgs") == 2, lines
+    proc = ps.run("$shimAutostartFamily='claude'; $ShimPort=8082; $Model='fixture'; $repo='C:\\my checkout'\n"
+                  + "\n".join(lines) + "\n$rerun\n")
+    assert proc.returncode == 0 and '--repo "C:\\my checkout" --port 8082' in proc.stdout, _output(proc)
 
 
 def test_the_check_comes_before_every_download():

@@ -2028,7 +2028,7 @@ if ($claudeShimMode -and -not $IsMacOS) {
     $claudeSigned = (& $lasting "ANTHROPIC_API_KEY") -or (& $lasting "ANTHROPIC_AUTH_TOKEN") -or
         (Test-Path -LiteralPath (Join-Path $claudeFolder ".credentials.json") -PathType Leaf) -or
         ((Test-Path -LiteralPath $claudeSettings -PathType Leaf) -and
-         "$(Get-Content -LiteralPath $claudeSettings -Raw)" -cmatch '"(apiKeyHelper|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_[A-Z]+)"')
+         "$(Get-Content -LiteralPath $claudeSettings -Raw -ErrorAction SilentlyContinue)" -cmatch '"(apiKeyHelper|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_[A-Z]+)"')
     if (-not $claudeSigned) {
         Write-Warning "Claude Code does not look signed in for the extractor's service, and extractor mode $Extractor asks it for every dream. Run claude once and sign in, and if this run has ended by then, rerun the installer. Notes are kept meanwhile. A login that only this window's environment holds or points to does not reach the service."
     }
@@ -4460,7 +4460,8 @@ if ($shimAutostartFamily) {
     $familyLabel = if ($shimAutostartFamily -eq "claude") { "Claude" } else { "Codex" }
     Step "Registering the $familyLabel shim autostart (Task Scheduler, for this user; no elevation needed)..."
     $autostartArgs = @("extractor-shim", "install-autostart", $shimAutostartFamily, "--repo", $repo, "--port", "$ShimPort", "--model", $Model)
-    $rerun = "pseudolife-mcp " + ($autostartArgs -join " ")
+    $typed = { ($args[0] | ForEach-Object { if ("$_" -match '\s') { "`"$_`"" } else { "$_" } }) -join " " }  # as a person types them
+    $rerun = "pseudolife-mcp $(& $typed $autostartArgs)"
     if (-not (Install-ShimOnce) -or -not $script:shimInstallPath) {
         Write-Warning "Shim autostart was not registered: the native client is unavailable (see above)."
         $script:extractorAutostartFailure = "Shim autostart was not registered because the native client is unavailable. Fix the native client install and rerun the installer with the same extractor mode."
@@ -4487,7 +4488,7 @@ if ($shimAutostartFamily) {
         } elseif ($autostartCode -ne 0) {
             Write-Warning "Shim autostart registration or start failed (see the message above)."
             $script:extractorAutostartFailure = "Shim autostart registration or start failed. Fix the reported error and rerun the installer with the same extractor mode."
-            Write-Host "  Re-run later in a normal (not elevated) pwsh once the message above is dealt with: & `"$($script:shimInstallPath)`" $($autostartArgs -join ' ')"
+            Write-Host "  Re-run later in a normal (not elevated) pwsh once the message above is dealt with: & `"$($script:shimInstallPath)`" $(& $typed $autostartArgs)"
             # Only on a free port: on Windows a second shim fails to bind while one listens.
             if (-not (Get-NetTCPConnection -LocalPort $ShimPort -State Listen -ErrorAction SilentlyContinue)) {
                 Write-Host "  Or start it manually: & `"$($script:shimInstallPath)`" extractor-shim $shimAutostartFamily --repo `"$repo`" --port $ShimPort --model $Model"

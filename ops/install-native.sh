@@ -4730,7 +4730,7 @@ if [ -n "$shim_autostart_family" ]; then
     elif [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
         echo "WARNING: shim autostart was not registered: the native client is unavailable (see above)" >&2
         EXTRACTOR_AUTOSTART_FAILURE="Shim autostart was not registered because the native client is unavailable. Fix the native client install and rerun the installer with the same extractor mode."
-        echo "  Re-run later: pseudolife-mcp ${shim_autostart_args[*]}" >&2
+        echo "  Re-run later: pseudolife-mcp$(printf ' %q' "${shim_autostart_args[@]}")" >&2
     # The stable launcher, not the numbered runtime it starts: the service
     # then runs whatever release a later update installs.
     elif "$SHIM_PATH" "${shim_autostart_args[@]}" --native-exe "$SHIM_PATH"; then
@@ -4746,8 +4746,8 @@ if [ -n "$shim_autostart_family" ]; then
         else
             echo "WARNING: shim autostart registration failed (see above: usually no systemd --user on this host)" >&2
             EXTRACTOR_AUTOSTART_FAILURE="Shim autostart registration or start failed. Fix the reported error and rerun the installer with the same extractor mode."
-            echo "  Re-run later: $SHIM_PATH ${shim_autostart_args[*]} --native-exe $SHIM_PATH" >&2
-            echo "  Or start it manually: $SHIM_PATH extractor-shim $shim_autostart_family --repo $repo --port $SHIM_PORT --model $MODEL" >&2
+            echo "  Re-run later:$(printf ' %q' "$SHIM_PATH" "${shim_autostart_args[@]}" --native-exe "$SHIM_PATH")" >&2
+            echo "  Or start it manually:$(printf ' %q' "$SHIM_PATH" extractor-shim "$shim_autostart_family" --repo "$repo" --port "$SHIM_PORT" --model "$MODEL")" >&2
         fi
     fi
 fi
