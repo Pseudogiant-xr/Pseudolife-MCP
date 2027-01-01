@@ -2869,7 +2869,7 @@ async fn undoing_a_conversion_keeps_a_later_value_beside_the_list() {
                    WHERE kind = 'member' AND attribute IN ('latency µs', 'delay µs')",
     )
     .await;
-    // Up to 0.34.0 a forget left the dream's undo record of the fact.
+    // Up to 0.35.0 a forget left the dream's undo record of the fact.
     sql(
         &f.ready,
         "CREATE TABLE kept_slots AS SELECT * FROM dream_run_slots",
@@ -2918,7 +2918,8 @@ async fn undoing_a_conversion_keeps_a_later_value_beside_the_list() {
 
 /// A total is never turned into an entry. One that a Python bank kept under
 /// its old name comes back beside the list a dream made of its replacement.
-/// It is older than the dream, so the undo puts the replacement back.
+/// It is older than the dream, so the undo puts the replacement back, unless
+/// somebody has confirmed the total since.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn undoing_a_conversion_is_not_held_up_by_an_older_value_that_came_back() {
@@ -2927,26 +2928,43 @@ async fn undoing_a_conversion_is_not_held_up_by_an_older_value_that_came_back() 
         "memory:\n  cortex:\n    dream_slot_match_threshold: 0.0\ndream:\n  quarantine_low_trust: false\n",
     )
     .await;
-    let attr = "latency µs";
-    fact(&f.app, "Sample", attr, "27 species", Some("user")).await;
+    let attrs = ["latency µs", "delay µs"];
+    for attr in attrs {
+        fact(&f.app, "Sample", attr, "27 species", Some("user")).await;
+    }
     sql(
         &f.ready,
         "UPDATE facts SET attribute_norm = replace(attribute_norm, 'µ', 'μ')",
     )
     .await;
-    let args = json!({"scope":"fact","entity":"Sample","attribute":attr});
-    tool(&f.app, "memory_forget", args).await;
-    fact(&f.app, "Sample", attr, "granite", None).await;
-    let add = (claim("Sample", attr, "violin", Some("add")), None);
-    let id = pass_over(&f.svc, &f.ready, &[], &[add], &[]).await;
+    for attr in attrs {
+        let args = json!({"scope":"fact","entity":"Sample","attribute":attr});
+        tool(&f.app, "memory_forget", args).await;
+        fact(&f.app, "Sample", attr, "granite", None).await;
+    }
+    let changes = attrs.map(|a| (claim("Sample", a, "violin", Some("add")), None));
+    let id = pass_over(&f.svc, &f.ready, &[], &changes, &[]).await;
     let f = Box::pin(f.reopen()).await;
-    let both = resident(&f.ready, "Sample", attr);
-    assert_eq!(both.len(), 3, "the total beside the list: {both:?}");
+    let confirm = json!({"entity":"Sample","attribute":"delay µs","member":"27 species"});
+    let out = tool(&f.app, "memory_set_add", confirm).await;
+    assert_eq!(out["action"], "confirmed", "{out}");
+    let both = attrs.map(|a| resident(&f.ready, "Sample", a));
+    for rows in &both {
+        assert_eq!(rows.len(), 3, "the total beside the list: {rows:?}");
+    }
 
     let rolled = rollback(&f.app, Some(json!(id))).await;
-    assert_eq!(outcome(&rolled, attr), "reverted", "{rolled}");
-    let back = vec![scalar("granite", &["agent"], &[])];
-    holds(&f.ready, "Sample", attr, back.clone(), &rolled).await;
+    assert_eq!(outcome(&rolled, attrs[0]), "reverted", "{rolled}");
+    assert_eq!(outcome(&rolled, attrs[1]), "skipped:superseded_by_later");
+    let want = [
+        vec![scalar("granite", &["agent"], &[])],
+        both[1].clone(),
+    ];
+    for (attr, rows) in attrs.iter().zip(&want) {
+        holds(&f.ready, "Sample", attr, rows.clone(), &rolled).await;
+    }
     let f = Box::pin(f.reopen()).await;
-    holds(&f.ready, "Sample", attr, back, &rolled).await;
+    for (attr, rows) in attrs.iter().zip(&want) {
+        holds(&f.ready, "Sample", attr, rows.clone(), &rolled).await;
+    }
 }
