@@ -927,6 +927,11 @@ itself. If Antigravity lost its login, [restore it](remote-bank.md#troubleshooti
 with `--client antigravity`. With a new pairing code, run this command
 and enter the code when prompted.
 
+An entry that you copied into T3 Code's own settings file is not changed by
+`connect`, `move` or `update`. After one of them has changed the bank or the
+login, copy the `pseudolife-memory` entry again, leave the other servers in
+that file, and restart T3 Code.
+
 ```bash
 pseudolife-mcp connect <address> --read-code --client antigravity
 ```

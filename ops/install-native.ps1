@@ -3772,7 +3772,7 @@ function Install-SelectedClient([string]$selectedClient) {
         }
         if (Test-AntigravityHere -Asked) { New-Item -ItemType Directory -Force -Path $antigravityDir -ErrorAction SilentlyContinue | Out-Null }
         if (-not (Test-Path -LiteralPath $antigravityDir -PathType Container)) {
-            Write-ClientSetupFailure antigravity "Open Antigravity to create ~/.gemini/config, then rerun."
+            Write-ClientSetupFailure antigravity "Open Antigravity once, or create the folder ~/.gemini/config yourself, then rerun."
             return
         }
         if (-not (Install-ShimOnce) -or -not $script:shimInstallPath) {

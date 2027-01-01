@@ -3891,7 +3891,7 @@ for selected_client in $CLIENTS; do
             continue
         fi
         if ! antigravity_here asked || ! mkdir -p "$HOME/.gemini/config"; then
-            warn_client_failure antigravity "Open Antigravity to create ~/.gemini/config, then rerun."
+            warn_client_failure antigravity "Open Antigravity once, or create the folder ~/.gemini/config yourself, then rerun."
             continue
         fi
         ensure_shim
