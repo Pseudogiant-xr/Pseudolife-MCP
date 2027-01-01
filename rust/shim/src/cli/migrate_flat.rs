@@ -264,7 +264,7 @@ fn require_config_owner(path: &Path, account: u32) -> Result<(), String> {
     if fs::symlink_metadata(path).is_ok_and(|meta| meta.uid() == account) {
         Ok(())
     } else {
-        Err("cannot replace the installed config as a different account; retry as the owner of config.yaml".into())
+        Err("make sure the daemon account owns config.yaml, then retry as that account".into())
     }
 }
 
@@ -2180,11 +2180,9 @@ mod tests {
         fs::write(&path, b"memory: {}\n").unwrap();
         let me = rustix::process::geteuid().as_raw();
         require_config_owner(&path, me).unwrap();
-        assert!(
-            require_config_owner(&path, me ^ 1)
-                .unwrap_err()
-                .contains("owner")
-        );
+        let error = require_config_owner(&path, me ^ 1).unwrap_err();
+        assert!(error.contains("daemon account owns config.yaml"));
+        assert!(error.contains("retry as that account"));
         fs::remove_file(path).unwrap();
     }
 

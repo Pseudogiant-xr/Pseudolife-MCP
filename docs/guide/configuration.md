@@ -4056,9 +4056,10 @@ The LongMemEval measurements cited in this section came from the Python engine.
     `pseudolife-mcp migrate-flat --apply --data-dir PATH --external-recovery-verified`
     on the bank host, with `PSEUDOLIFE_MCP_DATABASE_URL` set to that stopped
     bank. Native execution needs both `pseudolife-mcp` and
-    `pseudolife-daemon` installed, plus PostgreSQL's `pg_dump`. On Unix a
-    retry that needs to replace an already installed flat config must run
-    as the owner of that file.
+    `pseudolife-daemon` installed, plus PostgreSQL's `pg_dump`. On Unix, if
+    a retry refuses to replace the config because another account owns it,
+    have an administrator give the daemon account ownership of `config.yaml`.
+    Keep the daemon stopped and retry as that account.
 
   Without the explicit recovery acknowledgement, the command refuses
   before accessing the bank or config. With it, the command:
