@@ -29,10 +29,11 @@
 //! other container was started or recreated (a missing daemon's container
 //! may have been created, not started), and the installer records no
 //! success, so its next run checks again.
-use super::state::compose_args;
+use super::{engine::LOCAL_PG, state::compose_args};
 use crate::cli::update::{
     DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, UpdateError,
     engine::compose_config,
+    images::PG_IMAGE,
     postgres::{CONFIG_HASH, PG_SERVICE, rollback_reference},
     provider_env,
     seams::{Environment, stamp},
@@ -227,6 +228,16 @@ pub(crate) struct Stage {
     /// Stands in for a Docker so slow the waits' deadline has passed.
     #[cfg(test)]
     pub expired: bool,
+}
+
+/// The image under whose name the one that PostgreSQL runs is kept: one name
+/// for every release's image, because one for each would keep them all.
+fn anchored(image: &str) -> &str {
+    if image.starts_with(&format!("{PG_IMAGE}:")) {
+        LOCAL_PG
+    } else {
+        image
+    }
 }
 
 impl Stage {
@@ -532,9 +543,10 @@ impl Stage {
     }
 
     /// The image PostgreSQL runs, kept under a name of its own
-    /// (`<image>-installer-running`) before a build moves the service's
-    /// tag: the containerd image store drops an image once its last name
-    /// moves, and the rollback tag is made from it. Where that store already
+    /// (`<image>-installer-running`, for a release's image the local build's
+    /// name) before a build moves the service's tag: the containerd image
+    /// store drops an image once its last name moves, and the rollback tag is
+    /// made from it. Where that store already
     /// dropped it (a build by an earlier installer), the container itself is
     /// kept with `docker commit`, once per container, paused from the check
     /// of what it holds to the end of the copy. Returns the kept image's id.
@@ -543,7 +555,7 @@ impl Stage {
             .as_str()
             .filter(|s| !s.is_empty())
             .unwrap_or(PG_SERVICE);
-        let name = rollback_reference(image, "installer-running");
+        let name = rollback_reference(anchored(image), "installer-running");
         let running = container["Image"].as_str().unwrap_or("");
         let id = container["Id"].as_str().unwrap_or("");
         let failed = || {

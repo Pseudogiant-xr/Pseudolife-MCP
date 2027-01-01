@@ -3071,6 +3071,28 @@ fn an_image_pinned_by_a_long_tag_still_moves_and_can_go_back() {
 }
 
 #[test]
+fn a_postgres_on_its_rollback_tag_still_moves_and_can_go_back() {
+    // Issue #2226: the installer names the rollback tag that PostgreSQL runs.
+    for kept in ["pre-update-pl", "pre-install"] {
+        let (layout, host) = standard();
+        let mut u = scoped(&host, &layout, 2);
+        let scope = u.rollback_scope.clone().unwrap();
+        let named = format!("{PG_REPOSITORY}:18-0.27.0-{kept}-{scope}-20260601-000000");
+        host.set(|s| s.release["services"][PG_SERVICE]["image"] = json!(named));
+        let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+        assert_eq!(plan.image, named);
+        u.postgres_apply(&plan, "daemon-id").unwrap();
+        let taken = u.report.rollback["postgres"]["tag"].as_str().unwrap();
+        assert!(
+            taken.starts_with(&format!("{PG_REPOSITORY}:18-0.27.0-pre-update-pl-")),
+            "{taken}"
+        );
+        assert!(repository_and_tag(taken).1.len() <= MAX_TAG, "{taken}");
+        assert!(tags(&host).contains(&taken.to_owned()), "{taken}");
+    }
+}
+
+#[test]
 fn an_older_image_something_still_names_or_uses_stays() {
     let elsewhere = format!(
         "{PG_REPOSITORY}:18-0.25.0-pre-update-pl-{}-20260402-000000",

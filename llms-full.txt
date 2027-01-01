@@ -523,8 +523,8 @@ commands if it is missing.
 `ghcr.io/pseudogiant-xr/pseudolife-pg:18-<version>`, and builds none. A rerun
 keeps the image PostgreSQL runs; `pseudolife-mcp update` moves it to the next
 release's. A PostgreSQL that the installer of release 0.35.0 or earlier built
-stays on that build until the next update, and an image or a `build:` of your
-own in `docker-compose.override.yml` is always kept.
+stays a local build, which a rerun can build again, until the next update. An
+image or a `build:` of your own in `docker-compose.override.yml` is always kept.
 
 **PostgreSQL on a rerun.** A rerun that would not replace the PostgreSQL
 container leaves it as it is and takes no backup. When it would (a rebuilt

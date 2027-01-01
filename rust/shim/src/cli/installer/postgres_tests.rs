@@ -957,6 +957,19 @@ fn an_image_the_containerd_store_dropped_is_kept_from_its_container_once() {
 }
 
 #[test]
+fn the_images_of_all_releases_are_kept_under_one_name() {
+    // Issue #2226: one name per release would keep every release's image.
+    for (image, name) in [
+        (IMAGE, IMAGE),
+        ("ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.35.0", IMAGE),
+        ("ghcr.io/pseudogiant-xr/pseudolife-pg:18", IMAGE),
+        ("my-postgres:18", "my-postgres:18"),
+    ] {
+        assert_eq!(anchored(image), name);
+    }
+}
+
+#[test]
 fn a_kept_image_is_refused_when_docker_cannot_keep_it() {
     let run = Run::new();
     run.host.set(|w| w.dropped = true);
