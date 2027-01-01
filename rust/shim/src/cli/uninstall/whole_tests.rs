@@ -1529,10 +1529,10 @@ case "$1 $2" in
   "image ls") ls "$s/i" | tr + / ;;
   "image inspect") cat "$s/i/$(plain "$5")" ;;
   "image rm") rm "$s/i/$(plain "$3")" ;;
-  "volume ls") if [ "$3" = --filter ]; then for f in "$s"/v/*; do read -r p l < "$f"; [ "$p" = "${4##*=}" ] && printf '%s\t%s\n' "${f##*/}" "$l"; done; exit 0; else ls "$s/v"; fi ;;
+  "volume ls") if [ "$3" = --filter ]; then for f in "$s"/v/*; do read -r l p < "$f"; [ "$p" = "${4##*=}" ] && printf '%s\t%s\n' "${f##*/}" "$l"; done; exit 0; else ls "$s/v"; fi ;;
   "volume rm") rm "$s/v/$3" ;;
   "volume inspect") [ -e "$s/v/$3" ] ;;
-  "volume create") for n; do :; done; echo "pseudolife-mcp pseudolife_rust_models" > "$s/v/$n" ;;
+  "volume create") for n; do :; done; echo "pseudolife_rust_models pseudolife-mcp" > "$s/v/$n" ;;
   "run --rm") echo ready ;;
   "inspect pseudolife-mcp-daemon") echo "No such object: $2" >&2; exit 1 ;;
   "inspect -f") [ -e "$s/c/$4" ] || { echo "No such container: $4" >&2; exit 1; }; echo '{"org.pseudolife.engine":"rust"}' ;;
@@ -1677,15 +1677,15 @@ impl Home {
             ("my-bank", ""),
             ("my-state", ""),
             ("pseudolife-mcp-bank-copy", ""),
-            ("pseudolife-mcp_mine", "pseudolife-mcp mine\n"),
-            ("renamed-models", "pseudolife-mcp pseudolife_rust_models\n"),
+            ("pseudolife-mcp_mine", "mine pseudolife-mcp\n"),
+            ("renamed-models", "pseudolife_rust_models pseudolife-mcp\n"),
             (
                 "pseudolife-mcp_pseudolife_rust_models",
-                "pseudolife-mcp pseudolife_rust_models\n",
+                "pseudolife_rust_models pseudolife-mcp\n",
             ),
             (
                 "pseudolife-mcp_pseudolife_extractor_model",
-                "pseudolife-mcp pseudolife_extractor_model\n",
+                "pseudolife_extractor_model pseudolife-mcp\n",
             ),
         ] {
             home.write(&format!("stand-in/things/v/{volume}"), label);
@@ -2103,7 +2103,7 @@ fn a_volume_that_could_hold_something_else_is_not_taken_for_models() {
     let another_project: fn(&Home) = |home| {
         home.write(
             &format!("stand-in/things/v/{MODELS}"),
-            "mine pseudolife_rust_models\n",
+            "pseudolife_rust_models mine\n",
         );
     };
     let used_for_more: fn(&Home) = |home| {
