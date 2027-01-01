@@ -6,7 +6,7 @@
 //! project label plus the recorded local environment permits an installer
 //! rerun. No Docker output (which may contain credentials) reaches an error.
 //! Each refusal is ops/preflight.py's, except the native-only one for a port
-//! that cannot be bound while no service answers on it (#1905), printed as
+//! that remains unavailable after the wait (#1905, #2883), printed as
 //! `FAIL <message>` on stderr with exit 1; success prints its one `OK` line.
 use crate::cli::update::provider_env::left_to_file;
 use serde_json::Value;
@@ -47,6 +47,12 @@ pub(super) trait Host {
     /// `docker(*args, input=..., failure=...)`: stdout, or the refusal.
     fn docker(&self, args: &[&str], input: Option<&str>, failure: Option<&str>) -> Result<String>;
     fn port_use(&self, port: u16) -> PortUse;
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+    fn sleep(&self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
     fn file_text(&self, path: &Path) -> Option<String>;
     fn is_file(&self, path: &Path) -> bool;
     fn is_dir(&self, path: &Path) -> bool;
@@ -117,18 +123,13 @@ fn decide(platform: Platform, probes: Probes) -> PortUse {
         return PortUse::Free;
     }
     match platform {
-        // TIME-WAIT never blocks a bind here, and std's plain bind answers as
-        // an exclusive one does for every listener shape: a refused bind is
-        // a service, as it always was.
-        Platform::Windows => PortUse::Listener,
         // A SO_REUSEADDR bind still fails beside every listener shape, and
         // passes over TIME-WAIT whose listener had the option, as the
         // container runtime's own publication does.
         Platform::Linux if probes.reuse_bind == Some(Bind::Bound) => PortUse::Free,
-        // On macOS that bind succeeds beside a same-user listener on every
-        // address, so it is never tried: nothing there turns a refused bind
-        // into a pass. Only the wording depends on whether a service answers,
-        // and only for an address-in-use refusal, the one TIME-WAIT gives.
+        // Mirrored WSL can keep a Windows port busy after its publisher
+        // stops (#2883). On every platform only an explicit refusal on an
+        // in-use address earns a wait. It never substitutes for a bind.
         _ if probes.plain_bind == Bind::InUse && probes.loopback_refused == Some(true) => {
             PortUse::Unbindable
         }
@@ -142,10 +143,8 @@ fn probe(platform: Platform, port: u16) -> Probes {
     let plain_bind = bind(port, false);
     let reuse_bind =
         (plain_bind != Bind::Bound && platform == Platform::Linux).then(|| bind(port, true));
-    let loopback_refused = (plain_bind == Bind::InUse
-        && platform != Platform::Windows
-        && reuse_bind != Some(Bind::Bound))
-    .then(|| loopback_connect_refused(port));
+    let loopback_refused = (plain_bind == Bind::InUse && reuse_bind != Some(Bind::Bound))
+        .then(|| loopback_connect_refused(port));
     Probes {
         plain_bind,
         reuse_bind,
@@ -222,11 +221,13 @@ fn bind(port: u16, reuse: bool) -> Bind {
 
 /// Whether a loopback connect to `port` is refused outright. Accepted, timed
 /// out (a full backlog) or any other error counts as a service answering,
-/// so only a refusal can change the answer, and only its wording.
+/// even if the application never sends a byte.
 fn loopback_connect_refused(port: u16) -> bool {
     let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
+    // Windows may retry a refused connection for about two seconds.
+    let timeout = Duration::from_secs(if cfg!(windows) { 3 } else { 1 });
     matches!(
-        std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)),
+        std::net::TcpStream::connect_timeout(&address, timeout),
         Err(error) if error.kind() == io::ErrorKind::ConnectionRefused
     )
 }
@@ -683,15 +684,19 @@ fn lite_data_dirs(host: &dyn Host) -> Vec<PathBuf> {
 
 /// `preflight_lite.refusal`: an initialized lite bank the Docker install
 /// would not migrate.
-fn lite_refusal(
+fn check_lite(
     host: &dyn Host,
     containers: &[Value],
     configured: bool,
     recorded_volumes: bool,
-) -> Option<String> {
-    let bank = lite_data_dirs(host)
+    ports: &mut Ports,
+) -> Result<()> {
+    let Some(bank) = lite_data_dirs(host)
         .into_iter()
-        .find(|p| host.is_file(&p.join("embedded_pg/PG_VERSION")))?;
+        .find(|p| host.is_file(&p.join("embedded_pg/PG_VERSION")))
+    else {
+        return Ok(());
+    };
     let own_daemons: Vec<&Value> = containers
         .iter()
         .filter(|c| {
@@ -706,12 +711,12 @@ fn lite_refusal(
     // port check's own refusal.
     if configured
         && (!own_daemons.is_empty() || recorded_volumes)
-        && (own_listener || host.port_use(8765) != PortUse::Listener)
+        && (own_listener || ports.usage(host, 8765)? != PortUse::Listener)
     {
-        return None;
+        return Ok(());
     }
     let bank = bank.display();
-    Some(format!(
+    refuse(format!(
         "An initialized lite bank exists at {bank}. Docker installation would not migrate it. Migrate it first with \"Move a lite bank to Docker\" (docs/guide/configuration.md#move-a-lite-bank-to-docker, https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/configuration.md#move-a-lite-bank-to-docker): stop the lite daemon and clients, back the stopped bank up with the pip release that still opens it (pseudolife-mcp 0.23.x, installed into its own virtualenv as the guide shows, because the native client refuses a lite bank): run that virtualenv's pseudolife-mcp backup --data-dir \"{bank}\" --out <new-backup-dir-outside-lite-data>, verify its Postgres is stopped, move only embedded_pg to a preserved sibling, install Docker, then explicitly restore both artifacts. Keep the lite bank and its backups until the Docker bank is verified. Nothing changed."
     ))
 }
@@ -726,8 +731,12 @@ fn mounted_volumes(container: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-/// `check(env_file)`.
-pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()> {
+fn check_resources(
+    host: &dyn Host,
+    repo: &Path,
+    env_file: &Path,
+    ports: &mut Ports,
+) -> Result<Vec<Value>> {
     let ids_text = host.docker(&["ps", "-a", "--format", "{{.ID}}"], None, None)?;
     let ids: Vec<&str> = ids_text.split_whitespace().collect();
     let containers: Vec<Value> = if ids.is_empty() {
@@ -861,14 +870,43 @@ pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()>
             ));
         }
     }
-    if let Some(message) = lite_refusal(
+    check_lite(
         host,
         &containers,
         host.is_file(env_file),
         managed && volumes.contains(&bank) && volumes.contains(&state),
-    ) {
-        return refuse(message);
+        ports,
+    )?;
+    Ok(containers)
+}
+
+/// One observation per port per round. A Docker refresh can change which
+/// ports we own, but neither it nor the lite check needs a second connect.
+#[derive(Default)]
+struct Ports {
+    deadline: Option<Instant>,
+    observed: BTreeMap<u16, PortUse>,
+}
+
+impl Ports {
+    fn usage(&mut self, host: &dyn Host, port: u16) -> Result<PortUse> {
+        if let Some(&usage) = self.observed.get(&port) {
+            return Ok(usage);
+        }
+        if self.deadline.is_some_and(|end| host.now() >= end) {
+            return refuse(format!(
+                "Timed out before checking port {port}. Rerun in about a minute. Nothing changed."
+            ));
+        }
+        let usage = host.port_use(port);
+        self.observed.insert(port, usage);
+        Ok(usage)
     }
+}
+
+/// Check both ports even if one needs time. A listener on either wins.
+fn waiting_port(host: &dyn Host, containers: &[Value], ports: &mut Ports) -> Result<Option<u16>> {
+    let mut waiting = None;
     for port in [8765u16, 5433] {
         let text = port.to_string();
         let bound_by_us = containers.iter().any(|c| {
@@ -877,19 +915,59 @@ pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()>
         if bound_by_us {
             continue;
         }
-        match host.port_use(port) {
-            PortUse::Free => {}
-            PortUse::Listener => {
+        match ports.usage(host, port) {
+            // A slow refusal can consume the last of the budget. Name
+            // the port that stayed busy when the next check cannot start.
+            Err(_) if waiting.is_some() => break,
+            Err(error) => return Err(error),
+            Ok(PortUse::Free) => {}
+            Ok(PortUse::Listener) => {
                 return refuse(format!(
                     "Port {port} is already in use by another service. Stop or reconfigure the service listening on {port}, then rerun. Nothing changed."
                 ));
             }
-            PortUse::Unbindable => {
-                return refuse(format!(
-                    "Port {port} cannot be bound yet, and no service answered on it: it was most likely used a moment ago by a service that has stopped. Rerun in about a minute. Nothing changed."
-                ));
+            Ok(PortUse::Unbindable) => {
+                waiting.get_or_insert(port);
             }
         }
+    }
+    Ok(waiting)
+}
+
+pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()> {
+    let mut ports = Ports::default();
+    let mut containers = check_resources(host, repo, env_file, &mut ports)?;
+    // Leave a full retry after a minute of TIME-WAIT even when Windows
+    // takes several seconds to refuse each of the two connections.
+    let deadline = host.now() + Duration::from_secs(70);
+    ports.deadline = Some(deadline);
+    let mut waiting = waiting_port(host, &containers, &mut ports)?;
+    let Some(first) = waiting else {
+        return Ok(());
+    };
+    host.warn(&format!(
+        "Waiting for port {first} to become available (up to 70 seconds)."
+    ));
+    while let Some(port) = waiting {
+        let remaining = deadline.saturating_duration_since(host.now());
+        if !remaining.is_zero() {
+            host.sleep(remaining.min(Duration::from_secs(2)));
+        }
+        if host.now() >= deadline {
+            return refuse(format!(
+                "Port {port} cannot be bound yet, and no service answered on it. Rerun in about a minute. Nothing changed."
+            ));
+        }
+        ports.observed.clear();
+        // The old snapshot is good enough to keep waiting, but never
+        // to accept a port or blame a listener. Our stack may have restarted.
+        waiting = match waiting_port(host, &containers, &mut ports) {
+            Ok(Some(pending)) => Some(pending),
+            Ok(None) | Err(_) => {
+                containers = check_resources(host, repo, env_file, &mut ports)?;
+                waiting_port(host, &containers, &mut ports)?
+            }
+        };
     }
     Ok(())
 }
