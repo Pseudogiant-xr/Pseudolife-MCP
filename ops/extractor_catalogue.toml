@@ -37,48 +37,58 @@ codex-only = "openai-only"
 codex-fallback = "openai-fallback"
 
 # The modes, in the order of the installers' lists and -Extractor
-# ValidateSet and the guide's table. menu: the interactive menu's note.
+# ValidateSet and the guide's table. menu: the interactive menu's note. asks:
+# what an installer without a terminal tells an agent to put to the user: whose
+# model it is, which notes leave the computer, and the disk and memory to have
+# (README "What it costs"), not what the install uses of them.
 # guide_primary, guide_sidecar: the guide's table columns.
 
 [[extractor.mode]]
 id = "sidecar"
 menu = "bundled local CPU model (no Claude plan needed, works for everyone; 6.5 GB)"
+asks = "a local model on this computer. The notes stay here. Needs 13 GB of free disk, and 10 GB of memory for Docker"
 guide_primary = "the bundled CPU sidecar"
 guide_sidecar = "downloaded and run"
 
 [[extractor.mode]]
 id = "claude-only"
 menu = "lightest: Claude CLI shim only; no sidecar (6.5 GB lighter; needs logged-in Max-plan CLI; dreams pause when the shim is down)"
+asks = "Claude, through this computer's Claude Code login (Max plan). The notes go to Anthropic. Needs 9 GB of free disk, and 4 GB of memory for Docker. No dreams while Claude does not answer"
 guide_primary = "a Claude model through the Claude CLI shim (Max plan)"
 guide_sidecar = "not installed"
 
 [[extractor.mode]]
 id = "claude-fallback"
 menu = "Claude CLI shim primary, sidecar auto-fallback (Max-plan CLI plus a 5.6 GB download)"
+asks = "Claude as above, and the local model when Claude does not answer. Disk and memory as for sidecar"
 guide_primary = "a Claude model through the Claude CLI shim (Max plan)"
 guide_sidecar = "automatic fallback"
 
 [[extractor.mode]]
 id = "openai-only"
 menu = "Codex CLI shim only; no sidecar (not yet measured on the extraction ladder; dreams pause when the shim is down)"
+asks = "a GPT model, through this computer's Codex login (ChatGPT plan). The notes go to OpenAI. Needs 9 GB of free disk, and 4 GB of memory for Docker. No dreams while OpenAI does not answer"
 guide_primary = "a GPT model through the Codex CLI shim (ChatGPT plan)"
 guide_sidecar = "not installed"
 
 [[extractor.mode]]
 id = "openai-fallback"
 menu = "Codex CLI (ChatGPT-plan) shim primary, sidecar auto-fallback (not yet measured on the extraction ladder — see docs/guide/dreaming.md)"
+asks = "a GPT model as above, and the local model when OpenAI does not answer. Disk and memory as for sidecar"
 guide_primary = "a GPT model through the Codex CLI shim (ChatGPT plan)"
 guide_sidecar = "automatic fallback"
 
 [[extractor.mode]]
 id = "endpoint"
 menu = "any OpenAI-compatible server you name (LM Studio, Ollama, vLLM, a hosted API); no sidecar"
+asks = "a model server you name (LM Studio, Ollama, vLLM, a hosted one). The notes go to that server. Needs 9 GB of free disk, and 4 GB of memory for Docker"
 guide_primary = "any OpenAI-compatible server you name"
 guide_sidecar = "not installed"
 
 [[extractor.mode]]
 id = "endpoint-fallback"
 menu = "that server primary, sidecar auto-fallback (6.5 GB)"
+asks = "that server, and the local model when it does not answer. Disk and memory as for sidecar"
 guide_primary = "any OpenAI-compatible server you name"
 guide_sidecar = "automatic fallback"
 
@@ -122,7 +132,7 @@ Not yet measured on the extraction ladder.'''
 id = "claude-opus-5-5"
 label = "Opus 5.5"
 console = "the previous default — clears the extraction-ladder gate with no regression against Opus 5"
-menu = "the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
+menu = "the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (measured 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
 guide = '''
 the previous default, from 2026-09-29 until 2026-12-23.
 It clears the extraction-ladder gate with no regression against Opus 5
@@ -133,7 +143,7 @@ It clears the extraction-ladder gate with no regression against Opus 5
 id = "claude-opus-5"
 label = "Opus 5"
 console = "an earlier default — chosen over Sonnet on 2026-08-02 (best measured)"
-menu = "an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
+menu = "an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it"
 guide = '''
 an earlier default, until 2026-09-29. The 2026-08-02 judged
 comparison that chose Opus over Sonnet (best measured extraction quality) ran on it

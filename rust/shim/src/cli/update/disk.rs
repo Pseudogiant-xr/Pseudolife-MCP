@@ -49,17 +49,26 @@ impl Update {
         require(available(&output)?, &format!("{name}:{path}"))
     }
 
+    /// Docker's storage as a running container sees it; false without one.
+    pub fn running_storage(&mut self, daemon: &str, pg: Option<&str>) -> Result<bool> {
+        for name in pg.into_iter().chain(std::iter::once(daemon)) {
+            let (code, output) = self.docker_call(&["exec", name, "df", "-Pk", "/"]);
+            if code == 0 {
+                require(available(&output)?, "Docker storage")?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn disk_storage(
         &mut self,
         daemon: &str,
         pg: Option<&str>,
         image: Option<&str>,
     ) -> Result<()> {
-        for name in pg.into_iter().chain(std::iter::once(daemon)) {
-            let (code, output) = self.docker_call(&["exec", name, "df", "-Pk", "/"]);
-            if code == 0 {
-                return require(available(&output)?, "Docker storage");
-            }
+        if self.running_storage(daemon, pg)? {
+            return Ok(());
         }
         let Some(image) = image else {
             self.warn("Docker storage space could not be checked before this first build; the host filesystem check passed. Keep at least 8 GiB free in Docker's data storage");

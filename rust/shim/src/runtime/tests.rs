@@ -1083,3 +1083,70 @@ fn a_runtime_an_extractor_autostart_runs_survives_the_prune() {
     assert_eq!(report["removed"], json!([old.path]), "{report}");
     assert!(new.path.is_dir());
 }
+
+/// Issue #2752: T3 Code brings its own Antigravity, which never makes
+/// `~/.gemini/config`.
+#[test]
+fn an_antigravity_without_an_entry_is_named_wherever_it_came_from() {
+    let fixture = Fixture::new();
+    let home = &fixture.path;
+    let found = || registrations::antigravity_unconnected(home);
+    // As the system writes a path: the messages are compared with these.
+    let under = |parts: &[&str]| home.join(parts.iter().collect::<PathBuf>());
+    let copies = [".t3", "userdata", "providers", "antigravity"];
+    let provider = under(&copies).join("0123").join("config");
+    fs::create_dir_all(&provider).unwrap();
+    assert_eq!(found(), None, "T3 Code, whose Antigravity never started");
+    let own = provider.join("mcp_config.json");
+    fs::write(&own, "{}").unwrap();
+    let said = found().unwrap();
+    assert!(
+        said.contains("here, in T3 Code") && said.contains("no thread titles"),
+        "{said}"
+    );
+    // An entry in T3 Code's own file works without the other folder.
+    let entry = r#"{"mcpServers":{"pseudolife-memory":{"command":"x"}}}"#;
+    fs::write(&own, entry).unwrap();
+    assert_eq!(found(), None);
+    // With two of them, the one without is named.
+    let second = under(&copies).join("4567").join("config");
+    fs::create_dir_all(&second).unwrap();
+    fs::write(second.join("mcp_config.json"), "{}").unwrap();
+    assert!(found().unwrap().contains("here, in T3 Code"));
+
+    let config = under(&[".gemini", "config"]);
+    fs::create_dir_all(&config).unwrap();
+    assert!(
+        found()
+            .unwrap()
+            .contains("--transport shim --client claude,codex,antigravity")
+    );
+    // T3 Code takes the entry over, but not into a file with other contents.
+    let file = config.join("mcp_config.json");
+    let other = r#"{"mcpServers":{"other":{"command":"x"}}}"#;
+    fs::write(&file, entry).unwrap();
+    fs::write(&own, other).unwrap();
+    fs::remove_dir_all(second.parent().unwrap()).unwrap();
+    let said = found().unwrap();
+    for path in [&own, &file] {
+        assert!(said.contains(&path.display().to_string()), "{said}");
+    }
+    fs::write(&file, "{").unwrap();
+    assert_eq!(found(), None, "no advice to copy from a broken file");
+    fs::write(&file, entry).unwrap();
+    fs::write(&own, "").unwrap();
+    assert_eq!(found(), None, "an empty file takes the entry over");
+    fs::remove_file(&file).unwrap();
+    fs::remove_dir_all(home.join(".t3")).unwrap();
+    assert!(
+        !found().unwrap().contains("T3 Code"),
+        "nothing about it without it"
+    );
+
+    fs::write(&file, other).unwrap();
+    assert!(found().is_some());
+    fs::write(&file, "{").unwrap();
+    assert_eq!(found(), None, "a file that cannot be read is no finding");
+    fs::write(&file, entry).unwrap();
+    assert_eq!(found(), None);
+}

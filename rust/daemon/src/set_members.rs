@@ -143,7 +143,7 @@ pub(crate) struct SetAddArgs {
     pub confidence: f64,
     pub dream: bool,
     /// `MemberWrite::said_at`.
-    pub said_at: Option<f64>,
+    pub said_at: Option<crate::stores::cortex_write::SaidAt>,
     /// `MemberWrite::deliberate`: true only from `memory_set_add`.
     pub deliberate: bool,
     /// Confirm an existing current member or write nothing, decided under
@@ -189,7 +189,7 @@ pub(crate) struct SetRemoveArgs {
     pub origin: Option<String>,
     pub dream: bool,
     /// When the dream retraction's note was saved.
-    pub said_at: Option<f64>,
+    pub said_at: Option<crate::stores::cortex_write::SaidAt>,
     pub journal: Option<Journal>,
     /// The dream retraction's note (#2377): settled under the write lock,
     /// so a retraction whose note was forgotten mid-pass removes nothing.

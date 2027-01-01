@@ -62,6 +62,7 @@ def test_doctor_may_miss_only_the_dreamer_the_hosted_machine_cannot_sign_in():
                   "the Claude Code CLI is signed out on this machine."):
         assert not judged(dreams=f"no extractor can be reached: {cause}")
     assert not judged(codex_hooks="missing: allowed for Codex")
+    assert not judged(unfinished_update="0.36.0")
     assert not hosted.only_the_dreamer_is_missing(hosted.Result(1, b"Traceback", 0))
 
 
@@ -259,6 +260,14 @@ def test_native_path_skips_a_protected_system_entry(tmp_path, monkeypatch):
     hosted.native_path(tmp_path, tmp_path)
     assert (tmp_path / "native-bin" / tool.name).is_symlink()
     assert not (tmp_path / "native-bin" / protected.name).is_symlink()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="The installer fixture is POSIX-only")
+def test_a_disposable_bank_gets_no_daily_backup_job(tmp_path):
+    from ops.acceptance import hosted_linux
+
+    profile = SimpleNamespace(env={"PATH": str(tmp_path), "HOME": str(tmp_path)})
+    assert hosted_linux.installer_env(profile)["PSEUDOLIFE_BACKUP_JOB"] == "off"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="The installer fixture is POSIX-only")

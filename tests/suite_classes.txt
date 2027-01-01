@@ -71,6 +71,7 @@ live test_hooks_digest.py
 live test_i18n_readme.py
 live test_image_supply_chain_pins.py
 live test_installed_acceptance.py
+live test_installer_asks_first.py
 live test_installer_bank_question_native.py
 live test_installer_bash32.py
 live test_installer_board_token_native.py
@@ -89,6 +90,7 @@ live test_installer_env_file.py
 live test_installer_existing_upgrade_native.py
 live test_installer_extractor_modes_native.py
 live test_installer_extractor_modes_ps_native.py
+live test_installer_extractor_service.py
 live test_installer_legacy_hooks.py
 live test_installer_legacy_hooks_native.py
 live test_installer_lite.py
@@ -121,6 +123,7 @@ live test_mcp_client_neutrality.py
 live test_mcp_stdio_errlog.py
 live test_memory_changes_hook.py
 live test_misleading_recall_probe.py
+live test_named_commands.py
 live test_nomem_arm.py
 live test_op_prompt_artifact.py
 live test_ops_backup_integrity.py

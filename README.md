@@ -54,17 +54,16 @@ which one you want. The two most common answers:
 |---|---|---|
 | What dreams | A local model, in Docker | A Claude model, through your signed-in `claude` CLI (a Max plan, or an API key) |
 | What leaves the computer | Nothing | Your stored notes go to Anthropic, which turns them into facts |
-| Free disk to have | 13 GB, of which it uses about 11 GB | 9 GB, of which it uses about 5 GB |
-| Memory to give Docker | 10 GiB | 4 GiB; the daemon uses about 2 GB at rest |
-| Time to install | About 4 minutes | About 3 minutes |
+| Free disk to have | 13 GB, of which it uses about 11 GB | 9 GB, of which it uses about 4 GB |
+| Memory to give Docker | 10 GiB, of which it uses about 6 GB at rest | 4 GiB, of which it uses about 2 GB at rest |
+| Time to install | 4 to 5 minutes | 3 to 4 minutes |
 
-The `sidecar` figures come from a complete install of this version on a clean
-Ubuntu 24.04 on 1 January 2027. Its time depends on your connection, as it
-downloads more than 8 GB. The `claude-only` ones come from a test install of
-release 0.33.0 on 28 December 2026, which set up the database, the daemon and
-the agents but could not start the helper that reaches the `claude` CLI on the
-test machine, and the installer said so (exit 5); its numbers cover everything
-else.
+The figures come from complete installs of this version on a clean Ubuntu
+24.04 on 1 and 2 January 2027. The memory in use is what Docker reported for
+the containers at rest. The time depends on your connection, as `sidecar`
+downloads more than 8 GB and `claude-only` almost 3 GB. In the `claude-only`
+installs Claude Code was not signed in, so the helper that reaches it did not
+stay up, and the installer said so (exit 5); the numbers cover everything else.
 
 Before it pulls or builds an image, the installer compares what the mode
 needs with the free space where Docker keeps its data. If a first install
@@ -182,8 +181,9 @@ dreams with the local model.
 
 You can run the installer again at any time: it keeps your answers and your
 memory. Every question, flag and refusal:
-[Install and move](docs/guide/install-and-move.md). For a script, or an
-agent that installs it for you:
+[Install and move](docs/guide/install-and-move.md). When an agent installs it
+for you, the installer first gives it the questions to ask you and changes
+nothing until your answers are on the command line:
 [unattended install](docs/guide/install-and-move.md#unattended-install).
 
 ### Check that it works
@@ -264,7 +264,6 @@ types). A test ties each one to a run file in this repository.
 |---|---:|---:|
 | accuracy, all six question types | 0.688 | 0.690 |
 | context tokens per question | ~1210 | **~883** |
-| knowledge-update slice (78 of the 500) | 0.859 | ~~0.936~~ (retired — see below) |
 
 Naive RAG answers from the six most similar raw turns. The cascade answers
 from the stored facts when they give an answer, and from raw turns when
@@ -275,12 +274,11 @@ they do not.
   win.
 - **The memory loses** where an answer has to be put together across
   sessions.
-- **The 0.936 is retired.** It was measured with the earlier answering and
-  judging model. On the same 78 questions, its successor
+- **Read the cascade's column as an upper bound.** The table was judged by an
+  earlier model and has not been judged again. On the 78 questions about
+  facts that changed, its successor
   Qwen3.8-27B puts the cascade at **0.846**, below the naive-RAG control —
-  which lands on 0.859 on both stacks. The table above is on the older
-  judge and has not been judged again, so read its cascade row as an upper
-  bound.
+  which lands on 0.859 on both stacks.
 - **One win held under a second, independent judge.** Re-run on 2026-09-04
   with facts and raw turns together, at the control's budget of 6 turns,
   the same 500 questions give

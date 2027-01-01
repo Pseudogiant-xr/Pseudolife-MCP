@@ -4014,7 +4014,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
 
   **Moving an existing bank to flat:** first rehearse restoring the exact
   bank **and its config** with your own tooling. An automatic paired
-  restore for an explicit database URL is not available.
+  restore for an explicit database URL is not available. Do not edit
+  `config.yaml` or let other programs edit it while this command runs.
 
   - **On a Docker install** (the installers' and release Compose stack),
     on the Docker host:
@@ -4051,11 +4052,14 @@ The LongMemEval measurements cited in this section came from the Python engine.
     the `docker cp` that copies it to the host, then the `docker start`
     that brings the daemon back (a retired Python daemon then moves to the
     Rust daemon with `pseudolife-mcp update`).
-  - **On a native install**: stop the daemon and use
+  - **On a native install**: stop the daemon and, as the daemon account, run
     `pseudolife-mcp migrate-flat --apply --data-dir PATH --external-recovery-verified`
     on the bank host, with `PSEUDOLIFE_MCP_DATABASE_URL` set to that stopped
     bank. Native execution needs both `pseudolife-mcp` and
-    `pseudolife-daemon` installed, plus PostgreSQL's `pg_dump`.
+    `pseudolife-daemon` installed, plus PostgreSQL's `pg_dump`. On Unix, if
+    a retry refuses to replace the config because another account owns it,
+    have an administrator give the daemon account ownership of `config.yaml`.
+    Keep the daemon stopped and retry as that account.
 
   Without the explicit recovery acknowledgement, the command refuses
   before accessing the bank or config. With it, the command:
@@ -4067,14 +4071,16 @@ The LongMemEval measurements cited in this section came from the Python engine.
      eviction.
 
   IDs, timestamps, supersession, episode links and other entry fields stay
-  unchanged, including rows in unrecognized bands. When the old total and
-  the row count are both at most 5,250, the bank gets the default preset
-  and its limit of 10,000. A larger one gets the single-band custom layout
-  below, with the greater of the two as its limit; raise it if that leaves
-  too little room. The `capacity>=` in the command's report is not the
-  limit. After a migration it is the least the config must hold from then
-  on; for a bank that was flat already and never migrated, nothing is
-  recorded and the config stays free.
+  unchanged, including rows in unrecognized bands. The command sets
+  `max_entries` on a single balanced band named `flat` to the largest of
+  10,000, the old bands' combined capacity and the number of notes. The
+  explicit limit also works on 0.34. A bank that is already flat and
+  fits its limit keeps that limit, even below 10,000.
+
+  The report shows the current note count and limit. If they are equal,
+  each new note deletes an old one. [Raise the limit](#raising-the-note-limit)
+  before starting the server to make room. Repeating the command on a
+  completed migration leaves the limit alone.
 
   Banks that have not run this migration still accept existing presets on
   the retired Python daemon. A migrated bank must keep its matching flat
@@ -4085,8 +4091,10 @@ The LongMemEval measurements cited in this section came from the Python engine.
 
   The command commits its data migration before atomically replacing the
   config. If interrupted, keep the daemon stopped and repeat the same
-  command to finish the committed plan. If the config already has a flat
-  layout with sufficient capacity, a retry can complete a pending marker
+  command. To finish a migration interrupted on an older release, use
+  the current client and daemon together (on Docker, omit `--image`).
+  They raise a pending lower limit even if the old command already wrote
+  the config. With sufficient capacity, a retry can complete a pending marker
   after unrelated config edits, preserving entries written since
   migration. A migrated bank refuses startup with a mismatched loaded
   layout.
@@ -4664,7 +4672,7 @@ before it changes anything and names the cause and its fix
 
 The Python client is retired: `PSEUDOLIFE_SHIM_ENGINE=python` is refused
 (exit 2), and so is a Python choice an earlier install recorded in
-`~/.pseudolife-mcp/client-engine` (exit 1) until a run with
+`~/.pseudolife-mcp/client-engine` (exit 2) until a run with
 `PSEUDOLIFE_SHIM_ENGINE=native` moves the machine and removes the record.
 Any other value is refused before anything changes.
 
@@ -5545,6 +5553,12 @@ pseudolife-mcp backup --unschedule    # stop it; the backups stay
   `--unschedule` switches it off again only if the job had switched it on and
   no other Pseudolife job needs it. On Windows and macOS the job runs while
   you are logged in.
+- **In a login that cannot reach your systemd (Linux),** as after `su` or
+  `sudo`, installer, update and `doctor` cannot see whether the timer runs.
+  They say so and change nothing. The installer counts it as open only when
+  there is no good backup from the last day.
+- **If the job cannot be set up,** installer and update say why, and the
+  installer names it at its end and exits with status 5.
 - **For an image build or a test,** `PSEUDOLIFE_BACKUP_JOB=off` in the
   environment keeps installer and update away from the scheduler.
 - **A machine without a bank** (a client-only install) gets no job. When
@@ -5953,7 +5967,7 @@ per-table row counts, read from the dump itself. The manifests drive a
 - On the first run after upgrading there are dumps but no manifests yet;
   the newest complete date-stamped dump is then read as the baseline, and
   only a truly empty history rotates without one.
-- The warning names the last good dump and the `restore` command for it.
+- The warning names the last good dump and the command that rehearses it.
   With no file named, `restore` skips held dumps (the newest one after a
   wipe is the one that shrank) and refuses if every dump is held; naming a
   file overrides that.
@@ -6295,10 +6309,11 @@ embedding model.
 empty bank** in one transaction. It refuses:
 
 - a non-empty bank;
-- while any other connection holds the database. Stop the daemon first
-  (Docker tier: `docker compose -f ops/docker-compose.yml stop
-  pseudolife-daemon`); `--force` overrides for connections you know are
-  inert;
+- while any other connection holds the database. Stop what holds it first.
+  Only if this is the bank of this computer's Docker daemon, that is
+  `docker stop pseudolife-mcp-daemon`, and after the import, also after a
+  failed one, `docker start pseudolife-mcp-daemon`. `--force` overrides for
+  connections you know are inert;
 - an export whose format version or embedding dimension it cannot honor.
 
 Operational telemetry (retrieval/read logs, the client-session record, the

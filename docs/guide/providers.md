@@ -591,7 +591,8 @@ rerun the installer as you installed it and add the flags that follow
 
 - **Bank on this computer:** name every app you use in `--client`, because the
   list replaces the saved one. `--instructions append` then applies to each
-  listed app that has a standing file.
+  listed app that has a standing file, except Claude Code while its plugin is
+  switched on for all projects.
 - **Bank on another computer (client-only install):** name `codex` alone, [with
   its own token file](remote-bank.md#with-the-installer-client-only-path).
 
@@ -888,9 +889,16 @@ repair. Restore custom settings such as `timeout` or `trust` in that file's
 > working unchanged.
 
 If you migrated to **Google Antigravity**, open it once to create
-`~/.gemini/config`. Gemini CLI is optional. For a bank on this computer, run
-the installer of release 0.32.0 or newer. Antigravity needs the `shim`
-transport. Name every app you use, because the list replaces the saved one. For
+`~/.gemini/config`, or use a Google model in T3 Code once: T3 Code brings its
+own copy of Antigravity, and the installer then creates that folder. T3 Code
+takes the entry over from there at its next start of Antigravity, unless its
+own settings file already names other servers; the installer and
+`pseudolife-mcp doctor` then say which file that is. T3 Code writes no thread
+titles or commit messages with an Antigravity that has an MCP server; if you
+used a Google model for them, choose another one in its settings. Gemini CLI is
+optional. For a bank on this computer, run the installer of release 0.32.0 or
+newer; only releases after 0.35.0 find the copy in T3 Code. Antigravity needs
+the `shim` transport. Name every app you use, because the list replaces the saved one. For
 example, with Claude Code, Codex and Antigravity:
 
 ```bash
@@ -899,9 +907,11 @@ ops/install.sh --transport shim --client claude,codex,antigravity
 ```
 
 For a bank on another computer, use step 2 below. Without a client list, an
-unattended first install adds Antigravity when `~/.gemini/config` exists. A
-rerun adds it too, unless you chose the saved list yourself, by flag or at the
-prompt. The `all` alias still selects Claude Code, Codex and Gemini CLI.
+unattended first install adds Antigravity when `~/.gemini/config` exists or
+T3 Code's Antigravity has started without a Pseudolife entry. A rerun adds it
+too, unless you chose the saved list yourself, by flag or at the prompt;
+`pseudolife-mcp doctor` and `update` then say that it has no entry. The `all`
+alias still selects Claude Code, Codex and Gemini CLI.
 
 The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
 It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
@@ -917,13 +927,18 @@ itself. If Antigravity lost its login, [restore it](remote-bank.md#troubleshooti
 with `--client antigravity`. With a new pairing code, run this command
 and enter the code when prompted.
 
+An entry that you copied into T3 Code's own settings file is not changed by
+`connect`, `move` or `update`. After one of them has changed the bank or the
+login, copy the `pseudolife-memory` entry again, leave the other servers in
+that file, and restart T3 Code.
+
 ```bash
 pseudolife-mcp connect <address> --read-code --client antigravity
 ```
 
 If Antigravity already works with your bank, you have nothing to do, even when
-an installer run reports a custom entry (with exit code 5 if you named
-Antigravity). If it does not work yet and `connect` leaves the entry alone:
+an installer run names a custom entry. If it does not work yet and `connect`
+leaves the entry alone:
 
 1. Remove `pseudolife-memory` from `mcpServers` in
    `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added
@@ -1189,8 +1204,12 @@ and reflect at the end (`memory_outcome`, with `used_ids` naming the hits
 that you really used).
 
 `ops/install.sh --instructions append` writes it where it is not already
-present. By hand, first check that the file has no such block, then, from
-a checkout:
+present, but not for Claude Code while its plugin is switched on for all
+projects: the plugin then gives each session a short version. With
+[`memory_policy.variant: none`](configuration.md#startup-memory-policy-memory_policy)
+it gives none, and with `full_separate_hook` the full text, which then needs
+no block. To add the block by hand, first check that the file has no such
+block, then, from a checkout:
 
 ```bash
 cat examples/CLAUDE.memory.md >> ~/.claude/CLAUDE.md

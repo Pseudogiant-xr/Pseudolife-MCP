@@ -596,6 +596,19 @@ fn a_failed_download_never_replaces_an_extractor_that_works() {
             ran.changes
         );
     }
+    // An image of the user's own can start in its own way: it is not asked for
+    // a model, and nothing stops the installer.
+    let ran = installed(|d| {
+        (d.old, d.fetch) = (None, 1);
+        d.config["services"][SERVICE]["image"] = "my-extractor:1".into();
+    });
+    assert_eq!(ran.outcome, Ok(Outcome::Current));
+    assert!(
+        ran.changes.is_empty() && ran.said.is_empty(),
+        "{:?} {}",
+        ran.changes,
+        ran.said
+    );
     // With the model here the installer goes on.
     let ran = installed(|d| d.old = None);
     assert_eq!(ran.outcome, Ok(Outcome::Current));

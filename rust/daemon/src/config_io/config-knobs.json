@@ -506,7 +506,7 @@
     "type": "bool",
     "default": false,
     "restart": false,
-    "help": "Idle dream cycle writes one narrative prose digest per closed session episode (a source=\"digest\" band entry; never re-mined for facts). Off by default pending human review of the sidecar quality probe (evals/digest_sidecar_probe.py). First enable backfills all history, digest_max_per_cycle (4) episodes per dream."
+    "help": "Idle dream cycle writes one narrative prose digest per closed session episode (a source=\"digest\" band entry; never re-mined for facts). Off by default. First enable backfills all history, digest_max_per_cycle (4) episodes per dream."
    }
   },
   {
@@ -665,7 +665,7 @@
      "auto"
     ],
     "restart": false,
-    "help": "Autonomous verdicts on pending link proposals (schema v36): \"shadow\" records; \"auto\" promotes accept verdicts at/above link_accept_min_confidence (0.8) to live edges and rejects at/above link_reject_min_confidence (0.8); a retype is recorded with its corrected relation but never auto-written (first ladder: retype 0/1). Edges are reversible (memory_graph_unrelate), which is why this queue may run auto; measured per arm by evals/queue_judge_ladder.py."
+    "help": "Autonomous verdicts on pending link proposals (schema v36): \"shadow\" records; \"auto\" promotes accept verdicts at/above link_accept_min_confidence (0.8) to live edges and rejects at/above link_reject_min_confidence (0.8); a retype is recorded with its corrected relation but never auto-written (first ladder: retype 0/1). Edges are reversible (memory_graph_unrelate), which is why this queue may run auto."
    }
   },
   {
@@ -2227,7 +2227,7 @@
         "type": "bool",
         "default": false,
         "restart": false,
-        "help": "Idle dream cycle writes one narrative prose digest per closed session episode (a source=\"digest\" band entry; never re-mined for facts). Off by default pending human review of the sidecar quality probe (evals/digest_sidecar_probe.py). First enable backfills all history, digest_max_per_cycle (4) episodes per dream.",
+        "help": "Idle dream cycle writes one narrative prose digest per closed session episode (a source=\"digest\" band entry; never re-mined for facts). Off by default. First enable backfills all history, digest_max_per_cycle (4) episodes per dream.",
         "value": false
        },
        {
@@ -2369,7 +2369,7 @@
          "auto"
         ],
         "restart": false,
-        "help": "Autonomous verdicts on pending link proposals (schema v36): \"shadow\" records; \"auto\" promotes accept verdicts at/above link_accept_min_confidence (0.8) to live edges and rejects at/above link_reject_min_confidence (0.8); a retype is recorded with its corrected relation but never auto-written (first ladder: retype 0/1). Edges are reversible (memory_graph_unrelate), which is why this queue may run auto; measured per arm by evals/queue_judge_ladder.py.",
+        "help": "Autonomous verdicts on pending link proposals (schema v36): \"shadow\" records; \"auto\" promotes accept verdicts at/above link_accept_min_confidence (0.8) to live edges and rejects at/above link_reject_min_confidence (0.8); a retype is recorded with its corrected relation but never auto-written (first ladder: retype 0/1). Edges are reversible (memory_graph_unrelate), which is why this queue may run auto.",
         "value": "shadow"
        },
        {
@@ -3343,7 +3343,7 @@
         "type": "bool",
         "default": false,
         "restart": false,
-        "help": "Idle dream cycle writes one narrative prose digest per closed session episode (a source=\"digest\" band entry; never re-mined for facts). Off by default pending human review of the sidecar quality probe (evals/digest_sidecar_probe.py). First enable backfills all history, digest_max_per_cycle (4) episodes per dream.",
+        "help": "Idle dream cycle writes one narrative prose digest per closed session episode (a source=\"digest\" band entry; never re-mined for facts). Off by default. First enable backfills all history, digest_max_per_cycle (4) episodes per dream.",
         "value": false
        },
        {
@@ -3485,7 +3485,7 @@
          "auto"
         ],
         "restart": false,
-        "help": "Autonomous verdicts on pending link proposals (schema v36): \"shadow\" records; \"auto\" promotes accept verdicts at/above link_accept_min_confidence (0.8) to live edges and rejects at/above link_reject_min_confidence (0.8); a retype is recorded with its corrected relation but never auto-written (first ladder: retype 0/1). Edges are reversible (memory_graph_unrelate), which is why this queue may run auto; measured per arm by evals/queue_judge_ladder.py.",
+        "help": "Autonomous verdicts on pending link proposals (schema v36): \"shadow\" records; \"auto\" promotes accept verdicts at/above link_accept_min_confidence (0.8) to live edges and rejects at/above link_reject_min_confidence (0.8); a retype is recorded with its corrected relation but never auto-written (first ladder: retype 0/1). Edges are reversible (memory_graph_unrelate), which is why this queue may run auto.",
         "value": "shadow"
        },
        {
@@ -4457,7 +4457,7 @@
         "type": "bool",
         "default": false,
         "restart": false,
-        "help": "Idle dream cycle writes one narrative prose digest per closed session episode (a source=\"digest\" band entry; never re-mined for facts). Off by default pending human review of the sidecar quality probe (evals/digest_sidecar_probe.py). First enable backfills all history, digest_max_per_cycle (4) episodes per dream.",
+        "help": "Idle dream cycle writes one narrative prose digest per closed session episode (a source=\"digest\" band entry; never re-mined for facts). Off by default. First enable backfills all history, digest_max_per_cycle (4) episodes per dream.",
         "value": false
        },
        {
@@ -4599,7 +4599,7 @@
          "auto"
         ],
         "restart": false,
-        "help": "Autonomous verdicts on pending link proposals (schema v36): \"shadow\" records; \"auto\" promotes accept verdicts at/above link_accept_min_confidence (0.8) to live edges and rejects at/above link_reject_min_confidence (0.8); a retype is recorded with its corrected relation but never auto-written (first ladder: retype 0/1). Edges are reversible (memory_graph_unrelate), which is why this queue may run auto; measured per arm by evals/queue_judge_ladder.py.",
+        "help": "Autonomous verdicts on pending link proposals (schema v36): \"shadow\" records; \"auto\" promotes accept verdicts at/above link_accept_min_confidence (0.8) to live edges and rejects at/above link_reject_min_confidence (0.8); a retype is recorded with its corrected relation but never auto-written (first ladder: retype 0/1). Edges are reversible (memory_graph_unrelate), which is why this queue may run auto.",
         "value": "shadow"
        },
        {
@@ -5571,7 +5571,7 @@
         "type": "bool",
         "default": false,
         "restart": false,
-        "help": "Idle dream cycle writes one narrative prose digest per closed session episode (a source=\"digest\" band entry; never re-mined for facts). Off by default pending human review of the sidecar quality probe (evals/digest_sidecar_probe.py). First enable backfills all history, digest_max_per_cycle (4) episodes per dream.",
+        "help": "Idle dream cycle writes one narrative prose digest per closed session episode (a source=\"digest\" band entry; never re-mined for facts). Off by default. First enable backfills all history, digest_max_per_cycle (4) episodes per dream.",
         "value": false
        },
        {
@@ -5713,7 +5713,7 @@
          "auto"
         ],
         "restart": false,
-        "help": "Autonomous verdicts on pending link proposals (schema v36): \"shadow\" records; \"auto\" promotes accept verdicts at/above link_accept_min_confidence (0.8) to live edges and rejects at/above link_reject_min_confidence (0.8); a retype is recorded with its corrected relation but never auto-written (first ladder: retype 0/1). Edges are reversible (memory_graph_unrelate), which is why this queue may run auto; measured per arm by evals/queue_judge_ladder.py.",
+        "help": "Autonomous verdicts on pending link proposals (schema v36): \"shadow\" records; \"auto\" promotes accept verdicts at/above link_accept_min_confidence (0.8) to live edges and rejects at/above link_reject_min_confidence (0.8); a retype is recorded with its corrected relation but never auto-written (first ladder: retype 0/1). Edges are reversible (memory_graph_unrelate), which is why this queue may run auto.",
         "value": "shadow"
        },
        {

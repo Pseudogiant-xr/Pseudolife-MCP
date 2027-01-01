@@ -6,6 +6,5 @@ options:
   -h, --help           show this help message and exit
   --out OUT            destination .zip (default: ./pseudolife-
                        export-<ts>.zip)
-  --data-dir DATA_DIR  bank data dir for the lite tier (default:
-                       PSEUDOLIFE_MCP_DATA_DIR, the lite per-user dir, or
-                       ./data)
+  --data-dir DATA_DIR  still accepted, but it does not choose the bank:
+                       PSEUDOLIFE_MCP_DATABASE_URL does

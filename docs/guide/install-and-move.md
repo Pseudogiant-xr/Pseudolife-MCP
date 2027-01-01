@@ -141,19 +141,40 @@ without hooks: [Providers](providers.md#codex-specifics).
 
 ## Unattended install
 
-For an agent or a script, select unattended mode explicitly:
+**An agent asks you first.** A first install on this computer decides about
+many GB of disk and about where your notes go. So when nobody can answer (no
+terminal on stdin) and the command line makes no choice, the installer changes
+nothing, prints the questions with the flag for each answer, and exits with
+status 2. The agent puts them to you and runs the installer again with your
+answers, for example:
 
 ```bash
-ops/install.sh --yes
+ops/install.sh --yes --client claude,codex --extractor claude-only --codex-hook-trust yes
 # Windows (pwsh 7+):
-# ops/install.ps1 -Yes
+# ops/install.ps1 -Yes -Client claude,codex -Extractor claude-only -CodexHookTrust yes
 ```
 
-**What selects it.** `--yes` / `-Yes`, `PSEUDOLIFE_UNATTENDED=1`, and no
-terminal on stdin all select the same behaviour without prompts. A
-pseudo-terminal does not identify an agent: set that environment variable
-or pass the flag when no person can answer. The header says "Unattended
-install", and each default choice is reported.
+`--yes` / `-Yes`, `PSEUDOLIFE_UNATTENDED=1` or `--extractor` / `-Extractor` is a
+choice, and what you leave out then takes its default from the table below. A
+run with `--client-only` or another computer's address, and a rerun on the
+computer that runs the bank, do not stop at the questions.
+
+**What selects unattended mode.** `--yes` / `-Yes`, `PSEUDOLIFE_UNATTENDED=1`,
+and no terminal on stdin. A pseudo-terminal does not identify an agent: set
+that environment variable or pass the flag when no person can answer. The
+header says "Unattended install", and each default choice is reported.
+
+**How it ends.** The last lines name the apps that are set up, what the
+installer cannot check for you, and then either "Done." or what still needs
+you, one line for each point. The exit status
+says the same:
+
+| Status | Meaning |
+|---|---|
+| 0 | Everything is set up |
+| 5 | It is set up, and the list at the end says what still needs you |
+| 2 | Refused; nothing was changed. A client download already made is kept in `~/.pseudolife-mcp/downloads` |
+| 1 | It failed after something may have changed, for example during a download; run it again after the fix that it names |
 
 **What it does not grant.** These options take documented defaults; they do
 not grant consent to an optional firewall rule, exposure, hook trust or
@@ -164,9 +185,9 @@ scheduled jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install, which is refused when Docker reports 4 GiB of memory or less. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list, and adds Antigravity when that folder exists and the list was detected ([Antigravity](providers.md#gemini-cli)). | Explicit client flags. Bank on this computer: name every app you use, because the list replaces the saved one. Bank on another computer (client-only install): [one run for each app](remote-bank.md#with-the-installer-client-only-path) |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists or T3 Code's own Antigravity has started without a Pseudolife entry, or `generic` when none are found. A rerun of a local install starts from its saved list, and adds Antigravity when it is found that way and the list was detected ([Antigravity](providers.md#gemini-cli)). | Explicit client flags. Bank on this computer: name every app you use, because the list replaces the saved one. Bank on another computer (client-only install): [one run for each app](remote-bank.md#with-the-installer-client-only-path) |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
-| Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
+| Codex hooks | They receive no trust, and the end of the run lists that as open (status 5). | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
 | An `ask` firewall rule | Skipped with the finishing command. | On Linux, `--firewall-rule yes` authorizes that rule |
 | An `ask` client-update schedule | Skipped with the finishing command. | Client-only `--client-update-schedule yes\|HH:MM` opts into its timer |
@@ -344,6 +365,23 @@ fit is refused, with both numbers and the modes that need less.
   use a smaller model), with Docker Desktop (its data is on a virtual disk of
   its own), a remote Docker, Docker's images and volumes on two disks, or a
   containerd that was started with options of its own.
+
+**The extractor's service (Linux).** The modes that ask Claude Code or Codex
+(`claude-only`, `openai-only` and the `-fallback` modes) run a small service
+on this computer, which `install.sh` registers with `systemd --user`. It
+checks that before anything is pulled:
+
+- On a first install with an `-only` mode, a computer where `systemctl --user`
+  does not answer is refused. The refusal says what to do and names the modes
+  that do not depend on the service.
+- A `-fallback` mode, whose bundled model does the work meanwhile, and a rerun,
+  also after `docker compose down`, go on with a warning. There you can start
+  the service by hand, with the command that the run prints at its end.
+
+`install.sh` on Linux and `install.ps1` also warn when a mode uses Claude Code
+and it does not look signed in for that service: in your `~/.claude` folder,
+not only in the shell's environment. Sign in, and rerun the installer if the
+run has ended by then. Notes are kept meanwhile.
 
 **A new install.** A new Docker install runs the Rust daemon, from the image
 the checkout's release publishes. Before any container starts, it:
@@ -572,7 +610,7 @@ refuses, changing nothing, when:
 - `PSEUDOLIFE_SHIM_ENGINE=python` is set (exit 2): unset it, or set it to
   `native`, and rerun;
 - an earlier install recorded a Python client choice in
-  `~/.pseudolife-mcp/client-engine` (exit 1): rerun with
+  `~/.pseudolife-mcp/client-engine` (exit 2): rerun with
   `PSEUDOLIFE_SHIM_ENGINE=native` (`$env:PSEUDOLIFE_SHIM_ENGINE = 'native'`
   in PowerShell), which moves the machine to the native client and removes
   the record.
@@ -618,7 +656,7 @@ start by itself blocks the move until that autostart is removed; [the tunnel
 guide](tunnels.md#autostart-and-private-storage) gives the commands and the
 rest of the cleanup.
 
-The tunnel was retired, so `--tunnel` (`-Tunnel`) is refused with exit 1
+The tunnel was retired, so `--tunnel` (`-Tunnel`) is refused with exit 2
 before the host changes.
 
 When the native installer sets up Codex with a daemon token (the local
@@ -628,16 +666,18 @@ while the daemon starts. A rejected token (HTTP 401 or 403) stops the check
 immediately. If the check fails, the installer completes the rest of the
 setup and skips Codex registration.
 
-If the native installer records a setup failure for a requested client (its
-connection, its plugin or hooks, or an unreadable Claude Code plugin
-registry), or native shim autostart fails for an extractor chosen by flag or
-typed at the prompt, it completes the remaining setup and exits with status 5.
-Its final summary names each failure and how to retry. Hooks awaiting approval
-and platforms without native shim autostart produce warnings. Clients selected
-by flag or at the prompt count as requested, including the default accepted
-with Enter. A rerun treats a restored list as requested only when the saved
-request matches the list. A detected-client failure produces a warning and
-allows a successful exit.
+If a part of the setup fails, the native installer completes the rest and
+exits with status 5. Its last lines name each open point and what to do about
+it: an app that could not be connected (named by you or detected), its plugin
+or hooks, Codex hooks that await approval, a model that the daemon cannot
+reach or that wants a key, an extractor shim that does not start by itself,
+[a daily backup](configuration.md#the-daily-backup) that could not be set up,
+and a step you asked for besides (`pseudolife-mcp expose tailscale`, the
+passkeys, `--test-login`, `--client-update-schedule` except on a Mac, which
+has no scheduler for it). What the installer
+cannot check, such as the login in a registration of your own or the
+configuration that you paste into another app, stands above that list and does
+not change the exit status.
 
 On reruns, the native installer can check a client without changing its
 registration. It uses read-only helpers to inspect the Pseudolife entry in

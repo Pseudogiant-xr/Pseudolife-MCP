@@ -422,8 +422,8 @@ pub fn lease_holder_message(bank: &str, holders: &[(i32, Option<String>)]) -> St
          {holder}. A bank has exactly one writer, because two would \
          each save slots from their own resident copy and erase each \
          other's history. Stop that process first (for the Docker \
-         daemon: `docker compose -f ops/docker-compose.yml stop \
-         pseudolife-daemon`), or point this one at a different database.",
+         daemon: `docker stop pseudolife-mcp-daemon`), or point this one \
+         at a different database.",
         py_repr(bank)
     )
 }

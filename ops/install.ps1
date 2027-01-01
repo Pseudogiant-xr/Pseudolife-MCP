@@ -48,7 +48,7 @@ param(
     [string]$ClaudeLegacyHooks = "ask",
     [switch]$Yes,
     [switch]$NoArt,
-    # Open-loopback install: mint no bearer token, so the agent board stays off.
+    # Refused: it asked for an install without a bearer token, and the daemon needs one.
     [switch]$NoToken,
     # Client-only install against a daemon running elsewhere (see the header).
     [string]$DaemonUrl = "",
@@ -84,7 +84,7 @@ if ($clientEngine -ceq "") {
     try { $recorded = ([System.IO.File]::ReadAllText($clientEngineRecord)).Trim() } catch { $recorded = $null }
     if ($recorded -ceq "python") {
         [Console]::Error.WriteLine("This machine recorded a Python client choice in $clientEngineRecord; the Python client is retired. To move this machine to the native client, rerun with `$env:PSEUDOLIFE_SHIM_ENGINE = 'native' (the record is removed then). Nothing was changed.")
-        exit 1
+        exit 2
     }
 } elseif ($clientEngine -ceq "python") {
     [Console]::Error.WriteLine("PSEUDOLIFE_SHIM_ENGINE=python is retired: the Python client gets no more releases, so this installer installs only the native client. Remove it (Remove-Item Env:PSEUDOLIFE_SHIM_ENGINE, or set it to native) and rerun. Nothing was changed.")
@@ -99,10 +99,21 @@ if ($clientEngine -ceq "") {
 $nativeInstaller = Join-Path $PSScriptRoot "install-native.ps1"
 if (-not (Test-Path -LiteralPath $nativeInstaller -PathType Leaf)) {
     [Console]::Error.WriteLine("This checkout has no $nativeInstaller, which installs the native client (it predates the native installer): update the checkout (git pull) and rerun. Nothing was changed.")
-    exit 1
+    exit 2
 }
 $global:LASTEXITCODE = 0
-& $nativeInstaller @PSBoundParameters
-if ($?) { exit 0 }
-exit $(if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 })
+$global:pseudolifeInstallerRefused = $true
+$failedStatus = 0
+try {
+    & $nativeInstaller @PSBoundParameters
+    if (-not $?) { $failedStatus = if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 } }
+} catch {
+    Write-Error -ErrorRecord $_ -ErrorAction Continue
+    $failedStatus = 1
+}
+# A failure before the first change is a refusal, whatever stopped it.
+if ($failedStatus -eq 1 -and $global:pseudolifeInstallerRefused) { $failedStatus = 2 }
+# A refusal after one is a failure.
+elseif ($failedStatus -eq 2 -and -not $global:pseudolifeInstallerRefused) { $failedStatus = 1 }
+exit $failedStatus
 # <<< client engine <<<

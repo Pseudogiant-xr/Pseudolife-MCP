@@ -530,7 +530,7 @@ pub(super) fn toml_without(text: &str, ways: &[Vec<String>]) -> Result<Option<St
 /// The versions of `examples/CLAUDE.memory.md` that a release shipped, by
 /// length and SHA-256, with LF line ends. `the_block_of_this_release_is_known`
 /// fails until a changed block is added here.
-const BLOCKS: [(usize, &str); 11] = [
+const BLOCKS: [(usize, &str); 12] = [
     (
         1380,
         "15558aaf571415d59f76eed7f7340614c3863a49a4c2a5b10cda175c1394a51c",
@@ -575,13 +575,18 @@ const BLOCKS: [(usize, &str); 11] = [
         9129,
         "1ccb3d4b9f57ce34401df6bbba8c265fc962d64ada8bc2c87155107e38ed9679",
     ),
+    (
+        8925,
+        "102b0fb9ff8b2a6e6429dfd0db47c7e6c4a097c8912feede63d5f190da213765",
+    ),
 ];
 
 /// How each version begins.
-const BLOCK_STARTS: [&str; 3] = [
+const BLOCK_STARTS: [&str; 4] = [
     "<!-- Copy this block into your CLAUDE.md",
     "<!-- The standing memory-loop instructions.",
     "<!-- The full standing memory-loop instructions.",
+    "<!-- Pseudolife's standing memory instructions, in full.",
 ];
 
 /// What a file of standing instructions holds of our memory block.

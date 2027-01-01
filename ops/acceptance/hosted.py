@@ -240,6 +240,7 @@ def only_the_dreamer_is_missing(result):
     machine has none, so its openai-only dreamer cannot run."""
     report = result.json()
     return bool(result.code == 1 and isinstance(report, dict) and report.get("error") == "SetupIncomplete"
+            and "unfinished_update" not in report
             and re.match(r"(no extractor can be reached|Pseudolife-MCP: dreams stalled since [^()]+ \([^()]+\))"
                          r": the Codex CLI is signed out on ", str(report.get("dreams")))
             and not any(str(report.get(key, "")).startswith("missing: ")

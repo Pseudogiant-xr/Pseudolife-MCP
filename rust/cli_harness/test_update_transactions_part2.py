@@ -1941,6 +1941,7 @@ def test_a_server_the_docker_in_use_does_not_have_is_told_and_the_apps_are_updat
         pytest.skip("set PSEUDOLIFE_RUST_BINARY")
     from rust.ci import release_assets
     with host(tmp_path) as (repo, env, state_path):
+        del env["PSEUDOLIFE_KEEP_VOLUMES"]
         state = json.loads(state_path.read_text())
         state["canonical_missing"] = True
         state_path.write_text(json.dumps(state))
@@ -1966,6 +1967,11 @@ def test_a_server_the_docker_in_use_does_not_have_is_told_and_the_apps_are_updat
         assert report["tier"] == "client"
         if not unattended:
             assert report["ok"] and report["clients"]["ok"], report
+            volumes = [step for step in report["steps"] if "Bank volumes" in step]
+            assert volumes == [
+                "Bank volumes: no bank was confirmed through Docker. "
+                "This update can check only the selected engine, if available"
+            ]
         # It only looked: no container was changed.
         _only_probes(state_path)
 
@@ -3473,6 +3479,7 @@ def test_a_release_update_keeps_the_volumes_in_use_once_and_respects_a_no(tmp_pa
 _SCHEDULER = """import pathlib,sys
 here=pathlib.Path(__file__).parent;name=pathlib.Path(__file__).stem;a=sys.argv[1:]
 on=here/"timer-on";linger=here/"linger-on";table=here/"table"
+link=pathlib.Path.home()/".config/systemd/user/timers.target.wants/pseudolife-backup.timer"
 if name=="id":print("tester" if "-un" in a else "1000")
 elif name=="crontab":
     if not table.exists():raise SystemExit(1)
@@ -3484,8 +3491,8 @@ elif name=="loginctl":
 elif "is-enabled" in a:
     print("enabled" if on.exists() else "disabled")
     raise SystemExit(0 if on.exists() else 1)
-elif "enable" in a:on.touch()
-elif "disable" in a:on.unlink()
+elif "enable" in a:on.touch();link.parent.mkdir(parents=True,exist_ok=True);link.exists() or link.symlink_to("../"+link.name)
+elif "disable" in a:on.unlink();link.unlink()
 """
 
 
@@ -3569,11 +3576,47 @@ def test_a_release_update_gives_the_bank_its_daily_backup_once_and_keeps_a_no(tm
         old.mkdir(parents=True, exist_ok=True)
         for name in ("pseudolife_memory-20261101-000000-0a1b2c3d.sql.gz", "pseudolife_state-20261101-000000-0a1b2c3d.tgz"):
             (old / name).write_bytes(b"x")
+            os.utime(old / name, (time.time() - 60 * 86400,) * 2)
         said, there = update()
         assert there and "--unschedule" in said[0] and "enable-linger" in said[1], said
         assert len(said) == 3 and f"1 earlier backup in {old} does not say whose it is" in said[2], said
         assert f"{launcher} backup --due" in unit.read_text().replace('"', "")
         assert update() == (["Daily backup: already on; nothing changed"], True)
+
+        # A login that cannot ask the user's systemd, as after `su`. The timer
+        # stays and is not called missing, and a good backup speaks for it.
+        (programs / "systemctl").unlink()
+        _program(programs / "systemctl", "raise SystemExit(1)")
+        before = unit.read_text()
+
+        def update_after_a_backup(hours):
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(time.time() - hours * 3600))
+            pair = [old / f"pseudolife_memory-{stamp}-0a1b2c3e.sql.gz", old / f"pseudolife_state-{stamp}-0a1b2c3e.tgz"]
+            for path in pair:
+                path.write_bytes(b"x")
+                os.utime(path, (time.time() - hours * 3600,) * 2)
+            try:
+                return update()
+            finally:
+                for path in pair:
+                    path.unlink()
+
+        for hours, sign in ((3, "Daily backup: its timer is there"), (50, "WARNING: Daily backup: NOT checked")):
+            said, there = update_after_a_backup(hours)
+            assert there and unit.read_text() == before, said
+            assert len(said) == 1 and said[0].startswith(sign) and "--unschedule" not in said[0], said
+        # A job that was cut off before it was switched on: the same good backup
+        # does not hide that nothing will make the next one.
+        record = (home / "data/backup-job.json").read_text()
+        assert json.loads(record)["wanted"] == "on"
+        link = unit.parent / "timers.target.wants/pseudolife-backup.timer"
+        link.unlink()
+        said, there = update_after_a_backup(3)
+        assert len(said) == 1 and said[0].startswith("WARNING: Daily backup: NOT set up"), said
+        link.symlink_to("../" + link.name)
+        (home / "data/backup-job.json").write_text(record)
+        (programs / "systemctl").unlink()
+        _program(programs / "systemctl", _SCHEDULER)
 
         # Disabled with systemctl itself: that stands too.
         (programs / "timer-on").unlink()

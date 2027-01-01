@@ -21,7 +21,8 @@ import subprocess
 
 import pytest
 
-from tests.installer_fragments import _bash_fixture_path, _bash_variants, _between
+from tests.installer_fragments import _bash_fixture_path, _bash_variants, _between, needs_you
+from tests.native_helper_standin import require_native_binary
 from tests.test_installer_existing_upgrade_native import _fixture_env
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,11 +43,13 @@ def _plugins_dir(home: Path) -> Path:
     return path
 
 
-def _record_plugin(home: Path, version: str = FAKE_VERSION) -> None:
+def _record_plugin(home: Path, version: str = FAKE_VERSION, scope: str = "user",
+                   folder: Path | None = None) -> None:
     (_plugins_dir(home) / "installed_plugins.json").write_text(json.dumps({
         "version": 2,
-        "plugins": {PLUGIN_ID: [{"scope": "user", "version": version,
-                                 "gitCommitSha": "0" * 40}]},
+        "plugins": {PLUGIN_ID: [{"scope": scope, "version": version,
+                                 "gitCommitSha": "0" * 40}
+                                | ({"installPath": str(folder)} if folder else {})]},
     }, indent=2), encoding="utf-8")
 
 
@@ -376,15 +379,11 @@ def test_plugin_failure_is_reported_at_completion(variant, tmp_path, requested):
                    else _run_powershell(tmp_path, scenario))
     assert f"claude|plugin install --yes {PLUGIN_ID}" in calls
     assert "REMAINING_STEPS_FINISHED" in proc.stdout.decode()
-    assert proc.returncode == (5 if requested else 0), _all_output(proc)
-    lines = proc.stderr.decode().splitlines()
-    label = "Requested" if requested else "Detected"
-    assert lines[-1] == (
-        f"{label} client setup incomplete (Claude Code). Plugin was not installed. "
+    assert proc.returncode == 5, _all_output(proc)
+    assert needs_you(proc.stdout.decode()) == [
+        f"Claude Code: Plugin was not installed. "
         f"'claude plugin install {PLUGIN_ID}' failed. Fix the reported error and rerun the installer."
-    )
-    if not requested:
-        assert lines[-2] == "Warnings"
+    ]
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
@@ -424,10 +423,10 @@ def test_powershell_unreadable_plugin_registry_does_not_abort(tmp_path, clients,
     assert "REMAINING_STEPS_FINISHED" in proc.stdout.decode()
     assert calls == []
     if clients == "claude":
-        assert proc.stderr.decode().splitlines()[-1] == (
-            f"Requested client setup incomplete (Claude Code). Plugin was not installed. "
+        assert needs_you(proc.stdout.decode()) == [
+            f"Claude Code: Plugin was not installed. "
             f"Could not read the Claude Code plugin registry at {registry}. Fix its permissions and rerun the installer."
-        )
+        ]
     else:
         assert proc.stderr == b""
         assert "Could not read the Claude Code plugin registry" not in proc.stdout.decode()
@@ -443,17 +442,13 @@ def test_bash_unreadable_plugin_registry_does_not_abort(tmp_path, bash, requeste
                                  profile_var="CLAUDE_CODE_PLUGIN_CACHE_DIR",
                                  profile_dir=registry.parent.name))
     assert "REMAINING_STEPS_FINISHED" in proc.stdout.decode()
-    assert proc.returncode == (5 if requested else 0), _all_output(proc)
+    assert proc.returncode == 5, _all_output(proc)
     registry_path = _bash_fixture_path(bash, registry, _fixture_env(tmp_path / "bash-env"))
-    lines = proc.stderr.decode().splitlines()
-    label = "Requested" if requested else "Detected"
-    assert lines[-1] == (
-        f"{label} client setup incomplete (Claude Code). Plugin was not installed. "
+    assert needs_you(proc.stdout.decode()) == [
+        f"Claude Code: Plugin was not installed. "
         f"Could not read the Claude Code plugin registry at {registry_path}. "
         "Fix its permissions and rerun the installer."
-    )
-    if not requested:
-        assert lines[-2] == "Warnings"
+    ]
     assert calls == []
 
 
@@ -481,11 +476,17 @@ def test_other_clients_do_not_touch_the_plugin(variant, tmp_path):
     assert state == ""
 
 
-def _run_instructions(variant, tmp_path: Path, *, choice: str, plugin: bool,
-                      block_present: bool = False) -> tuple[str, str, Path]:
-    """Run section 10 (standing memory instructions) of one installer for
-    Claude alone, against a disposable home. Returns the recorded state, the
-    ladder line, and the Claude standing file the section would write."""
+ON, OFF, ONE_PROJECT, NO_HOOKS = "on", "switched-off", "one-project", "no-hooks"
+FILES_GONE, OTHER_FOLDER = "files-gone", "plugins-in-another-folder"
+
+
+def _run_instructions(variant, tmp_path: Path, *, choice: str, plugin: str | None,
+                      block_present: bool = False) -> tuple[str, str, Path, str]:
+    """Run the read of the plugin registry (section 9) and the standing memory
+    instructions (section 10) of one installer for Claude alone, against a
+    disposable home and with the real native client, whose rule decides
+    whether the plugin reaches every session. Returns the recorded state, the
+    ladder line, the Claude standing file the section would write, and the output."""
     kind, bash = variant
     env = _fixture_env(tmp_path / f"{kind}-env")
     home = Path(env["HOME"] if kind == "bash" else env["USERPROFILE"])
@@ -493,7 +494,22 @@ def _run_instructions(variant, tmp_path: Path, *, choice: str, plugin: bool,
     if block_present:
         claude_md.parent.mkdir(parents=True, exist_ok=True)
         claude_md.write_text("# mine\n\n## Memory (pseudolife-memory MCP)\n", encoding="utf-8")
+    if plugin:
+        folder = _plugins_dir(home) / "cache" / "pseudolife-memory" / FAKE_VERSION
+        if plugin != FILES_GONE:
+            (folder / "hooks").mkdir(parents=True)
+            (folder / "hooks" / "hooks.json").write_text("{}", encoding="utf-8")
+        _record_plugin(home, scope="project" if plugin == ONE_PROJECT else "user", folder=folder)
+        if plugin == OTHER_FOLDER:
+            # Claude Code reads that folder, where the plugin may be missing.
+            env["CLAUDE_CODE_PLUGIN_CACHE_DIR"] = str(home / "other plugins")
+        (home / ".claude" / "settings.json").write_text(
+            json.dumps({"enabledPlugins": {PLUGIN_ID: plugin != OFF}, "disableAllHooks": plugin == NO_HOOKS}),
+            encoding="utf-8")
+    client = require_native_binary() if choice == "append" and plugin else None
     if kind == "bash":
+        read = _between("ops/install-native.sh", 'instruction_choice="${INSTRUCTIONS:', '\nHOOK_CLAUDE=""')
+        client_shell = _bash_fixture_path(bash, client, env).replace("'", "'\\''") if client else "false"
         section = _between("ops/install-native.sh", "# ── 10. standing memory instructions",
                            "# ── 11. wire into selected MCP clients")
         describe = _between("ops/install-native.sh", "describe_instr() {", "\n}\n") + "\n}"
@@ -501,11 +517,12 @@ def _run_instructions(variant, tmp_path: Path, *, choice: str, plugin: bool,
         script = f"""set -euo pipefail
 repo='{repo}'
 CLIENTS='claude'
-CLAUDE_PLUGIN_INSTALLED='{"1" if plugin else ""}'
-instruction_choice='{choice}'
+INSTRUCTIONS='{choice}'
 EXPLICIT_ARGS=''
 INSTR_CODEX='' CODEX_SETUP_VALID='' CODEX_HOOK_TRUST=ask CODEX_HOOK_RECOVERY='' AGENTS_FILE=''
 step() {{ printf 'STEP: %s\\n' "$*"; }}
+native_helper() {{ '{client_shell}' installer "$@"; }}
+{read}
 {section}
 {describe}
 printf 'STATE=%s\\n' "$INSTR_CLAUDE"
@@ -519,18 +536,23 @@ printf 'LINE=%s\\n' "$(describe_instr "$INSTR_CLAUDE")"
             pytest.skip("PowerShell 7 is unavailable")
         section = _between("ops/install-native.ps1", "# -- 10. standing memory instructions",
                            "# -- 11. wire into selected MCP clients")
+        read = _between("ops/install-native.ps1", "$installedPlugins = if", "\n$hookState = @{}")
         describe = _between("ops/install-native.ps1", "function Describe-Instr($state) {", "\n}\n") + "\n}"
         script = f"""$ErrorActionPreference = 'Stop'
 $repo = '{str(ROOT).replace("'", "''")}'
 $clients = @('claude')
-$claudePluginInstalled = ${"true" if plugin else "false"}
-$instructionChoice = '{choice}'
+$claudePluginDir = ''
+$script:pluginClaude = ''
+$ClaudePlugin = 'auto'
+$Instructions = '{choice}'
 $codexSetup = $null
 $codexSetupValid = $false
 $CodexHookTrust = 'ask'
 $AgentsFile = ''
 $interactive = $false
 function Step($message) {{ Write-Output "STEP: $message" }}
+function Invoke-NativeHelper {{ & '{str(client or "missing").replace("'", "''")}' installer @args }}
+{read}
 {section}
 {describe}
 Write-Output "STATE=$($instrState['claude'])"
@@ -544,91 +566,44 @@ Write-Output ("LINE=" + (Describe-Instr $instrState['claude']))
     assert proc.returncode == 0, proc.stderr.decode(errors="replace") + out
     state = next(line[len("STATE="):] for line in out.splitlines() if line.startswith("STATE="))
     line = next(line[len("LINE="):] for line in out.splitlines() if line.startswith("LINE="))
-    return state, line, claude_md
+    return state, line, claude_md, out
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_explicit_append_writes_the_claude_block_beside_the_plugin(variant, tmp_path):
-    """An explicit `--instructions append` / `-Instructions append` always
-    writes the standing block (README install section), plugin or not: the
-    plugin hook serves only a compact core, and subagents read CLAUDE.md,
-    not hook output. Codex already honoured an explicit append; Claude
-    recorded covered-by-plugin before reading the choice (2026-09-25 review)."""
-    state, line, claude_md = _run_instructions(variant, tmp_path, choice="append", plugin=True)
-    block = (ROOT / "examples" / "CLAUDE.memory.md").read_text(encoding="utf-8")
-    assert claude_md.is_file()
-    assert block.strip() in claude_md.read_text(encoding="utf-8")
-    assert state.startswith("appended:") and state.endswith("CLAUDE.md")
-    assert line.startswith("[x] Standing file")
-
-
-@pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-@pytest.mark.parametrize("choice", ["auto", "skip"])
-def test_auto_and_skip_leave_claude_md_alone_beside_the_plugin(variant, tmp_path, choice):
-    """Only an explicit append edits CLAUDE.md beside the plugin; the
-    default keeps the 2026-09-25 decision to skip on the plugin path."""
-    state, line, claude_md = _run_instructions(variant, tmp_path, choice=choice, plugin=True)
+@pytest.mark.parametrize("choice", ["append", "auto", "skip"])
+def test_claude_md_stays_as_it_is_beside_the_plugin(variant, tmp_path, choice):
+    """`--instructions append` goes with `--codex-hooks skip`, for Codex. It
+    also put 9 KB into Claude Code's file, whose plugin serves the core."""
+    state, line, claude_md, out = _run_instructions(variant, tmp_path, choice=choice, plugin=ON)
     assert not claude_md.exists()
     assert state == "covered-by-plugin"
     assert line.startswith("[-] Standing file")
+    assert "plugin detected" in out and "hook and CLAUDE.md block" in out
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_explicit_append_beside_the_plugin_never_doubles_the_block(variant, tmp_path):
-    state, line, claude_md = _run_instructions(variant, tmp_path, choice="append",
-                                               plugin=True, block_present=True)
+@pytest.mark.parametrize("plugin", [OFF, ONE_PROJECT, NO_HOOKS, FILES_GONE, OTHER_FOLDER])
+def test_an_append_is_written_where_the_plugin_gives_no_rules(variant, tmp_path, plugin):
+    """Claude Code runs the hooks of a plugin that is switched on, and those
+    of a project's plugin in that project only, and none with disableAllHooks or
+    without the plugin's files. Without this the option is dropped for users who
+    have the rules from nowhere else."""
+    state, line, claude_md, out = _run_instructions(variant, tmp_path, choice="append", plugin=plugin)
+    assert (ROOT / "examples" / "CLAUDE.memory.md").read_text(encoding="utf-8").strip() in (
+        claude_md.read_text(encoding="utf-8"))
+    assert state.startswith("appended:")
+    assert line.startswith("[x] Standing file")
+    assert "It is not certain that the plugin" in out and "hook and CLAUDE.md block" not in out
+
+
+@pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
+@pytest.mark.parametrize("plugin", [None, ON, OFF], ids=["no-plugin", ON, OFF])
+def test_an_append_never_doubles_the_block_and_names_it(variant, tmp_path, plugin):
+    state, line, claude_md, _ = _run_instructions(variant, tmp_path, choice="append",
+                                                  plugin=plugin, block_present=True)
     assert claude_md.read_text(encoding="utf-8").count("pseudolife-memory") == 1
     assert state.startswith("present:")
     assert line.startswith("[x] Standing file")
-
-
-@pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-@pytest.mark.parametrize("choice", ["append", "auto"])
-def test_plugin_banner_does_not_promise_to_skip_a_requested_append(variant, tmp_path, choice):
-    """Section 9 announces what the plugin covers before section 10 runs; it
-    must not say the CLAUDE.md block is skipped when append was requested
-    (reviewer finding on this change, 2026-09-25)."""
-    kind, bash = variant
-    env = _fixture_env(tmp_path / f"{kind}-env")
-    _record_plugin(Path(env["HOME"] if kind == "bash" else env["USERPROFILE"]))
-    if kind == "bash":
-        # From the registry path to the hook-state reset: the read of the
-        # plugin registry and the banner it prints.
-        start = 'plugin_registry="${CLAUDE_PLUGIN_DIR:-$HOME/.claude/plugins}/installed_plugins.json"'
-        banner = _between("ops/install-native.sh", start, '\nHOOK_CLAUDE=""')
-        script = f"""set -euo pipefail
-CLIENTS='claude'
-instruction_choice='{choice}'
-step() {{ printf 'STEP: %s\\n' "$*"; }}
-{banner}
-"""
-        proc = subprocess.run([bash], input=script.encode(), capture_output=True,
-                              check=False, timeout=20, env=env)
-    else:
-        pwsh = shutil.which("pwsh")
-        if not pwsh:
-            pytest.skip("PowerShell 7 is unavailable")
-        start = 'if ($claudePluginInstalled -and ($clients -contains "claude")) {'
-        banner = _between("ops/install-native.ps1", start, "\n$hookState = @{}")
-        runner = tmp_path / "run-banner.ps1"
-        runner.write_text(f"""$ErrorActionPreference = 'Stop'
-$clients = @('claude')
-$claudePluginInstalled = $true
-$instructionChoice = '{choice}'
-function Step($message) {{ Write-Output "STEP: $message" }}
-{banner}
-""", encoding="utf-8")
-        proc = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(runner)],
-                              capture_output=True, check=False, timeout=30, env=env)
-    out = _all_output(proc)
-    assert proc.returncode == 0, out
-    assert "plugin detected" in out
-    if choice == "append":
-        assert "CLAUDE.md block is still appended" in out
-        assert "hook and CLAUDE.md block" not in out
-    else:
-        assert "hook and CLAUDE.md block" in out
-        assert "still appended" not in out
 
 
 def test_both_installers_document_the_flag_and_call_the_step():
