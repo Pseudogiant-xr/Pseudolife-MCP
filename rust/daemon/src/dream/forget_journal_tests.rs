@@ -1,6 +1,6 @@
 //! Forget through both public paths. Inspect the saved rows before any undo.
 use super::*;
-use crate::store::gate_tests::{Who, count, execute, open, try_call};
+use crate::store::gate_tests::{Fixture, Who, count, execute, open, try_call};
 
 async fn erase(svc: &Arc<Service>, note: &str) {
     let out = mcp(svc, "memory_forget", json!({"scope":"memory","text":note})).await;
@@ -796,4 +796,196 @@ async fn replacing_a_digest_stops_extraction_but_preserves_undo_sources() {
     let new_digest = *live_digests(&ready).first().unwrap();
     let next = crate::dream::service::pull(&ready, &cfg, 50).await.unwrap();
     assert_eq!(batch_ids(&parse_entries(&next)), [b, new_digest]);
+}
+
+const NOTE: &str = "Bought Root on Saturday.";
+
+async fn pending_change(traces: bool, attribute: &str) -> Fixture {
+    let config = format!(
+        "memory:\n  traces:\n    enabled: {traces}\n  cortex:\n    dream_slot_match_threshold: 0.0\n"
+    );
+    let f = open("pending-change", &config).await;
+    assert_eq!(f.svc.config.memory.traces_enabled, traces);
+    let (svc, ready) = (&f.svc, &f.ready);
+    let note = NOTE;
+    let sold = "Sold Root on Sunday.";
+    let a = store_note(svc, ready, &caller(), note).await;
+    let b = store_note(svc, ready, &caller(), sold).await;
+    dream(svc, ready, note, a, &[add("games", "Root")]).await;
+    dream(
+        svc,
+        ready,
+        sold,
+        b,
+        &[(claim("user", "games", "Root", Some("remove")), 0.9)],
+    )
+    .await;
+    let original = json!([[null, "Root"], ["Root", "Root"]]);
+    assert_eq!(values(ready, "games").await, original);
+    assert!(resident(ready, "user", "games").is_empty());
+
+    execute(
+        ready,
+        "CREATE FUNCTION refuse_add() RETURNS trigger LANGUAGE plpgsql AS $$ \
+        BEGIN RAISE EXCEPTION 'member save refused'; END $$; \
+        CREATE TRIGGER refuse_add BEFORE INSERT ON facts FOR EACH ROW \
+        WHEN (NEW.status = 'current' AND NEW.value = 'Root') EXECUTE FUNCTION refuse_add()",
+    )
+    .await;
+    let args = json!({"entity":"user","attribute":attribute,"member":"Root"});
+    let add = try_call(&f.app, "memory_set_add", args, Who::default()).await;
+    assert!(add.is_err(), "{add:?}");
+    assert_eq!(
+        resident(ready, "user", attribute),
+        [live("Root", "current", hand())]
+    );
+    assert!(stored(ready, "user", attribute).await.is_empty());
+
+    f
+}
+
+async fn allow_save(ready: &Ready) {
+    execute(
+        ready,
+        "DROP TRIGGER refuse_add ON facts; DROP FUNCTION refuse_add()",
+    )
+    .await;
+}
+
+async fn expect_refusal(f: &Fixture) {
+    let before = f.ready.cortex.snapshot();
+    let rows = values(&f.ready, "games").await;
+    let args = json!({"scope":"memory","text":NOTE});
+    let err = try_call(&f.app, "memory_forget", args, Who::default())
+        .await
+        .unwrap_err();
+    assert!(Arc::ptr_eq(&before, &f.ready.cortex.snapshot()));
+    assert!(
+        f.ready
+            .bank
+            .read()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|e| e.text == NOTE)
+    );
+    assert!(f.ready.write.lock().await.forgotten_entries.is_empty());
+    assert_eq!(count(&f.ready, "SELECT count(*) FROM entries").await, 2);
+    assert_eq!(values(&f.ready, "games").await, rows);
+    let text = err.to_string();
+    assert!(
+        text.contains("pending_save_failed")
+            && text.contains("deleted nothing")
+            && text.contains("Try forgetting the note again")
+            && !text.contains("Root"),
+        "{err}"
+    );
+}
+
+async fn check_empty(f: &Fixture) {
+    assert_eq!(
+        values(&f.ready, "games").await,
+        json!([[null, null], [null, null]])
+    );
+    let undo = roll_back(&f.svc, &f.ready).await;
+    assert_eq!(outcomes(&undo), ["partial:source_forgotten"], "{undo}");
+    assert!(resident(&f.ready, "user", "games").is_empty());
+    assert!(stored(&f.ready, "user", "games").await.is_empty());
+}
+
+async fn check_pending(traces: bool) {
+    let f = pending_change(traces, "games").await;
+    expect_refusal(&f).await;
+    let f = Box::pin(f.reopen()).await;
+    allow_save(&f.ready).await;
+    assert!(resident(&f.ready, "user", "games").is_empty());
+    erase(&f.svc, NOTE).await;
+    check_empty(&f).await;
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn forget_pending_changes_without_traces() {
+    Box::pin(check_pending(false)).await;
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn forget_pending_changes_with_traces() {
+    Box::pin(check_pending(true)).await;
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn forget_pending_changes_by_trace_alone() {
+    let f = pending_change(false, "games").await;
+    execute(&f.ready, "INSERT INTO memory_traces SELECT entity_norm, attribute_norm, src_entry_id, 0 \
+        FROM dream_run_slots WHERE action='member_added'; UPDATE dream_run_slots SET src_entry_id=NULL").await;
+    expect_refusal(&f).await;
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn forget_pending_changes_by_stored_record() {
+    let f = pending_change(false, "games").await;
+    execute(
+        &f.ready,
+        "UPDATE facts SET provenance=jsonb_build_array('entry:' || s.src_entry_id) \
+        FROM dream_run_slots s WHERE s.action='member_added' AND facts.status='removed'; \
+        UPDATE dream_run_slots SET src_entry_id=NULL",
+    )
+    .await;
+    expect_refusal(&f).await;
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn forget_pending_changes_on_retry() {
+    let f = pending_change(false, "games").await;
+    expect_refusal(&f).await;
+    allow_save(&f.ready).await;
+    let out = post(&f.svc, "/api/delete", json!({"text":NOTE})).await;
+    assert_eq!(out["deleted_count"], 1);
+    let f = Box::pin(f.reopen()).await;
+    let kept = [live("Root", "current", hand())];
+    assert_eq!(resident(&f.ready, "user", "games"), kept);
+    let undo = roll_back(&f.svc, &f.ready).await;
+    assert_eq!(outcomes(&undo), ["reverted"], "{undo}");
+    let backed = "SELECT count(*) FROM facts WHERE attribute='games' AND value='Root' \
+                  AND status='current' AND provenance ? 'hand'";
+    assert_eq!(count(&f.ready, backed).await, 1);
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn forget_pending_changes_needs_a_save_answer() {
+    let f = pending_change(false, "games").await;
+    allow_save(&f.ready).await;
+    crate::txn::lost_answer::arm(1);
+    expect_refusal(&f).await;
+    assert!(crate::txn::commit_outcome_unknown());
+    let ready = f.svc.ensure_init().await.unwrap();
+    assert!(!crate::txn::commit_outcome_unknown());
+    assert_eq!(
+        resident(&ready, "user", "games"),
+        [live("Root", "current", hand())]
+    );
+    erase(&f.svc, NOTE).await;
+    assert_eq!(count(&ready, "SELECT count(*) FROM entries").await, 1);
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn forget_pending_changes_leaves_other_slots_alone() {
+    let f = pending_change(false, "wishlist").await;
+    erase(&f.svc, NOTE).await;
+    assert_eq!(
+        resident(&f.ready, "user", "wishlist"),
+        [live("Root", "current", hand())]
+    );
+    assert!(stored(&f.ready, "user", "wishlist").await.is_empty());
+    let f = Box::pin(f.reopen()).await;
+    allow_save(&f.ready).await;
+    assert!(resident(&f.ready, "user", "wishlist").is_empty());
+    check_empty(&f).await;
 }

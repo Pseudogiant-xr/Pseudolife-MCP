@@ -17,7 +17,7 @@ use crate::graph_review_tools::slots::{SlotChange, Staged, Store};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFuture};
 use crate::service::{Ready, Service};
 use crate::store::py_strip;
-use crate::stores::cortex::norm_key;
+use crate::stores::cortex::{SlotKey, norm_key, slot_key};
 use crate::stores::lessons::SOURCE_FORGOTTEN;
 
 const FILTERS: [&str; 5] = ["text", "substring", "source", "episode", "tag"];
@@ -443,17 +443,11 @@ struct JournalScrub {
     written: Vec<i64>,
 }
 
-async fn journal_scrub(
+async fn journal_rows(
     client: &tokio_postgres::Client,
-    store: &crate::stores::cortex::CortexStore,
     forgotten: &BTreeSet<i64>,
-    live: &HashSet<i64>,
-    strip: &[usize],
-) -> Result<JournalScrub, tokio_postgres::Error> {
-    use crate::stores::cortex::slot_key;
-    use crate::stores::cortex_write::norm_value;
-    use crate::stores::sources::{Verdict, verdict};
-
+    touched: &mut BTreeSet<SlotKey>,
+) -> Result<Vec<(SlotKey, tokio_postgres::Row)>, tokio_postgres::Error> {
     let ids: Vec<_> = forgotten.iter().copied().collect();
     let (traces, rows) = crate::txn::with_client(client, |c| async move {
         let traces = c
@@ -473,11 +467,7 @@ async fn journal_scrub(
         Ok::<_, tokio_postgres::Error>((traces, rows))
     })
     .await?;
-    let mut touched: HashSet<_> = strip
-        .iter()
-        .map(|&i| store.records[i].key.clone())
-        .collect();
-    let traced: HashSet<(String, String)> = traces.iter().map(|r| (r.get(0), r.get(1))).collect();
+    let traced: HashSet<SlotKey> = traces.iter().map(|r| (r.get(0), r.get(1))).collect();
     touched.extend(traced.iter().cloned());
     let rows: Vec<_> = rows
         .into_iter()
@@ -496,6 +486,19 @@ async fn journal_scrub(
             (key, row)
         })
         .collect();
+    Ok(rows)
+}
+
+fn journal_scrub(
+    rows: Vec<(SlotKey, tokio_postgres::Row)>,
+    touched: &BTreeSet<SlotKey>,
+    store: &crate::stores::cortex::CortexStore,
+    forgotten: &BTreeSet<i64>,
+    live: &HashSet<i64>,
+) -> JournalScrub {
+    use crate::stores::cortex_write::norm_value;
+    use crate::stores::sources::{Verdict, verdict};
+
     let mut kept = HashMap::new();
     for r in &store.records {
         if touched.contains(&r.key)
@@ -520,7 +523,7 @@ async fn journal_scrub(
             }
         }
     }
-    Ok(scrub)
+    scrub
 }
 
 fn record_id(s: &crate::stores::cortex::CortexStore, i: usize) -> RecordId {
@@ -608,7 +611,7 @@ pub(crate) fn plan_retirement(
     plan
 }
 
-/// Which of the `dirty` slots have current or contested `facts` rows that
+/// Which of the `dirty` slots have `facts` rows that
 /// name any of `tokens` (`entry:<id>` of the forgotten entries): what
 /// PostgreSQL may hold of them that the resident cortex has already moved
 /// past (a slot forgotten by hand whose save failed holds no resident
@@ -629,7 +632,7 @@ async fn stored_slots_naming(
              FROM unnest($1::text[], $2::text[]) AS d(entity_norm, attribute_norm) \
              JOIN facts f ON f.entity_norm = d.entity_norm \
              AND f.attribute_norm = d.attribute_norm \
-             WHERE f.status IN ('current', 'contested') AND f.provenance ?| $3::text[]",
+             WHERE f.provenance ?| $3::text[]",
             &[&entities, &attributes, &tokens],
         )
         .await
@@ -797,18 +800,12 @@ async fn forget_entries(
     let ctx = old_context(client, &forgotten_ids)
         .await
         .map_err(internal)?;
-    // The plan names records by identity in PostgreSQL, so each slot this
-    // forget can change that the resident cortex holds ahead of it (a write
-    // whose save is pending or failed) is saved first, under this forget's
-    // lock: a slot where a record, resident or stored, names a forgotten
-    // entry. A forget that cannot save them deletes nothing; other slots
-    // wait for the next save.
-    let (dirty, mut touched): (Vec<_>, BTreeSet<crate::stores::cortex::SlotKey>) = {
+    // Save only pending changes that belong to these notes.
+    let (dirty, mut touched): (Vec<_>, BTreeSet<SlotKey>) = {
         let snap = ready.cortex.snapshot();
         let touched = snap
             .records
             .iter()
-            .filter(|r| snap.dirty_slots.contains(&r.key))
             .filter(|r| crate::stores::sources::names_any(&r.provenance, &forgotten))
             .map(|r| r.key.clone())
             .collect();
@@ -822,13 +819,18 @@ async fn forget_entries(
                 .map_err(internal)?,
         );
     }
+    let rows = journal_rows(client, &forgotten, &mut touched)
+        .await
+        .map_err(internal)?;
     if let Err(e) = crate::fact_set::save_slots(ready, Some(&touched)).await {
         svc.persist_errors.fetch_add(1, Ordering::Relaxed);
         eprintln!("Cortex save failed (NOT durably persisted): {e:#}");
-        return Err(internal(format!(
-            "memory_forget deleted nothing: facts it would change could not be saved \
-             first ({e:#}); retry once the database accepts writes again"
-        )));
+        return Err(ToolError::refused(
+            "pending_save_failed",
+            Some(
+                "Pseudolife deleted nothing because it could not confirm that related changes were saved. Try forgetting the note again.",
+            ),
+        ));
     }
     // Liveness from PostgreSQL, as the slot cascade read it: every other
     // entry a record naming a forgotten one names, of any status (history
@@ -846,9 +848,7 @@ async fn forget_entries(
         .collect();
     let live = live_entries(client, &named).await.map_err(internal)?;
     let mut plan = plan_retirement(&snap, &forgotten, |e| live.contains(&e), &ctx);
-    plan.journal = journal_scrub(client, &snap, &forgotten, &live, &plan.strip)
-        .await
-        .map_err(internal)?;
+    plan.journal = journal_scrub(rows, &touched, &snap, &forgotten, &live);
     // The plan owns what it needs; a snapshot kept past here would make the
     // resident write below clone the whole cortex.
     drop(snap);
