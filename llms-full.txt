@@ -15898,7 +15898,9 @@ that you really used).
 
 `ops/install.sh --instructions append` writes it where it is not already
 present, but not for Claude Code while its plugin is switched on for all
-projects: the plugin then gives each session a short version. By hand, first
+projects: the plugin then gives each session a short version. With
+[`memory_policy.variant: none`](configuration.md#startup-memory-policy-memory_policy)
+it gives none. To add the block by hand, first
 check that the file has no such block, then, from a checkout:
 
 ```bash

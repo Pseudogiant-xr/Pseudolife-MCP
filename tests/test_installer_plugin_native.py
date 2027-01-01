@@ -43,11 +43,13 @@ def _plugins_dir(home: Path) -> Path:
     return path
 
 
-def _record_plugin(home: Path, version: str = FAKE_VERSION, scope: str = "user") -> None:
+def _record_plugin(home: Path, version: str = FAKE_VERSION, scope: str = "user",
+                   folder: Path | None = None) -> None:
     (_plugins_dir(home) / "installed_plugins.json").write_text(json.dumps({
         "version": 2,
         "plugins": {PLUGIN_ID: [{"scope": scope, "version": version,
-                                 "gitCommitSha": "0" * 40}]},
+                                 "gitCommitSha": "0" * 40}
+                                | ({"installPath": str(folder)} if folder else {})]},
     }, indent=2), encoding="utf-8")
 
 
@@ -475,6 +477,7 @@ def test_other_clients_do_not_touch_the_plugin(variant, tmp_path):
 
 
 ON, OFF, ONE_PROJECT, NO_HOOKS = "on", "switched-off", "one-project", "no-hooks"
+FILES_GONE, OTHER_FOLDER = "files-gone", "plugins-in-another-folder"
 
 
 def _run_instructions(variant, tmp_path: Path, *, choice: str, plugin: str | None,
@@ -492,7 +495,14 @@ def _run_instructions(variant, tmp_path: Path, *, choice: str, plugin: str | Non
         claude_md.parent.mkdir(parents=True, exist_ok=True)
         claude_md.write_text("# mine\n\n## Memory (pseudolife-memory MCP)\n", encoding="utf-8")
     if plugin:
-        _record_plugin(home, scope="project" if plugin == ONE_PROJECT else "user")
+        folder = _plugins_dir(home) / "cache" / "pseudolife-memory" / FAKE_VERSION
+        if plugin != FILES_GONE:
+            (folder / "hooks").mkdir(parents=True)
+            (folder / "hooks" / "hooks.json").write_text("{}", encoding="utf-8")
+        _record_plugin(home, scope="project" if plugin == ONE_PROJECT else "user", folder=folder)
+        if plugin == OTHER_FOLDER:
+            # Claude Code reads that folder, where the plugin may be missing.
+            env["CLAUDE_CODE_PLUGIN_CACHE_DIR"] = str(home / "other plugins")
         (home / ".claude" / "settings.json").write_text(
             json.dumps({"enabledPlugins": {PLUGIN_ID: plugin != OFF}, "disableAllHooks": plugin == NO_HOOKS}),
             encoding="utf-8")
@@ -572,11 +582,12 @@ def test_claude_md_stays_as_it_is_beside_the_plugin(variant, tmp_path, choice):
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-@pytest.mark.parametrize("plugin", [OFF, ONE_PROJECT, NO_HOOKS])
+@pytest.mark.parametrize("plugin", [OFF, ONE_PROJECT, NO_HOOKS, FILES_GONE, OTHER_FOLDER])
 def test_an_append_is_written_where_the_plugin_gives_no_rules(variant, tmp_path, plugin):
     """Claude Code runs the hooks of a plugin that is switched on, and those
-    of a project's plugin in that project only, and none with disableAllHooks. Without this the option is
-    dropped for users who have the rules from nowhere else."""
+    of a project's plugin in that project only, and none with disableAllHooks or
+    without the plugin's files. Without this the option is dropped for users who
+    have the rules from nowhere else."""
     state, line, claude_md, out = _run_instructions(variant, tmp_path, choice="append", plugin=plugin)
     assert (ROOT / "examples" / "CLAUDE.memory.md").read_text(encoding="utf-8").strip() in (
         claude_md.read_text(encoding="utf-8"))

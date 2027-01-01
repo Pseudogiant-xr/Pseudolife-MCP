@@ -3,9 +3,9 @@
 - `--instructions append` (`-Instructions append`) leaves Claude Code's
   `CLAUDE.md` alone while the Claude Code plugin is switched on for all
   projects. Asking for Codex's written instructions used to put the same 9 KB
-  there as well. Where the plugin is off or installed for one project only, or
-  your `settings.json` switches Claude Code's hooks off, the option writes the
-  file as before.
+  there as well. Where the plugin is off or installed for one project only, its
+  files are gone, your `settings.json` switches Claude Code's hooks off, or
+  `CLAUDE_CODE_PLUGIN_CACHE_DIR` is set, the option writes the file as before.
 - The comment that opens the standing instructions in your file no longer names
   files of Pseudolife's source code.
 - The menu of agents always lists Google Antigravity, and says so when it was
