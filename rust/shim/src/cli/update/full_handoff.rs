@@ -18,7 +18,7 @@
 //! changes nothing after it.
 use super::clients::handoff::{self, FullRun, Spawned};
 use super::clients::{NativeRunner, Runner};
-use super::{Update, UpdateLock, version_key};
+use super::{Update, UpdateLock, seams, version_key};
 use crate::cli::lease::lock as os_lock;
 use serde_json::{Value, json};
 use std::{
@@ -194,6 +194,9 @@ pub(super) fn attempt(
     }
 }
 
+/// The key of the child's report that says [`seams::cut_off`].
+pub(super) const CUT_OFF: &str = "command_cut_off";
+
 /// The report file the child writes, inside the staging folder.
 pub(super) const REPORT: &str = "report.json";
 
@@ -365,7 +368,7 @@ impl Update {
             &handoff::FullSpawner,
             &mut |note| self.note(note),
         );
-        let (code, report, failure) = match attempt {
+        let (code, mut report, failure) = match attempt {
             Attempt::Fallback(note) => {
                 self.note(note);
                 return false;
@@ -377,6 +380,15 @@ impl Update {
             } => (code, report, failure),
         };
         drop(staging);
+        // A child that was killed wrote no report, and its Docker command may
+        // still be at work, as after a command that it says it cut off.
+        let ended = report
+            .as_mut()
+            .and_then(Value::as_object_mut)
+            .is_some_and(|report| report.remove(CUT_OFF).is_none());
+        if failure.is_some() || !ended {
+            seams::set_cut_off(true);
+        }
         drop(lock);
         self.adopt(&target, code, report, failure, quiet);
         true
