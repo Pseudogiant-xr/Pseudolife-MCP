@@ -1448,7 +1448,7 @@ does not go through. An outage before extraction can leave no run row.
 - `memory_dream(action="runs")` lists recent passes: id, cursor movement,
   tallies (including the literal-gate counters and, since 0.30.0,
   `source_forgotten` for a claim whose note was forgotten while the pass
-  ran, and `older_note` for one whose note is older than somebody's correction;
+  ran, and `older_note` for one that somebody's later correction keeps out;
   both write nothing), and lifecycle status
   (`running | committed | failed | rolled_back`). A `failed` run means a
   claim write or acknowledgement failed — partial claim writes are

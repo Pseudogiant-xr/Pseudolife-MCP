@@ -103,7 +103,7 @@ pub(crate) struct CortexWriteArgs {
     pub distortion_tolerance: LabelArg,
     pub dream: bool,
     /// `FactWrite::said_at`: the dream's note's time.
-    pub said_at: Option<f64>,
+    pub said_at: Option<crate::stores::cortex_write::SaidAt>,
     /// `FactWrite::deliberate`: true only from the MCP and REST bindings.
     pub deliberate: bool,
     pub journal: Option<Journal>,

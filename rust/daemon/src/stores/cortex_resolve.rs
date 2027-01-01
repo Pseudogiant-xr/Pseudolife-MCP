@@ -17,7 +17,8 @@ impl CortexStore {
     /// `resolve(entity, attribute, accept, now, support, hlc, dream,
     /// expect_value)`: settle the slot's active contender. None when the
     /// slot has no `contested` record. An accept is refused with nothing
-    /// mutated on a slot holding current members (`"refused"`), when
+    /// mutated on a slot holding current members (`"refused"`, also for an
+    /// entry somebody took out of a list that is empty now), when
     /// `expect_value` is given and the contender holds another value
     /// (`"refused_changed"`), or for a dream accept against a direct-backed
     /// current (`"refused_direct"`); each names the contender. Accept
@@ -51,6 +52,18 @@ impl CortexStore {
         }
         // `self._current.get(key)`, without a status check, as Python reads it.
         let cur = self.current.get(&key).copied();
+        if accept
+            && !dream
+            && cur.is_none()
+            && (self.taken_out(&key, &self.records[c].value, f64::NEG_INFINITY)).is_some()
+        {
+            // An entry somebody took out of a list that is empty now: it
+            // comes back as an entry, not as the slot's single value.
+            return Some(WriteOutcome {
+                action: "refused",
+                record: c,
+            });
+        }
         if accept
             && let Some(want) = expect_value
             && norm_value(&self.records[c].value) != norm_value(want)

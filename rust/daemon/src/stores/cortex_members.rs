@@ -18,9 +18,9 @@ use serde_json::{Value, json};
 
 use super::cortex::{CortexRecord, CortexStore, SlotKey, py_isspace, slot_key};
 use super::cortex_write::{
-    FactWrite, LogAnchor, LogRow, OLDER_NOTE, add_unique, by_hand, clean_prov, confirmed_at,
-    direct_backed, mark_new_record, mark_tier, norm_support, norm_value, py_max, py_min, rank,
-    said_after, union_prov,
+    FactWrite, LogAnchor, LogRow, OLDER_NOTE, SaidAt, add_unique, by_hand, clean_prov,
+    confirmed_at, direct_backed, mark_new_record, mark_tier, norm_support, norm_value, py_max,
+    py_min, rank, said_after, union_prov,
 };
 use crate::labels::Resolved;
 
@@ -88,7 +88,7 @@ pub struct MemberWrite<'a> {
     /// A dream member op.
     pub dream: bool,
     /// As for [`FactWrite::said_at`].
-    pub said_at: Option<f64>,
+    pub said_at: Option<SaidAt>,
     /// `memory_set_add`'s own add, as for [`FactWrite::deliberate`]: the same
     /// member in other capitals takes the new spelling.
     pub deliberate: bool,
@@ -429,16 +429,17 @@ impl CortexStore {
             };
         }
         if w.dream
-            && let Some(i) = self.outdated_by(&key, w.member, w.said_at, false)
+            && let Some(i) = self.outdated_by(&key, w.member, w.said_at.map(|t| t.oldest), false)
         {
-            let ignored = self.older_note(i, &w.as_fact(None));
-            return outcome(ignored.action, Some(i));
+            let slot_embedding = self.records[i].slot_embedding.clone();
+            let got = self.older_or_unsure(i, &w.as_fact(slot_embedding));
+            return outcome(got.action, Some(got.record));
         }
         if w.dream
             && let Some(idx) = self.current.get(&key).copied()
             && norm_value(&self.records[idx].value) == nv
             && w.said_at
-                .is_some_and(|note| said_after(&self.records[idx], note))
+                .is_some_and(|note| said_after(&self.records[idx], note.oldest))
         {
             // An older note says the value too: no reason to make a list.
             self.dirty_slots.insert(key.clone());
@@ -670,25 +671,28 @@ impl CortexStore {
         outcome("member_removed", Some(i))
     }
 
-    /// The answer to a dream's removal whose note, saved at `said_at`, is
-    /// older than somebody's word on the member ([`OLDER_NOTE`]): one line in
-    /// the change log and nothing else. None where the note is the newer word.
+    /// The answer to a dream's removal whose note, saved at `said_at`, is or
+    /// can be older than somebody's word on the member ([`OLDER_NOTE`]): one
+    /// line in the change log and nothing else, since an open question holds a
+    /// value and no removal. None where the note is the newer word.
     pub fn older_removal(
         &mut self,
         entity: &str,
         attribute: &str,
         member: &str,
         now: f64,
-        said_at: Option<f64>,
+        said_at: Option<SaidAt>,
     ) -> Option<MemberOutcome> {
-        let i = self.outdated_by(&slot_key(entity, attribute), member, said_at, true)?;
+        let said_at = said_at?;
+        let key = slot_key(entity, attribute);
+        let i = self.outdated_by(&key, member, Some(said_at.oldest), true)?;
         let anchor = LogAnchor::of(&self.records[i]);
         let row = LogRow {
             new_value: json!(member),
             new_conf: anchor.confidence,
             t: now,
             decision: OLDER_NOTE,
-            reason: "said_before_the_correction",
+            reason: said_at.why_not(&self.records[i]),
             writer_id: None,
             session_id: None,
         };
@@ -1587,7 +1591,7 @@ mod tests {
     fn dreamed(member: &str, now: f64, said_at: f64) -> MemberWrite<'_> {
         MemberWrite {
             dream: true,
-            said_at: Some(said_at),
+            said_at: Some(said_at.into()),
             source: Source::Entry(1),
             ..add("Team", "guests", member, vec![1.0], now)
         }
@@ -1607,6 +1611,59 @@ mod tests {
         }
     }
 
+    /// The dream named no note, and its batch reaches from before somebody's
+    /// word to after it: an entry they took out waits as a question, also
+    /// once the list is empty, and one they added stays.
+    #[test]
+    fn a_claim_without_a_note_waits_to_change_a_list() {
+        for others in [&["Dana"][..], &[]] {
+            let mut s = CortexStore::default();
+            for name in others.iter().chain(&["Kim"]) {
+                let by_hand = MemberWrite {
+                    source: Source::Hand,
+                    ..add("Team", "guests", name, vec![1.0], 10.0)
+                };
+                s.add_member(&by_hand);
+            }
+            let batch = |oldest, newest| Some(SaidAt { oldest, newest });
+            let mut out = |said_at| s.older_removal("Team", "guests", "Kim", 15.0, said_at);
+            assert_eq!(out(batch(5.0, 12.0)).map(|o| o.action), Some(OLDER_NOTE));
+            assert_eq!(out(batch(11.0, 12.0)), None);
+            let row = s.supersession_log.last().unwrap();
+            assert_eq!(row["reason"], super::super::cortex_write::NO_NOTE_NAMED);
+
+            s.remove_member("Team", "guests", "Kim", 20.0, None, false);
+            let kim = s.records.iter_mut().find(|r| r.value == "Kim").unwrap();
+            kim.provenance
+                .push(super::super::sources::REMOVED_BY_HAND.into());
+            let unsure = MemberWrite {
+                said_at: batch(15.0, 25.0),
+                ..dreamed("Kim", 30.0, 0.0)
+            };
+            assert_eq!(s.add_member(&unsure).action, "contested");
+            assert_eq!(s.members("Team", "guests").len(), others.len());
+            // The accept refuses, and the add it names settles the question.
+            let accept = |s: &mut CortexStore| {
+                let got = s.resolve(
+                    "Team",
+                    "guests",
+                    true,
+                    40.0,
+                    "user",
+                    None,
+                    false,
+                    None,
+                    &Source::Hand,
+                );
+                got.map(|o| o.action)
+            };
+            assert_eq!(accept(&mut s), Some("refused"), "{others:?}");
+            let back = add("Team", "guests", "Kim", vec![1.0], 50.0);
+            assert_eq!(s.add_member(&back).action, "member_added");
+            assert!(s.contenders_for("Team", "guests").is_empty());
+        }
+    }
+
     /// A value that becomes the first entry of a list keeps when somebody
     /// last said it.
     #[test]
@@ -1620,7 +1677,8 @@ mod tests {
             ..add("Team", "guests", "Alex", vec![0.5], 50.0)
         };
         assert_eq!(s.add_member(&alex).action, "member_added");
-        let mut out = |said_at| s.older_removal("Team", "guests", "Kim", 60.0, Some(said_at));
+        let mut out =
+            |said_at| s.older_removal("Team", "guests", "Kim", 60.0, Some(SaidAt::from(said_at)));
         assert_eq!(out(20.0).map(|o| o.action), Some(OLDER_NOTE));
         assert_eq!(out(45.0), None);
     }

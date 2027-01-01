@@ -39,9 +39,9 @@ pub(crate) struct ResolveArgs {
     /// in its place, also of the same value in other capitals, is not
     /// accepted.
     pub expect_parked_at: Option<f64>,
-    /// When the note a dream's promotion comes from was saved: one older than
-    /// somebody's word on the current value promotes nothing.
-    pub said_at: Option<f64>,
+    /// When the note a dream's promotion comes from was saved: one that is or
+    /// can be older than somebody's word on the current value promotes nothing.
+    pub said_at: Option<crate::stores::cortex_write::SaidAt>,
     pub journal: Option<Journal>,
     /// Whose accept this is (#2377): `Hand` only from the MCP, REST and
     /// Console bindings, the claim's entry for the quarantine's promotion,
@@ -114,12 +114,20 @@ impl ResolveArgs {
         )
     }
 
-    /// `slot_holds_set`: an accept cannot replace a set's members; the
-    /// parked value joins as a member instead, or is discarded.
-    fn set_slot_hint(&self, value: &str) -> String {
+    /// `slot_holds_set`: an accept cannot replace a set's members, or make a
+    /// single value of an entry taken out of a set that is now empty
+    /// (`emptied`); the parked value joins as a member instead, or is
+    /// discarded.
+    fn set_slot_hint(&self, value: &str, emptied: bool) -> String {
         let slot = self.slot();
+        let cause = if emptied {
+            "This value was taken out of the set at this slot, which is empty now, so accepting \
+             it would make a single value of the set."
+        } else {
+            "The slot holds a set, so a contender cannot replace its value."
+        };
         format!(
-            "The slot holds a set, so a contender cannot replace its value. To keep the \
+            "{cause} To keep the \
              parked value, add it as a member, which settles it: memory_set_add({slot}, \
              member={}). To drop it: memory_fact_resolve({slot}, accept=False). An add that \
              answers member_confirmed (a member with the same text already holds the value) \
@@ -189,7 +197,7 @@ pub(crate) async fn cortex_resolve(
         && let Some(parked) = parked.first()
         && copy
             .store
-            .outdated_by(&key, &parked.value, a.said_at, false)
+            .outdated_by(&key, &parked.value, a.said_at.map(|t| t.oldest), false)
             .is_some()
     {
         return Ok(a.unresolved(OLDER_NOTE));
@@ -215,7 +223,8 @@ pub(crate) async fn cortex_resolve(
     match res.action {
         "refused" => {
             let value = &copy.store.records[res.record].value;
-            return Ok(a.unresolved_hinted("slot_holds_set", a.set_slot_hint(value)));
+            let emptied = copy.store.members(&a.entity, &a.attribute).is_empty();
+            return Ok(a.unresolved_hinted("slot_holds_set", a.set_slot_hint(value, emptied)));
         }
         "refused_direct" => return Ok(a.unresolved("direct_write")),
         "refused_changed" => return Ok(a.unresolved("contender_changed")),
@@ -285,7 +294,7 @@ mod tests {
     fn hinted_refusals_name_the_cause_and_the_next_call() {
         let a = ResolveArgs::new("Atlas Cluster", "it's", true);
         let slot = "entity='Atlas Cluster', attribute=\"it's\"";
-        let v = a.unresolved_hinted("slot_holds_set", a.set_slot_hint("bob"));
+        let v = a.unresolved_hinted("slot_holds_set", a.set_slot_hint("bob", false));
         let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["resolved", "reason", "entity", "attribute", "hint"]);
         let hint = v["hint"].as_str().unwrap();
