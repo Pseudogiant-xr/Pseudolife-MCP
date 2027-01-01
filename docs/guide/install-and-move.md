@@ -368,7 +368,7 @@ fit is refused, with both numbers and the modes that need less.
 
 **The extractor's service (Linux).** The modes that ask Claude Code or Codex
 (`claude-only`, `openai-only` and the `-fallback` modes) run a small service
-on this computer, which the installer registers with `systemd --user`. It
+on this computer, which `install.sh` registers with `systemd --user`. It
 checks that before anything is pulled:
 
 - On a first install with an `-only` mode, a computer where `systemctl --user`
@@ -380,7 +380,8 @@ checks that before anything is pulled:
 
 `install.sh` on Linux and `install.ps1` also warn when a mode uses Claude Code
 and it does not look signed in for that service: in your `~/.claude` folder,
-not only in the shell's environment. Notes are kept until it is.
+not only in the shell's environment. Sign in, and rerun the installer if the
+run has ended by then. Notes are kept meanwhile.
 
 **A new install.** A new Docker install runs the Rust daemon, from the image
 the checkout's release publishes. Before any container starts, it:

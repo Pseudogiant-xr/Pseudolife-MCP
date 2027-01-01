@@ -2185,7 +2185,7 @@ extractor_service_check() {
     if ! command -v systemctl >/dev/null 2>&1; then why="this computer has no systemctl"
     elif ! systemctl --user show-environment >/dev/null 2>&1; then why="systemctl --user does not answer in this login"; fi
     [ -n "$why" ] || return 0
-    login="On a computer with systemd, log in as this user directly (not with su or sudo), or run sudo loginctl enable-linger $(id -un) and then export XDG_RUNTIME_DIR=/run/user/$(id -u); in WSL, turn systemd on in /etc/wsl.conf first."
+    login="On a computer with systemd, log in as this user directly (not with su or sudo), or run sudo loginctl enable-linger $(id -un) and then export XDG_RUNTIME_DIR=/run/user/$(id -u); in WSL, turn systemd on in /etc/wsl.conf and restart WSL with wsl --shutdown first."
     case "$EXTRACTOR" in
         *-only)
             if [ -z "${INSTALLER_RERUN:-}${restored_extractor:-}" ] && ! docker container inspect pseudolife-mcp-daemon >/dev/null 2>&1; then
@@ -2201,7 +2201,7 @@ extractor_service_check() {
 claude_login_check() {
     [ ! -s "$HOME/.claude/.credentials.json" ] || return 0
     ! grep -qsE '"(apiKeyHelper|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_[A-Z]+)"' "$HOME/.claude/settings.json" || return 0
-    echo "WARNING: Claude Code does not look signed in for the extractor's service, and extractor mode $EXTRACTOR asks it for every dream. Run claude once and sign in; notes are kept until then. A login that is only in this shell's environment, or under CLAUDE_CONFIG_DIR, does not reach the service." >&2
+    echo "WARNING: Claude Code does not look signed in for the extractor's service, and extractor mode $EXTRACTOR asks it for every dream. Run claude once and sign in, and if this run has ended by then, rerun the installer. Notes are kept meanwhile. A login that is only in this shell's environment, or under CLAUDE_CONFIG_DIR, does not reach the service." >&2
 }
 if [ "$(uname -s 2>/dev/null)" = Linux ]; then
     if [ -n "$claude_shim_mode$codex_shim_mode" ]; then extractor_service_check; fi

@@ -2030,7 +2030,7 @@ if ($claudeShimMode -and -not $IsMacOS) {
         ((Test-Path -LiteralPath $claudeSettings -PathType Leaf) -and
          "$(Get-Content -LiteralPath $claudeSettings -Raw)" -cmatch '"(apiKeyHelper|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_[A-Z]+)"')
     if (-not $claudeSigned) {
-        Write-Warning "Claude Code does not look signed in for the extractor's service, and extractor mode $Extractor asks it for every dream. Run claude once and sign in; notes are kept until then. A login that only this window's environment holds or points to does not reach the service."
+        Write-Warning "Claude Code does not look signed in for the extractor's service, and extractor mode $Extractor asks it for every dream. Run claude once and sign in, and if this run has ended by then, rerun the installer. Notes are kept meanwhile. A login that only this window's environment holds or points to does not reach the service."
     }
 }
 # <<< extractor login check <<<

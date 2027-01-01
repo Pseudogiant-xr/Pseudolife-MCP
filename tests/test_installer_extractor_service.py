@@ -13,6 +13,7 @@ from tests.test_installer_client_only_ps_native import _PowerShell, _output
 
 NO_MANAGER = "systemctl --user does not answer in this login"
 SIGNED_OUT = "Claude Code does not look signed in"
+RERUN = "if this run has ended by then, rerun the installer"
 
 
 def _between(script, start, end):
@@ -55,7 +56,7 @@ def test_a_first_install_whose_extractor_could_not_run_is_refused(tmp_path, mode
     proc, output, _ = _run(tmp_path, mode, missing=missing)
     assert proc.returncode == 2 and "AFTER" not in output, output
     assert ("has no systemctl" if missing else NO_MANAGER) in output, output
-    for way_on in ("loginctl enable-linger", "--extractor sidecar", "--extractor endpoint",
+    for way_on in ("loginctl enable-linger", "wsl --shutdown", "--extractor sidecar", "--extractor endpoint",
                    f"--extractor {mode.replace('-only', '-fallback')}, where the bundled model dreams until"):
         assert way_on in output, output
     assert output.rstrip().endswith("Nothing was changed."), output
@@ -105,7 +106,7 @@ def test_every_other_install_goes_on_without_a_word(tmp_path, state):
 def test_a_claude_that_is_not_signed_in_is_said_before_the_download(tmp_path, state, said):
     proc, output, _ = _run(tmp_path, manager=True, signed_in=False, **state)
     assert proc.returncode == 0 and "AFTER" in output, output
-    assert (SIGNED_OUT in output) == said, output
+    assert (SIGNED_OUT in output) == (RERUN in output) == said, output
 
 
 @pytest.mark.parametrize("state, said", [
@@ -131,6 +132,8 @@ def test_powershell_says_the_same(tmp_path, state, said):
     output = _output(proc)
     assert proc.returncode == 0 and "AFTER" in output, output
     assert (SIGNED_OUT in output.replace("\n", " ")) == said, output
+    block = block.replace("\n", " ")
+    assert RERUN in block
 
 
 def test_the_check_comes_before_every_download():
