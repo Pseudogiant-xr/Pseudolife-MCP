@@ -2190,7 +2190,7 @@ extractor_service_check() {
         *-only)
             if [ -z "${INSTALLER_RERUN:-}${restored_extractor:-}" ] && ! docker container inspect pseudolife-mcp-daemon >/dev/null 2>&1; then
                 [ -z "${NATIVE_STAGED:-}" ] || left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
-                echo "Extractor mode $EXTRACTOR runs a small service of this user's, and $why, so dreams could not run after this install. $login Then rerun, or rerun with a mode that does not depend on it: --extractor sidecar, --extractor endpoint --extractor-url <url> --model <name>, or --extractor ${EXTRACTOR%-only}-fallback, where the bundled model dreams until you start the service by hand with the command that run prints. $left" >&2
+                echo "Extractor mode $EXTRACTOR runs a small service of this user's, and $why, so dreams could not run after this install. $login Then rerun, or rerun with a mode that does not depend on it: --extractor sidecar, --extractor endpoint --extractor-url <url> --model <name>, or --extractor ${EXTRACTOR%-only}-fallback, which needs several GB more on the disk and where the bundled model dreams until you start the service by hand with the command that run prints. $left" >&2
                 exit 2
             fi ;;
     esac

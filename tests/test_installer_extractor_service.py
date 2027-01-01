@@ -62,7 +62,7 @@ def test_a_first_install_whose_extractor_could_not_run_is_refused(tmp_path, mode
     assert proc.returncode == 2 and "AFTER" not in output, output
     assert ("has no systemctl" if missing else NO_MANAGER) in output, output
     for way_on in ("loginctl enable-linger", "wsl --shutdown", "--extractor sidecar", "--extractor endpoint",
-                   f"--extractor {mode.replace('-only', '-fallback')}, where the bundled model dreams until"):
+                   f"--extractor {mode.replace('-only', '-fallback')}, which needs several GB more on the disk and where the bundled model dreams until"):
         assert way_on in output, output
     assert output.rstrip().endswith("Nothing was changed."), output
 
