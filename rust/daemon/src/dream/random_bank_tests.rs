@@ -410,9 +410,11 @@ async fn dream(f: &Fixture, id: u32, claims: Claims) -> Result<Value, Value> {
     };
     let mut done = Ok(());
     for c in &list {
-        done = pass
+        let wrote = pass
             .claim(c, src_id, Some(src), &HashSet::new(), &mut vec![])
             .await;
+        // Like the real pass: a value too long to store does not fail the dream.
+        done = pass.kept(wrote, src_id);
         if done.is_err() {
             break;
         }
