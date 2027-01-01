@@ -2743,7 +2743,7 @@ async fn a_dream_waits_for_an_earlier_hand_edit_before_reading_notes() {
     let before = ready.cortex.snapshot().dream_cursor;
     let who = caller();
     let config = svc.runtime_config();
-    let extractor = Extractor::NoOp;
+    let extractor = super::super::storable_claims::finds_nothing();
     let start = || {
         let flight = ready.dream_run.flight.begin(Trigger::Sweep, 1.0).unwrap();
         Box::pin(dream_run(

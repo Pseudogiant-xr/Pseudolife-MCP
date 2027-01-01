@@ -14,12 +14,21 @@ import time
 
 import dbstate
 from background_seed import seed_bank
+from stub_extractor import StubExtractor
+
+
+# A model that reads the note and finds nothing to keep. Without one the
+# session-end dream would leave the note waiting (#2503).
+FINDS_NOTHING = [{"kind": kind, "content": json.dumps({kind: []})} for kind in ("claims", "events", "relations")]
 
 
 def register(harness):
     class SessionClose(harness.Scenario):
         """What the registered scenarios below share; not one itself."""
-        config_yaml = "memory:\n  dream:\n    enabled: false\n  retrieval_log:\n    enabled: false\n"
+        # The digest and the inferred outcomes are off: with a model they
+        # would write a closed session's story, which is not checked here.
+        config_yaml = ("memory:\n  dream:\n    enabled: false\n    digest_enabled: false\n"
+                       "  lessons:\n    infer_outcomes: false\n  retrieval_log:\n    enabled: false\n")
         env = {"PSEUDOLIFE_SESSION_IDLE_SECONDS": "0", "PSEUDOLIFE_SESSION_REAP_SECONDS": "0.2",
                "PSEUDOLIFE_SESSION_RESUME_SECONDS": "3600", "PSEUDOLIFE_MCP_AUTOSAVE_SECONDS": "3600"}
         sweep = False
@@ -31,7 +40,13 @@ def register(harness):
 
         def prepare_home(self, home):
             self.ci_fixture = True  # needs an embedder to become ready, not a real model
-            return super().prepare_home(home)
+            env = super().prepare_home(home)
+            self.model = StubExtractor({"replies": FINDS_NOTHING}, self.name).start()
+            return {**env, "PSEUDOLIFE_DREAM_BASE_URL": self.model.base_url, "PSEUDOLIFE_DREAM_MODEL": "stub-model"}
+
+        def cleanup_home(self, home):
+            self.model.close()
+            super().cleanup_home(home)
 
         def prepare_template(self, dsn):
             seed_bank(dsn, "sessions", auto_title=self.auto_title)

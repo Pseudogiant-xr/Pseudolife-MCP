@@ -3426,7 +3426,7 @@ mod stall_probe_tests;
 
 #[cfg(test)]
 #[path = "preimage_tests.rs"]
-pub(super) mod preimage_tests;
+pub(crate) mod preimage_tests;
 
 #[cfg(test)]
 #[path = "members_hint_tests.rs"]
