@@ -9,7 +9,7 @@
 //! A program that runs keeps its file on Windows. The file can be renamed,
 //! so it moves into a folder of its own beside the others, and a small
 //! command removes that folder once nothing runs from it any more.
-use super::apps::{remove_file, remove_folder};
+use super::apps::{link_to, remove_empty, remove_file, remove_folder};
 use super::{Machine, Plan};
 use crate::runtime::{self, BINARY, Layout};
 use std::path::{Path, PathBuf};
@@ -29,63 +29,50 @@ fn beside_launcher(layout: &Layout, name: &str) -> bool {
         || name.starts_with(".python-launcher-record.old-native-")
 }
 
-/// Whether the program is where an install puts it by itself, in folders
-/// that are ours. Anywhere else the user chose the folder
-/// (`PSEUDOLIFE_SHIM_RUNTIMES` and `PSEUDOLIFE_SHIM_LAUNCHER`, or a link), so
-/// a name alone proves nothing there, and no folder goes for being empty.
-fn own_place(layout: &Layout) -> bool {
-    let Some(base) = layout.root.parent() else {
-        return false;
-    };
-    let bin = base.join("bin");
-    base.file_name()
-        .is_some_and(|name| name == "pseudolife-mcp")
-        && layout.root == base.join("runtimes")
-        && layout.launcher == bin.join(BINARY)
-        && [base, &layout.root, &bin].iter().all(|folder| {
-            !std::fs::symlink_metadata(folder).is_ok_and(|meta| runtime::redirect(&meta))
-        })
+/// Whether the user chose the place of the program: with the two variables, or
+/// with a link in the place of one of its folders or of the launcher. In such a
+/// place a name proves nothing, so the program stays there as it is.
+pub(super) fn chosen_place(layout: &Layout) -> bool {
+    let named = ["PSEUDOLIFE_SHIM_RUNTIMES", "PSEUDOLIFE_SHIM_LAUNCHER"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
+    named
+        || layout
+            .root
+            .parent()
+            .and_then(Path::parent)
+            .is_none_or(|data| {
+                [&layout.root, &layout.launcher]
+                    .iter()
+                    .any(|path| link_to(data, path).is_some())
+            })
 }
 
-/// Whether the folder holds the record that an install writes into each
-/// version.
-fn marked(folder: &Path) -> bool {
-    let record = folder.join(runtime::MARKER);
-    runtime::plain_file(&record)
-        && std::fs::read(record)
-            .is_ok_and(|text| serde_json::from_slice::<runtime::Marker>(&text).is_ok())
+/// The program at a place that the user chose, when one is there.
+pub(super) fn kept(machine: &Machine) -> Option<String> {
+    let layout = &machine.layout;
+    let there = (layout.launcher.exists() && launcher_is_ours(layout))
+        || !entries(&layout.root, version).is_empty();
+    (there && chosen_place(layout)).then(|| {
+        format!(
+            "the program {} and its versions in {}",
+            machine.shown(&layout.launcher),
+            machine.shown(&layout.root)
+        )
+    })
 }
 
 /// The versions' folders, and what an update left of one.
 fn versions(layout: &Layout) -> Vec<PathBuf> {
-    let ours = own_place(layout);
     let mut found = entries(&layout.root, version);
-    found.retain(|folder| {
-        super::apps::link_to(&layout.root, folder).is_none() && (ours || marked(folder))
-    });
+    found.retain(|folder| link_to(&layout.root, folder).is_none());
     found
-}
-
-/// Whether the file beside the launcher is the record of the earlier Python
-/// client, which names the folder of the versions.
-fn python_record(layout: &Layout, file: &Path) -> bool {
-    std::fs::read(file)
-        .ok()
-        .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
-        .and_then(|record| Some(PathBuf::from(record.get("root")?.as_str()?)))
-        .is_some_and(|root| runtime::same_path(&root, &layout.root))
 }
 
 /// What an install wrote beside the launcher.
 fn beside(layout: &Layout) -> Vec<PathBuf> {
-    let ours = own_place(layout);
     let bin = layout.launcher.parent().unwrap_or(Path::new(""));
-    let mut found = entries(bin, |name| beside_launcher(layout, name));
-    found.retain(|file| {
-        let record = file.extension().is_some_and(|kind| kind == "json");
-        ours || !record || python_record(layout, file)
-    });
-    found
+    entries(bin, |name| beside_launcher(layout, name))
 }
 
 /// A version's folder, or what an update left of one, by its name.
@@ -156,28 +143,27 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             ),
         );
     }
-    let base = layout.root.parent().unwrap_or(&layout.root);
-    let bin = layout.launcher.parent().unwrap_or(Path::new(""));
-    let place = if own_place(layout) {
-        base
-    } else {
-        &layout.root
-    };
-    // An overridden layout can lie in any folder of the user's.
-    if base.join("bin") == bin {
-        let others = entries(base, |name| {
-            !matches!(name, "bin" | "runtimes" | "extractor-settings")
-                && !super::files::LOCKS.contains(&name)
-        });
-        for path in others {
+    if chosen_place(layout) {
+        if let Some(program) = kept(machine) {
             plan.stays(
                 GROUP,
-                format!(
-                    "{} (it belongs to a memory bank, or is not Pseudolife's)",
-                    machine.shown(&path)
-                ),
+                format!("{program} (you chose that place, so this command removes nothing there)"),
             );
         }
+        return;
+    }
+    let base = layout.root.parent().unwrap_or(&layout.root);
+    let others = entries(base, |name| {
+        !matches!(name, "bin" | "runtimes" | "extractor-settings")
+    });
+    for path in others {
+        plan.stays(
+            GROUP,
+            format!(
+                "{} (it belongs to a memory bank, or is not Pseudolife's)",
+                machine.shown(&path)
+            ),
+        );
     }
     if !earlier(layout).is_empty() {
         plan.step(GROUP, "its earlier versions", move || {
@@ -196,7 +182,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     {
         plan.step(
             GROUP,
-            format!("the program in {}", machine.shown(place)),
+            format!("the program in {}", machine.shown(base)),
             move || {
                 if launcher_is_ours(layout) {
                     // The last look before Codex could no longer start.
@@ -271,11 +257,10 @@ fn link(layout: &Layout) -> Option<PathBuf> {
     (target == layout.launcher || runtime::same_path(&link, &layout.launcher)).then_some(link)
 }
 
-/// Removes a version's folder. Its program can be running. It goes first, so
-/// that what a run that is stopped here leaves still holds its record.
+/// Removes a version's folder. Its program can be running.
 fn remove_version(layout: &Layout, folder: &Path) -> Result<(), String> {
     let program = folder.join(BINARY);
-    if super::apps::link_to(&layout.root, &program).is_none() && program.is_file() {
+    if link_to(&layout.root, &program).is_none() && program.is_file() {
         remove_program(layout, &program)?;
         crate::fault::point();
     }
@@ -311,7 +296,8 @@ fn remove_program(layout: &Layout, file: &Path) -> Result<(), String> {
 
 /// Whether lock files are left where no program is any more.
 pub(super) fn locks_left(machine: &Machine) -> bool {
-    super::files::locks_left(machine) || !entries(&machine.layout.root, lock_file).is_empty()
+    super::files::locks_left(machine)
+        || (!chosen_place(&machine.layout) && !entries(&machine.layout.root, lock_file).is_empty())
 }
 
 /// What a run could not remove after the launcher was gone. Never the folder
@@ -336,28 +322,18 @@ pub(super) fn left(layout: &Layout) -> Vec<String> {
 pub(super) fn finish(machine: &Machine) -> Option<String> {
     super::files::finish(machine);
     let layout = &machine.layout;
+    if chosen_place(layout) {
+        return None;
+    }
     for left in entries(&layout.root, |name| lock_file(name) || aside(name)) {
         let _ = remove_folder(&layout.root, &left);
     }
-    if !own_place(layout) {
-        // The folders are the user's, also when nothing is left in them.
-        let left = entries(&layout.root, |name| aside(name) || lock_file(name));
-        let left: Vec<_> = left.iter().map(|path| path.display().to_string()).collect();
-        return (!left.is_empty()).then(|| {
-            format!(
-                "Close the apps that still run Pseudolife, then delete what they kept in use: {}",
-                left.join(", ")
-            )
-        });
-    }
-    let bin = layout.launcher.parent().map(Path::to_owned);
-    let base = layout.root.parent().map(Path::to_owned);
-    // Each only goes when it is empty.
-    for folder in [Some(layout.root.clone()), bin, base.clone()]
-        .into_iter()
-        .flatten()
+    if let Some(base) = layout.root.parent()
+        && let Some(data) = base.parent()
     {
-        let _ = std::fs::remove_dir(folder);
+        for folder in [&layout.root, &base.join("bin"), base] {
+            remove_empty(data, folder);
+        }
     }
     if entries(&layout.root, |name| aside(name) || lock_file(name)).is_empty() {
         return None;

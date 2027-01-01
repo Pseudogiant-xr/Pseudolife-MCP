@@ -204,8 +204,17 @@ impl Lock {
         self.file = None;
     }
 }
+/// An existing lock file, for a look at its lock. NFS gives an exclusive lock
+/// only on a file that is open for writing; nothing is written.
+fn open_to_look(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .or_else(|_| File::open(path))
+}
 pub fn probe(path: &Path) -> io::Result<Option<bool>> {
-    let file = match File::open(path) {
+    let file = match open_to_look(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
@@ -295,5 +304,34 @@ mod home_tests {
             _ => Some(home.clone().into_os_string()),
         });
         assert_eq!(found, explicit.components().collect::<PathBuf>());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod look_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// On NFS the kernel answers only a file that is open for writing.
+    #[test]
+    fn a_look_at_a_lock_opens_the_file_for_writing_and_writes_nothing() {
+        let path = std::env::temp_dir().join(format!("lease-look-{}.lock", uuid::Uuid::new_v4()));
+        assert!(matches!(probe(&path), Ok(None)));
+        assert!(!path.exists());
+        fs::write(&path, "1").unwrap();
+        let changed = fs::metadata(&path).unwrap().modified().unwrap();
+        let mode = rustix::fs::fcntl_getfl(open_to_look(&path).unwrap()).unwrap();
+        assert!(mode.contains(rustix::fs::OFlags::RDWR), "{mode:?}");
+        let mut holder = Lock::new(path.clone());
+        assert!(matches!(holder.acquire(), Ok(true)));
+        assert!(matches!(probe(&path), Ok(Some(true))));
+        // A file that only lets itself be read still answers.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(matches!(probe(&path), Ok(Some(true))));
+        holder.release();
+        assert!(matches!(probe(&path), Ok(Some(false))));
+        assert_eq!(fs::read(&path).unwrap(), b"1");
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), changed);
+        fs::remove_file(path).unwrap();
     }
 }

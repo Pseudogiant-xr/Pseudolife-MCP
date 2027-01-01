@@ -9,16 +9,26 @@
 //! link, an addition, another service or timer that needs it.
 use super::{Machine, Plan};
 use crate::extractor_shim::restart::{serve_words, systemd_words};
+use crate::runtime;
 use std::path::{Path, PathBuf};
 
 const GROUP: &str = "Background";
 
-/// Whether a job runs what `extractor-shim install-autostart` or
-/// `update --schedule` writes, word for word.
+/// Whether a job runs what `backup --schedule` writes, word for word.
+fn our_backup(machine: &Machine, words: &[String]) -> bool {
+    matches!(words, [program, backup, due]
+        if backup == "backup" && due == "--due" && machine.runs_us(program))
+}
+
+/// Whether a job runs what `extractor-shim install-autostart`,
+/// `update --schedule` or `backup --schedule` writes, word for word.
 fn our_job(machine: &Machine, words: &[String]) -> bool {
     let Some((program, rest)) = words.split_first() else {
         return false;
     };
+    if our_backup(machine, words) {
+        return true;
+    }
     let plain: Vec<&str> = rest.iter().map(String::as_str).collect();
     machine.runs_us(program)
         && (["claude", "codex"]
@@ -163,7 +173,15 @@ fn built_on(folder: &Path, name: &str) -> Option<String> {
             .as_ref()
             .is_some_and(|target| is_unit(target.file_name()));
         let own_link = own_links(name).iter().any(|link| link == shown);
-        if own_link && leads {
+        // Another folder can hold a file of the same name.
+        let ours = target.as_ref().is_some_and(|target| {
+            let target = path.parent().unwrap_or(folder).join(target);
+            target.file_name() == file
+                && target
+                    .parent()
+                    .is_some_and(|parent| runtime::same_path(parent, folder))
+        });
+        if own_link && ours {
             continue;
         }
         let shown = shown.display();
@@ -254,7 +272,9 @@ fn stem(path: &Path) -> String {
 
 /// How a job that stays is named.
 fn kept(what: &str, why: &str, off: &str) -> String {
-    format!("{what} ({why}). It cannot start Pseudolife any more; to switch it off: {off}")
+    format!(
+        "{what} ({why}). It cannot start Pseudolife without the program; to switch it off: {off}"
+    )
 }
 
 const CHANGED: &str = "it starts something else than Pseudolife's setup wrote, so it is yours";
@@ -396,7 +416,8 @@ fn mac_job(machine: &Machine, text: &str) -> Option<(String, Job)> {
         .split_once("<key>Program</key>")
         .and_then(|(_, rest)| rest.split_once("</string>"))
         .map(|(program, _)| program);
-    let job = if our_tunnel(machine, &words) && program.is_none() {
+    let ours = our_tunnel(machine, &words) || our_backup(machine, &words);
+    let job = if ours && program.is_none() {
         Job::Ours
     } else if uses_us(
         machine,
@@ -474,7 +495,8 @@ fn agents<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Task {
     Extractor(&'static str),
-    Update,
+    /// `update --schedule` or `backup --schedule` wrote it.
+    Scheduled,
     /// It uses this program in another way.
     More,
     /// It has our name and does not start this program.
@@ -483,7 +505,7 @@ enum Task {
 }
 
 fn task(machine: &Machine, name: &str, xml: &str) -> Task {
-    use crate::cli::update::schedules::{one_action, own_launcher, task_text};
+    use crate::cli::update::schedules::{one_action, own_backup, own_launcher, task_text};
     use crate::extractor_shim::restart::native_registration;
     let ours = |program: &Path| machine.runs_us(&program.to_string_lossy());
     for kind in ["claude", "codex"] {
@@ -493,8 +515,11 @@ fn task(machine: &Machine, name: &str, xml: &str) -> Task {
             return Task::Extractor(kind);
         }
     }
-    if own_launcher(xml).is_some_and(|program| ours(&program)) {
-        return Task::Update;
+    if own_launcher(xml)
+        .or_else(|| own_backup(xml))
+        .is_some_and(|program| ours(&program))
+    {
+        return Task::Scheduled;
     }
     if uses_us(machine, &task_text(xml)) {
         Task::More
@@ -518,7 +543,7 @@ fn look_at(name: &str) -> String {
 }
 
 /// The names under which our tools register their tasks.
-fn task_names() -> [&'static str; 5] {
+fn task_names() -> [&'static str; 6] {
     let names = crate::cli::update::schedules::NAMES;
     [
         "Pseudolife Claude Shim",
@@ -526,6 +551,7 @@ fn task_names() -> [&'static str; 5] {
         "Pseudolife Sonnet Shim",
         names.task,
         names.client_task,
+        crate::cli::update::schedules::backup_job::TASK,
     ]
 }
 
@@ -576,7 +602,7 @@ fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             Task::More => plan.stays(
                 GROUP,
                 format!(
-                    "the scheduled task '{name}' ({CHANGED}). It cannot start Pseudolife any more; to {remove}"
+                    "the scheduled task '{name}' ({CHANGED}). It cannot start Pseudolife without the program; to {remove}"
                 ),
             ),
             Task::Named => plan.stays(

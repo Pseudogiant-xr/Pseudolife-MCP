@@ -662,7 +662,7 @@ fn mentions_us(command: &str) -> bool {
 /// How the plan names hooks that stay because the user changed them.
 pub(super) fn changed_hooks(count: usize, shown: &str) -> String {
     format!(
-        "{count} hook(s) in {shown} that name Pseudolife (you wrote or changed them). They cannot work any more, so delete them"
+        "{count} hook(s) in {shown} that name Pseudolife (you wrote or changed them). Without Pseudolife they cannot work, so delete them"
     )
 }
 
@@ -983,6 +983,14 @@ pub(super) fn remove_folder(within: &Path, folder: &Path) -> Result<(), String> 
     match removed {
         Err(error) if !gone(&error) => Err(format!("{}: {error}", folder.display())),
         _ => Ok(()),
+    }
+}
+
+/// Removes a folder below `within` when nothing is left in it. A link stays:
+/// on Windows that call takes a junction, whatever is in the folder behind it.
+pub(super) fn remove_empty(within: &Path, folder: &Path) {
+    if folder != within && folder.starts_with(within) && link_to(within, folder).is_none() {
+        let _ = std::fs::remove_dir(folder);
     }
 }
 

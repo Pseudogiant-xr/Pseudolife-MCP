@@ -1263,17 +1263,8 @@ fn own_task(xml: &str) -> Option<(String, String, Option<String>)> {
         let same = windows_arguments(&scheduled(&program, &url)).ok()? == arguments;
         return (ours(&program) && same).then_some((program, url, None));
     };
-    let mut rest = script.as_str();
-    let mut set = Vec::new();
-    for key in LAYOUT.iter().chain(&["PSEUDOLIFE_MCP_TOKEN_FILE"]) {
-        let value = rest.strip_prefix("$env:").and_then(|r| r.strip_prefix(key));
-        if let Some(value) = value.and_then(|value| value.strip_prefix('=')) {
-            let (value, behind) = powershell_text(value)?;
-            rest = behind.strip_prefix(';')?;
-            set.push((*key, value));
-        }
-    }
-    let (launcher, _) = powershell_text(rest.strip_prefix("& ")?)?;
+    let keys = LAYOUT.iter().chain(&["PSEUDOLIFE_MCP_TOKEN_FILE"]);
+    let (mut set, launcher) = wrapped(&script, keys)?;
     let chosen =
         |(key, value): &(&str, String)| *key == "PSEUDOLIFE_SHIM_LAUNCHER" && *value == launcher;
     let same = !set.is_empty()
@@ -1283,6 +1274,58 @@ fn own_task(xml: &str) -> Option<(String, String, Option<String>)> {
         && wrapper_arguments(&script) == arguments;
     let file = set.pop().filter(|(key, _)| !LAYOUT.contains(key));
     same.then_some((launcher, url, file.map(|(_, file)| file)))
+}
+
+/// The variables that a wrapper's script sets, of `keys` in their order, and
+/// the program that it starts.
+fn wrapped<'k>(
+    script: &str,
+    keys: impl Iterator<Item = &'k &'static str>,
+) -> Option<(Vec<(&'static str, String)>, String)> {
+    let mut rest = script;
+    let mut set = Vec::new();
+    for key in keys {
+        let value = rest.strip_prefix("$env:").and_then(|r| r.strip_prefix(key));
+        if let Some(value) = value.and_then(|value| value.strip_prefix('=')) {
+            let (value, behind) = powershell_text(value)?;
+            rest = behind.strip_prefix(';')?;
+            set.push((*key, value));
+        }
+    }
+    let (launcher, _) = powershell_text(rest.strip_prefix("& ")?)?;
+    Some((set, launcher))
+}
+
+/// The launcher that a task starts, when `backup --schedule` writes exactly
+/// this action, looked at as [`own_action`] does.
+pub(crate) fn own_backup(xml: &str) -> Option<PathBuf> {
+    use backup_job::{DOCKER, HEADLESS, job};
+    if !one_action(xml) {
+        return None;
+    }
+    let host = xml_unescape(between(xml, "<Command>", "</Command>")?);
+    let arguments = xml_unescape(between(xml, "<Arguments>", "</Arguments>")?);
+    let (program, rest) = arguments
+        .strip_prefix(HEADLESS)?
+        .strip_prefix('"')?
+        .split_once("\" ")?;
+    let (launcher, written) = match windows_script(rest) {
+        None => (
+            program.to_owned(),
+            windows_arguments(&job(program)).ok()? == rest,
+        ),
+        Some(script) => {
+            let keys = LAYOUT.iter().chain(DOCKER).chain(&["PSEUDOLIFE_DOCKER"]);
+            let (set, launcher) = wrapped(&script, keys)?;
+            let same = !set.is_empty()
+                && program.ends_with(crate::windows_powershell::PROGRAM)
+                && windows_wrapper(&set, &job(&launcher)).ok()? == script
+                && wrapper_arguments(&script) == rest;
+            (launcher, same)
+        }
+    };
+    let host = host.to_lowercase().ends_with(r"\system32\conhost.exe");
+    (host && written).then(|| PathBuf::from(launcher))
 }
 
 /// How many programs a task starts, and how many other actions it has. Every

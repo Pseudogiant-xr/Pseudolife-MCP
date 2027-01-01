@@ -15,7 +15,7 @@ use std::{
 mod schedule;
 pub(crate) use schedule::{
     Blocker, Definition, Installed, NAMES, Stop, TARGET, Task, backup_job, installed,
-    installed_kind, load_units, one_action, own_launcher, preflight, reschedule, retoken, schedule,
+    installed_kind, load_units, one_action, own_backup, own_launcher, preflight, reschedule, retoken, schedule,
     task, task_again, task_text, unschedule, windows_removal_refused, windows_tasks,
 };
 

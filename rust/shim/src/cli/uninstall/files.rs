@@ -1,6 +1,6 @@
 //! Pseudolife's own folder: logins, records and logs go; whatever holds
 //! memory, and whatever this list does not know, stays and is named.
-use super::apps::{link_to, not_through_links, remove_folder};
+use super::apps::{link_to, not_through_links, remove_empty, remove_folder};
 use super::{Machine, Plan};
 use std::path::PathBuf;
 
@@ -16,7 +16,8 @@ const SERVICES: [&str; 3] = ["pseudolife-pg", "pseudolife-daemon", "pseudolife-e
 
 /// The name of the container in a line of [`containers`], when it is ours.
 /// An update that was cut off can leave it with twelve characters before its
-/// own name, so its place in our Compose project counts as well.
+/// own name, so its place in our Compose project counts as well. The one that
+/// keeps the bank's volumes in use is known by its label.
 fn ours(line: &str) -> Option<&str> {
     let mut parts = line.split('\t');
     let name = parts.next()?.trim();
@@ -24,8 +25,10 @@ fn ours(line: &str) -> Option<&str> {
     let renamed = name
         .split_once('_')
         .is_some_and(|(id, own)| id.len() == 12 && CONTAINERS.contains(&own));
+    let keeps_volumes = parts.next().is_some_and(|label| !label.trim().is_empty());
     (CONTAINERS.contains(&name)
         || renamed
+        || keeps_volumes
         || (project == "pseudolife-mcp" && SERVICES.contains(&service)))
     .then_some(name)
 }
@@ -37,8 +40,16 @@ pub(super) fn containers() -> Result<Vec<String>, String> {
         .ok()
         .filter(|docker| !docker.is_empty())
         .unwrap_or_else(|| "docker".into());
-    const FORMAT: &str = "{{.Names}}\t{{.Label \"com.docker.compose.project\"}}\t{{.Label \"com.docker.compose.service\"}}";
-    let argv = [&docker, "ps", "--all", "--format", FORMAT].map(str::to_owned);
+    let format = [
+        "com.docker.compose.project",
+        "com.docker.compose.service",
+        crate::cli::restore_cli::keeper::LABEL,
+    ]
+    .iter()
+    .fold(String::from("{{.Names}}"), |format, label| {
+        format!("{format}\t{{{{.Label \"{label}\"}}}}")
+    });
+    let argv = [&docker, "ps", "--all", "--format", &format].map(str::to_owned);
     let (code, said) = crate::cli::update::run_cli(&argv, None, 30, false);
     if code == 0 {
         return Ok(said.lines().filter_map(ours).map(str::to_owned).collect());
@@ -83,6 +94,8 @@ fn item(name: &str) -> Item {
         | "extractor-shims.env" => Item::Working,
         "backups" | "documents" | "moves" | "update-engine" | "compose" | "embedded_pg"
         | "ownership-repair" => Item::Bank,
+        // Whether the bank has its daily backup and its volumes are kept.
+        _ if name.starts_with("backup-job.") || name.starts_with("keep-volumes.") => Item::Bank,
         _ if name.ends_with(".token") => Item::Login,
         _ if name.starts_with("extractor-shims.env.")
             || name.starts_with(".extractor-shims.env.")
@@ -179,7 +192,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
                 remove_folder(&cache, &notes)?;
                 if let Some(folder) = notes.parent() {
                     // It stays while anything else is in it.
-                    let _ = std::fs::remove_dir(folder);
+                    remove_empty(&cache, folder);
                 }
                 Ok(())
             },
@@ -229,10 +242,18 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
         } else {
             String::new()
         };
+        // The retired lite tier kept its bank beside the program.
+        let own = !super::program::chosen_place(&machine.layout)
+            && machine
+                .layout
+                .root
+                .parent()
+                .is_some_and(|base| crate::runtime::same_path(base, folder));
+        let program = if own { ", except for the program" } else { "" };
         plan.stays(
             GROUP,
             format!(
-                "the folder {}, which PSEUDOLIFE_MCP_DATA_DIR names (this command does not look for Pseudolife's files there{login})",
+                "the folder {}, which PSEUDOLIFE_MCP_DATA_DIR names (this command does not look for Pseudolife's files there{program}{login})",
                 machine.shown(folder)
             ),
         );
@@ -268,9 +289,7 @@ pub(super) fn finish(machine: &Machine) {
     for path in locks(machine) {
         let _ = std::fs::remove_file(path);
     }
-    if !machine.own_is_link() {
-        let _ = std::fs::remove_dir(machine.own());
-    }
+    remove_empty(&machine.home, &machine.own());
 }
 
 #[cfg(test)]

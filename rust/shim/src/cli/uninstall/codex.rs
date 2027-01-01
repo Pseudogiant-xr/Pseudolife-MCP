@@ -625,7 +625,7 @@ fn folder_plan<'a>(machine: &'a Machine, plan: &mut Plan<'a>, home: &Path) {
                 remove()?;
             }
             // It stays while anything else is in it.
-            let _ = std::fs::remove_dir(&own);
+            apps::remove_empty(&home, &own);
             if lock.exists() {
                 apps::locked(&lock, "Codex", || Ok(()))?;
             }

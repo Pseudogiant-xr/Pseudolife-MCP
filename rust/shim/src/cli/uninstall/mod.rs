@@ -44,7 +44,7 @@ and asks once. Your settings files keep everything else in them.
 const GUIDE: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/install-and-move.md#remove-pseudolife";
 
 /// What a bank's own computer can do only as long as the program is there.
-const ONLY_WITH_US: &str = "Two things need this program, so do them before it goes: a last backup (pseudolife-mcp backup --keep-days 36500, which deletes no earlier one), and closing a Tailscale forward to the bank, if you set one up (pseudolife-mcp expose off).";
+const ONLY_WITH_US: &str = "Two things need this program, so do them before it goes: a last backup (pseudolife-mcp backup --keep-days 36500, which deletes no earlier one), and closing a Tailscale forward to the bank, if you set one up (pseudolife-mcp expose off). The daily backup of the bank ends with the program.";
 
 /// Finished, or there was nothing to do.
 const DONE: u8 = 0;
@@ -366,7 +366,12 @@ fn uninstall(options: &Options) -> u8 {
             say("Pseudolife was removed before; its last lock files are gone now, too.\n");
             return DONE;
         }
-        say("Pseudolife is not installed here; nothing was changed.\n");
+        say(&match program::kept(&machine) {
+            Some(program) => format!(
+                "Nothing is left to remove. What stays is {program}: you chose that place, so nothing is removed there.\n"
+            ),
+            None => "Pseudolife is not installed here; nothing was changed.\n".into(),
+        });
         return DONE;
     }
     say(&format!("Found on this computer:\n\n{}", found.text()));
@@ -478,7 +483,11 @@ fn uninstall(options: &Options) -> u8 {
         complain(&said);
         return NOT_DONE;
     }
-    say("Pseudolife is removed from this computer.\n");
+    say(if program::kept(&machine).is_some() {
+        "Pseudolife is no longer set up on this computer, and its program stays where you put it.\n"
+    } else {
+        "Pseudolife is removed from this computer.\n"
+    });
     if !found.stays.is_empty() {
         say("What stays is listed above.\n");
     }
@@ -506,18 +515,24 @@ struct Locks {
 fn locks(machine: &Machine) -> Result<Locks, String> {
     use crate::cli::lease::lock;
     // An update that was started with another environment holds the lock in
-    // the other folder. That one is the user's, so its lock is only looked
-    // at; the lock on the program's versions keeps such an update out.
+    // the other folder. That one is the user's, as is a place that they chose
+    // for the program, so a lock there is only looked at.
     let own = machine.own();
     let linked = files::LOCKS
         .iter()
         .any(|name| apps::link_to(&machine.home, &own.join(name)).is_some());
-    let looked_at = [linked.then_some(own.as_path()), machine.elsewhere()];
-    for folder in looked_at.into_iter().flatten() {
-        let file = folder.join(files::LOCKS[0]);
+    let theirs = program::chosen_place(&machine.layout);
+    let looked_at = [
+        linked.then(|| own.join(files::LOCKS[0])),
+        machine
+            .elsewhere()
+            .map(|folder| folder.join(files::LOCKS[0])),
+        theirs.then(|| machine.layout.root.join(".native-update.lock")),
+    ];
+    for file in looked_at.into_iter().flatten() {
         if file.is_file() && matches!(lock::probe(&file), Ok(Some(true))) {
             return Err(format!(
-                "another pseudolife-mcp update is running (it holds {}); nothing was changed. Run this again when it has finished",
+                "another pseudolife-mcp update, restore, backup or move is running (it holds {}); nothing was changed. Run this again when it has finished",
                 file.display()
             ));
         }
@@ -530,7 +545,7 @@ fn locks(machine: &Machine) -> Result<Locks, String> {
                 .map_err(|why| why.to_string())?,
         )
     };
-    let runtimes = if machine.layout.root.is_dir() {
+    let runtimes = if !theirs && machine.layout.root.is_dir() {
         Some(
             runtime::UpdateLock::acquire(&machine.layout)
                 .map_err(|why| format!("{why}. Nothing was changed"))?,

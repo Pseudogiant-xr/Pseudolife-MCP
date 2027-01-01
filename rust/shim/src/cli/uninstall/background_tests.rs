@@ -26,6 +26,8 @@ fn a_service_is_ours_as_long_as_it_starts_what_we_wrote() {
         .display()
         .to_string()
         .replace('\\', "\\\\");
+    let version = machine.layout.root.join("000002").join(runtime::BINARY);
+    let version = version.display().to_string().replace('\\', "\\\\");
     let whose = |text: &str| unit(&machine, text);
     let service = |start: &str| format!("[Service]\nType=simple\n{start}\n");
     let extractor =
@@ -35,6 +37,7 @@ fn a_service_is_ours_as_long_as_it_starts_what_we_wrote() {
         extractor.clone(),
         extractor.replace("claude", "codex") + " \"--repo\" \"/r\" \"--receipt-dir\" \"/d\"",
         update.clone(),
+        format!("ExecStart=\"{us}\" \"backup\" \"--due\""),
         format!("{update} \"--daemon-url\" \"http://127.0.0.1:8765\""),
         format!(
             "ExecStart=\"{us}\" \"tunnel\" \"run\" \"--profile\" \"a\" \"--profile-dir\" \"/t\""
@@ -54,6 +57,7 @@ fn a_service_is_ours_as_long_as_it_starts_what_we_wrote() {
             format!("ExecStartPre=/bin/mount /m\n{ours}"),
             format!("{ours}\nExecStopPost=/bin/umount /m"),
             format!("{ours} \"--mine\""),
+            format!("ExecStart=/bin/sh -c \"'{version}' backup\""),
             ours.replace("ExecStart=", "ExecStart=/usr/bin/nice "),
             ours.replace("ExecStart=", "ExecStart=-"),
         ] {
@@ -177,6 +181,11 @@ fn a_mac_job_is_known_by_what_it_starts() {
     }
     let whose = |text: &str| mac_job(&machine(), text).unwrap().1;
     assert_eq!(whose(text), Job::More, "the user's own backup");
+    let daily = text.replace(
+        "<string>backup</string>",
+        "<string>backup</string><string>--due</string>",
+    );
+    assert_eq!(whose(&daily), Job::Ours, "the daily backup");
     // What the retired tunnel's setup wrote, also with a setting changed.
     let tunnel = text.replace(
         "<string>backup</string>",
@@ -239,10 +248,38 @@ fn a_task_is_ours_as_long_as_it_runs_what_we_wrote() {
     let update = format!(
         "<Task><Triggers><CalendarTrigger><StartBoundary>2026-12-31T04:30:00</StartBoundary></CalendarTrigger></Triggers><Actions Context=\"Author\"><Exec><Command>{launcher}</Command><Arguments>\"update\" \"--unattended\" \"--daemon-url\" \"http://127.0.0.1:8765\"</Arguments></Exec></Actions></Task>"
     );
+    let backup = |program: &str, arguments: &str| {
+        format!(
+            "<Task><Actions><Exec><Command>C:\\WINDOWS\\System32\\conhost.exe</Command><Arguments>--headless \"{program}\" {arguments}</Arguments></Exec></Actions></Task>"
+        )
+    };
     let extractor = crate::extractor_shim::restart::tests::claude_task(launcher);
     let whose = |xml: &str| task(&machine, "Mine now", xml);
-    assert_eq!(whose(&update), Task::Update);
-    assert_eq!(whose(&update.replace("T04:30", "T21:00")), Task::Update);
+    assert_eq!(whose(&update), Task::Scheduled);
+    assert_eq!(whose(&update.replace("T04:30", "T21:00")), Task::Scheduled);
+    // The daily backup, as it is and with settings of its own.
+    let script = |set: &str| {
+        use crate::cli::update::schedules::backup_job::encoded;
+        encoded(&format!("{set}& '{launcher}' 'backup' '--due';exit $LASTEXITCODE"))
+    };
+    let shell = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+    let set = "$env:PSEUDOLIFE_MCP_DATA_DIR='C:\\d';$env:DOCKER_HOST='h';$env:PSEUDOLIFE_DOCKER='C:\\docker.exe';";
+    for (program, arguments, want) in [
+        (launcher, "\"backup\" \"--due\"".into(), Task::Scheduled),
+        (shell, script(set), Task::Scheduled),
+        (launcher, "\"backup\"".into(), Task::More),
+        (
+            launcher,
+            "\"backup\" \"--due\" \"--mine\"".into(),
+            Task::More,
+        ),
+        (shell, script("$env:MINE='1';"), Task::More),
+        (shell, script(&format!("{set}mine;")), Task::More),
+        (r"C:\mine\x.exe", "\"backup\" \"--due\"".into(), Task::Other),
+    ] {
+        let xml = backup(program, &arguments);
+        assert_eq!(whose(&xml), want, "{xml}");
+    }
     assert_eq!(whose(&extractor), Task::Extractor("claude"));
     let logon = "<Triggers><LogonTrigger/></Triggers><Actions ";
     assert_eq!(
@@ -278,13 +315,13 @@ fn a_task_is_ours_as_long_as_it_runs_what_we_wrote() {
         ),
     ] {
         for (task, own) in [
-            (&update, Task::Update),
+            (&update, Task::Scheduled),
             (&extractor, Task::Extractor("claude")),
         ] {
             let changed_task = task.replace(from, to);
             if changed_task == *task {
                 // The extractor's program is only in its encoded script.
-                assert!(from == launcher && own != Task::Update);
+                assert!(from == launcher && own != Task::Scheduled);
                 continue;
             }
             let found = whose(&changed_task);

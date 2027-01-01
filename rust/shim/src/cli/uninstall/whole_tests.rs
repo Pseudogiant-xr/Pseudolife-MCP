@@ -176,6 +176,14 @@ impl Home {
                 &format!("{units}/pseudolife-client-update.timer"),
                 "[Timer]\nOnCalendar=*-*-* 04:30:00\n",
             );
+            self.write(
+                &format!("{units}/pseudolife-backup.service"),
+                &format!("[Service]\nType=oneshot\nExecStart=\"{us}\" \"backup\" \"--due\"\n"),
+            );
+            self.write(
+                &format!("{units}/pseudolife-backup.timer"),
+                "[Timer]\nOnCalendar=hourly\n",
+            );
             #[cfg(unix)]
             {
                 let wants = self.path(&format!("{units}/default.target.wants"));
@@ -515,14 +523,22 @@ fn a_folder_of_the_users_is_the_same_byte_for_byte() {
         let _lock = crate::cli::update::UpdateLock::acquire_in(&folders[0], None).unwrap();
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 2, "{text}");
-        assert!(text.contains("update is running"), "{text}");
+        assert!(text.contains("is running ("), "{text}");
     }
+}
+
+/// A link to a folder, as the user makes one: on Windows a junction.
+fn link_folder(to: &Path, link: &Path) {
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, link).unwrap();
+    #[cfg(windows)]
+    crate::credentials::windows_security::make_junction_for_test(link, to).unwrap();
 }
 
 /// A folder of ours that the user replaced by a link can lead to one of
 /// theirs. The link and everything behind it stay, whichever folder on the
 /// way it is.
-#[cfg(unix)]
 #[test]
 fn nothing_goes_through_a_link_of_the_users() {
     for link in [
@@ -537,6 +553,10 @@ fn nothing_goes_through_a_link_of_the_users() {
         ".pseudolife-mcp/downloads",
         ".cache/pseudolife-mcp",
     ] {
+        // On Windows that one is the program's folder (the next test).
+        if cfg!(windows) && link.starts_with(".cache") {
+            continue;
+        }
         let home = Home::new();
         home.install();
         for name in [
@@ -554,34 +574,61 @@ fn nothing_goes_through_a_link_of_the_users() {
         }
         let path = home.path(link);
         let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(home.path("mine"), &path).unwrap();
+        link_folder(&home.path("mine"), &path);
         let before = exactly(&home.path("mine"));
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 0, "{link}: {text}");
         assert!(exactly(&home.path("mine")) == before, "{link}: {text}");
         assert!(path.is_symlink(), "{link}");
-        let named = format!(
-            "{}, and what it leads to",
-            Path::new("~").join(link).display()
-        );
-        assert!(text.contains(&named), "{link}: {text}");
+        let named = format!("~/{link}, and what it leads to");
+        assert!(text.replace('\\', "/").contains(&named), "{link}: {text}");
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 0, "{link}: {text}");
         assert!(text.contains("is not installed here"), "{link}: {text}");
     }
 }
 
-/// Where the user chose the place of the program, only what holds the record
-/// of an install goes, and no folder.
+/// Everything that an uninstall leaves where the user chose the place of the
+/// program: `folders` byte for byte, and nothing else of ours.
+fn stays_whole(home: &Home, before: &Files, folders: &[&str], variables: &[(&str, &Path)]) {
+    let look = || -> Vec<_> {
+        folders
+            .iter()
+            .map(|name| exactly(&home.path(name)))
+            .collect()
+    };
+    let program = look();
+    let mine = |mut files: Files| {
+        files.retain(|name, _| !folders.iter().any(|folder| name.starts_with(folder)));
+        files
+    };
+    for (arguments, said) in [
+        (&["--dry-run"][..], "you chose that place"),
+        (&["--yes"], "its program stays where you put it"),
+        (&["--yes"], "Nothing is left to remove. What stays is"),
+    ] {
+        let (code, text) = home.run_in(variables, None, arguments);
+        assert_eq!(code, 0, "{folders:?}: {text}");
+        assert!(text.contains(said), "{folders:?}: {text}");
+        assert!(text.contains("the program "), "{folders:?}: {text}");
+        assert!(look() == program, "{folders:?}, {arguments:?}: {text}");
+    }
+    // The command's link leads to the program, so it stays with it.
+    let mut left = mine(home.files());
+    left.remove(".local/bin/pseudolife-mcp");
+    assert_eq!(left, mine(before.clone()), "{folders:?}");
+}
+
+/// Where the user chose the place of the program, a name proves nothing. The
+/// program stays there whole and is named; everything else goes.
 #[test]
-fn a_place_that_the_user_chose_keeps_what_is_theirs() {
+fn a_program_at_a_place_that_the_user_chose_stays_whole() {
     let home = Home::new();
     for name in [
         "apps/202612/photo",
-        "apps/000001.removing-native-mine/a",
-        "apps/.removing-old/a",
         "apps/.in-use-my.lock",
+        // A version of the earlier Python client.
+        "apps/000001/bin/python",
         "tools/other",
     ] {
         home.write(name, "mine");
@@ -593,63 +640,55 @@ fn a_place_that_the_user_chose_keeps_what_is_theirs() {
         user_bin: None,
         user_path: false,
     };
+    // A version's number is the next after the highest that is there.
+    std::fs::rename(home.path("apps/202612"), home.path("away")).unwrap();
+    home.install_at(&layout);
+    std::fs::rename(home.path("away"), home.path("apps/202612")).unwrap();
     let place: [(&str, &Path); 2] = [
         ("PSEUDOLIFE_SHIM_RUNTIMES", &layout.root),
         ("PSEUDOLIFE_SHIM_LAUNCHER", &layout.launcher),
     ];
-    // The version after the highest number that is there.
-    std::fs::rename(home.path("apps/202612"), home.path("away")).unwrap();
-    home.install_at(&layout);
-    std::fs::rename(home.path("away"), home.path("apps/202612")).unwrap();
+    // An update that works there is seen, and nothing is written for it.
+    let lock = runtime::UpdateLock::acquire(&layout).unwrap();
     let (code, text) = home.run_in(&place, None, &["--yes"]);
-    assert_eq!(code, 0, "{text}");
-    assert_eq!(home.files(), before, "{text}");
-    let (_, text) = home.run_in(&place, None, &["--yes"]);
-    assert!(text.contains("is not installed here"), "{text}");
-    // Stopped anywhere, the next run finishes it there, too.
-    let next = std::sync::atomic::AtomicU32::new(1);
-    let steps = || {
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("is running ("), "{text}");
+    drop(lock);
+    stays_whole(&home, &before, &["apps", "tools"], &place);
+
+    // The variables can also name the place that an install takes by itself.
+    let home = Home::new();
+    let before = home.files();
+    home.install();
+    let layout = home.layout();
+    let place: [(&str, &Path); 2] = [
+        ("PSEUDOLIFE_SHIM_RUNTIMES", &layout.root),
+        ("PSEUDOLIFE_SHIM_LAUNCHER", &layout.launcher),
+    ];
+    let base = layout.root.parent().unwrap().strip_prefix(&home.0).unwrap();
+    let base = base.to_str().unwrap().replace('\\', "/");
+    stays_whole(&home, &before, &[base.as_str()], &place);
+}
+
+/// The same where a link of the user's leads to the program.
+#[test]
+fn a_program_behind_a_link_of_the_users_stays_whole() {
+    for moved in ["", "runtimes", "bin"] {
         let home = Home::new();
-        home.write("apps/202612/photo", "mine");
         let before = home.files();
-        let stop = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        std::fs::rename(home.path("apps/202612"), home.path("away")).unwrap();
-        let layout = Layout {
-            root: home.path("apps"),
-            launcher: home.path("tools").join(runtime::BINARY),
-            ..layout.clone()
+        home.install();
+        let layout = home.layout();
+        let base = layout.root.parent().unwrap();
+        let folder = if moved.is_empty() {
+            base.to_owned()
+        } else {
+            base.join(moved)
         };
-        home.install_at(&layout);
-        std::fs::rename(home.path("away"), home.path("apps/202612")).unwrap();
-        let place: [(&str, &Path); 2] = [
-            ("PSEUDOLIFE_SHIM_RUNTIMES", &layout.root),
-            ("PSEUDOLIFE_SHIM_LAUNCHER", &layout.launcher),
-        ];
-        let (stopped, _) = home.run_in(&place, Some(stop), &["--yes"]);
-        let (code, text) = home.run_in(&place, None, &["--yes"]);
-        assert_eq!(code, 0, "stop {stop}: {text}");
-        let mut left = home.files();
-        left.retain(|name, _| !name.contains(".client-native-") && !name.contains(".bak-"));
-        assert_eq!(left, before, "stop {stop}: {text}");
-        stopped != 0
-    };
-    std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| while steps() {});
-        }
-    });
-    let steps = next.into_inner();
-    assert!(steps > 20, "only {steps} steps");
-    // A folder that is empty now was the user's, too.
-    for name in ["apps", "tools"] {
-        std::fs::remove_dir_all(home.path(name)).unwrap();
-    }
-    home.install_at(&layout);
-    let (code, text) = home.run_in(&place, None, &["--yes"]);
-    assert_eq!(code, 0, "{text}");
-    for folder in ["apps", "tools"] {
-        let left = std::fs::read_dir(home.path(folder)).unwrap().count();
-        assert_eq!(left, 0, "{folder}: {text}");
+        std::fs::rename(&folder, home.path("mine")).unwrap();
+        link_folder(&home.path("mine"), &folder);
+        let base = base.strip_prefix(&home.0).unwrap();
+        let base = base.to_str().unwrap().replace('\\', "/");
+        stays_whole(&home, &before, &[base.as_str(), "mine"], &[]);
     }
 }
 
@@ -732,6 +771,7 @@ fn a_variable_that_names_the_programs_folder_leaves_the_bank_in_it() {
     left.sort();
     assert_eq!(left, ["downloads", "embedded_pg"], "{text}");
     assert!(!home.path(".pseudolife-mcp").exists(), "{text}");
+    assert!(text.contains("except for the program"), "{text}");
 }
 
 /// An update holds the lock in the folder that it works in, and the record
@@ -752,7 +792,7 @@ fn an_update_or_a_bank_in_either_folder_stops_it() {
         let lock = crate::cli::update::UpdateLock::acquire_in(&folder, None).unwrap();
         let (code, text) = home.run_with(Some(&mine), None, &["--yes"]);
         assert_eq!(code, 2, "{text}");
-        assert!(text.contains("update is running"), "{text}");
+        assert!(text.contains("is running ("), "{text}");
         drop(lock);
         assert_eq!(files(), before);
         let record = folder.join("update-engine/docker-compose.release-accepted.json");
@@ -1258,6 +1298,30 @@ fn a_job_that_the_user_built_on_stays_whole_and_is_named() {
         assert!(!log.contains("pseudolife-client-update"), "{log}");
         assert!(own(&home, "my-extractor").is_empty(), "{said}");
     }
+    // A link in the place of ours can lead to a file of the user's that has
+    // the same name. Ours counts also when it is a relative one.
+    let link = format!("{units}/default.target.wants/my-extractor.service");
+    for (to, stays) in [
+        ("../../../../mine/my-extractor.service", true),
+        ("../my-extractor.service", false),
+    ] {
+        let home = Home::new();
+        home.install();
+        home.write("mine/my-extractor.service", "mine");
+        std::fs::remove_file(home.path(&link)).unwrap();
+        symlink(to, home.path(&link)).unwrap();
+        let before = own(&home, "my-extractor");
+        let (code, said) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{said}");
+        let left = own(&home, "my-extractor");
+        if stays {
+            assert!(said.contains("is a link of yours"), "{said}");
+            assert_eq!(left, before, "{said}");
+            assert!(home.path(&link).is_symlink(), "{said}");
+        } else {
+            assert!(left.is_empty(), "{said}");
+        }
+    }
     // A link of the user's that leads nowhere has nothing to do with us.
     let home = Home::new();
     for (to, link) in [
@@ -1401,6 +1465,12 @@ fn a_computer_with_a_bank_of_its_own_is_refused_or_keeps_it() {
             "runs a memory bank of its own",
             "the container(s) pseudolife-mcp-daemon, their",
         ),
+        // The stack is down; what keeps its volumes is still there.
+        (
+            "case \"$*\" in *keeps-volumes*) printf 'pseudolife-mcp-keep-volumes\\tpseudolife-mcp\\t\\tKeeps\\n';; esac",
+            "runs a memory bank of its own",
+            "the container(s) pseudolife-mcp-keep-volumes, their",
+        ),
         (
             "echo 'cannot connect'; exit 1",
             "of its own, and Docker does not answer (cannot connect). Start Docker",
@@ -1414,7 +1484,7 @@ fn a_computer_with_a_bank_of_its_own_is_refused_or_keeps_it() {
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 2, "{text}");
         assert!(text.contains(refused), "{text}");
-        let runs = docker.starts_with("printf");
+        let runs = docker.contains("printf");
         assert_eq!(text.contains("pseudolife-mcp expose off"), runs, "{text}");
         let (code, text) = home.run(&["--dry-run", "--clients-only"]);
         assert_eq!(code, 0, "{text}");
