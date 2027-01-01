@@ -117,7 +117,7 @@ def test_a_claude_that_is_not_signed_in_is_said_before_the_download(tmp_path, st
 @pytest.mark.parametrize("state, said", [
     ("signed-out", True), ("signed-in", False), ("api-key", True), ("key-helper", False), ("bedrock", False),
     ("codex", False), ("User/ANTHROPIC_API_KEY", False), ("Machine/ANTHROPIC_AUTH_TOKEN", False),
-    ("User/CLAUDE_CONFIG_DIR", False), ("settings-in-use", True),
+    ("User/CLAUDE_CONFIG_DIR", False), ("settings-in-use", True), ("drive-gone", True),
 ])
 def test_powershell_says_the_same(tmp_path, state, said):
     if sys.platform == "darwin":
@@ -141,6 +141,8 @@ def test_powershell_says_the_same(tmp_path, state, said):
         elsewhere.mkdir()
         (elsewhere / ".credentials.json").write_text("{}", encoding="utf-8")
         kept = f"$kept['{state}'] = '{elsewhere}'\n"
+    elif state == "drive-gone":
+        kept = "$kept['User/CLAUDE_CONFIG_DIR'] = 'NoSuchDrive:\\claude'\n"
     elif "/" in state:
         kept = f"$kept['{state}'] = 'fixture'\n"
     elif state == "settings-in-use":

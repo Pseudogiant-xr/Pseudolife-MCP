@@ -2024,9 +2024,9 @@ if ($claudeShimMode -and -not $IsMacOS) {
         ForEach-Object { [Environment]::GetEnvironmentVariable($name, $_) } | Where-Object { $_ } | Select-Object -First 1 }
     $claudeFolder = & $lasting "CLAUDE_CONFIG_DIR"
     if (-not $claudeFolder) { $claudeFolder = Join-Path $(if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }) ".claude" }
-    $claudeSettings = Join-Path $claudeFolder "settings.json"
+    $claudeSettings = [IO.Path]::Combine($claudeFolder, "settings.json")  # Join-Path stops on a drive that is gone
     $claudeSigned = (& $lasting "ANTHROPIC_API_KEY") -or (& $lasting "ANTHROPIC_AUTH_TOKEN") -or
-        (Test-Path -LiteralPath (Join-Path $claudeFolder ".credentials.json") -PathType Leaf) -or
+        (Test-Path -LiteralPath ([IO.Path]::Combine($claudeFolder, ".credentials.json")) -PathType Leaf) -or
         ((Test-Path -LiteralPath $claudeSettings -PathType Leaf) -and
          "$(Get-Content -LiteralPath $claudeSettings -Raw -ErrorAction SilentlyContinue)" -cmatch '"(apiKeyHelper|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_[A-Z]+)"')
     if (-not $claudeSigned) {
