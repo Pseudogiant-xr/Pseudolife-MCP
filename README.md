@@ -54,17 +54,16 @@ which one you want. The two most common answers:
 |---|---|---|
 | What dreams | A local model, in Docker | A Claude model, through your signed-in `claude` CLI (a Max plan, or an API key) |
 | What leaves the computer | Nothing | Your stored notes go to Anthropic, which turns them into facts |
-| Free disk to have | 13 GB, of which it uses about 11 GB | 9 GB, of which it uses about 5 GB |
-| Memory to give Docker | 10 GiB, of which it uses about 7 GB at rest | 4 GiB, of which it uses about 2 GB at rest |
-| Time to install | About 4 minutes | About 3 minutes |
+| Free disk to have | 13 GB, of which it uses about 11 GB | 9 GB, of which it uses about 4 GB |
+| Memory to give Docker | 10 GiB, of which it uses about 6 GB at rest | 4 GiB, of which it uses about 2 GB at rest |
+| Time to install | About 4 minutes | 3 to 4 minutes |
 
-The `sidecar` figures come from a complete install of this version on a clean
-Ubuntu 24.04 on 1 January 2027. Its time depends on your connection, as it
-downloads more than 8 GB. The `claude-only` ones come from a test install of
-release 0.33.0 on 28 December 2026, which set up the database, the daemon and
-the agents but could not start the helper that reaches the `claude` CLI on the
-test machine, and the installer said so (exit 5); its numbers cover everything
-else.
+The figures come from complete installs of this version on a clean Ubuntu
+24.04 on 1 and 2 January 2027. The memory in use is what Docker reported for
+the containers at rest. The time depends on your connection, as `sidecar`
+downloads more than 8 GB and `claude-only` almost 3 GB. In the `claude-only`
+installs Claude Code was not signed in, so the helper that reaches it did not
+stay up, and the installer said so (exit 5); the numbers cover everything else.
 
 Before it pulls or builds an image, the installer compares what the mode
 needs with the free space where Docker keeps its data. If a first install
