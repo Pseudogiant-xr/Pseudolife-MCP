@@ -522,6 +522,11 @@ the container removed (`docker compose down`), a rerun uses a local build where
 there is one, and otherwise the image of the release this host runs. An
 image or a `build:` of your own in `docker-compose.override.yml` is always kept.
 
+The installer reads the Compose files without filling in their variables. So an
+`extends:` in your override whose `file:` path holds a variable, such as
+`${PARTS}/common.yml`, stops it with `Cannot render the stack's Compose
+configuration`, before anything starts. Write that path out, then rerun.
+
 **PostgreSQL on a rerun.** A rerun that would not replace the PostgreSQL
 container leaves it as it is and takes no backup. When it would (a rebuilt
 image or a changed definition), or when Compose's dry run cannot say, the
