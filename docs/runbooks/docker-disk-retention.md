@@ -263,20 +263,24 @@ checkout scripts run) retires its own rollback tags: of the tags it stamped
 for this Compose project (tags containing `-pre-update-pl-`, a hash of the
 project and a timestamp) it keeps the newest `--keep-rollbacks` (default 2),
 and never removes this deploy's rollback tag or an image a running container
-uses. A release-mode update does this once it has succeeded, so one that
-fails removes nothing. A deploy from a checkout does it after it has tagged
-this deploy's rollback image and before it builds. It warns `rollback-tag
-retention skipped` and removes nothing when it cannot verify the project.
+uses. A release-mode update does this once the new daemon is healthy, so one
+whose daemon does not come up removes nothing; a client step that fails does
+not hold it back. An update that first imports a bank of the retired Python
+daemon does it before it replaces the daemon, and a deploy from a checkout
+after it has tagged this deploy's rollback image and before it builds. It
+warns `rollback-tag retention skipped` and removes nothing when it cannot
+verify the project.
 
 With the last rollback tag of a daemon image, a release-mode update also
 removes the release tag the image was pulled under
 (`pseudolife-daemon-rust:<version>`), because that tag alone would keep the
 image on the disk. It stays when any container, running or stopped, uses the
 image or when the image has another name (`latest`, a tag of yours). The
-release tag of an image whose rollback tag an update by 0.35.0 or earlier
-already removed stays too; `docker image ls
-ghcr.io/pseudogiant-xr/pseudolife-daemon-rust` lists them, and
-`docker image rm <tag>` removes one.
+release tag of an image whose rollback tag is already gone stays too, after
+an update by 0.35.0 or earlier or one interrupted while it removed images.
+`docker image ls ghcr.io/pseudogiant-xr/pseudolife-daemon-rust` lists every
+daemon image, the running one and the kept ones among them; keep those, and
+remove one you no longer need with `docker image rm <tag>`.
 
 Any other rollback tag (a legacy `-pre-` tag from the retired Python
 updater, or one with an operator suffix such as `-keep`) is never removed by

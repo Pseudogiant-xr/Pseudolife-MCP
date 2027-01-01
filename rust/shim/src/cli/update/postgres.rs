@@ -1259,8 +1259,10 @@ impl Update {
         self.retire_releases("PostgreSQL", &repository, &removed);
     }
 
-    /// The daemon's half, after any update that replaced it has succeeded
-    /// (issue #2887). An update that fails removes none of its ways back.
+    /// The daemon's half, once an update has replaced the daemon and the new
+    /// one is healthy (issue #2887), also when a client step then failed. An
+    /// update that first imports a legacy bank prunes its rollback tags
+    /// before that, and never comes here.
     pub(crate) fn daemon_retire(&mut self) {
         self.prune_rollbacks(release::PYTHON_IMAGE);
         let removed = self.retire_rollbacks(release::RUST_IMAGE, false);
