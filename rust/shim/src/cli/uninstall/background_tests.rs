@@ -253,7 +253,8 @@ fn a_task_that_no_installer_wrote_is_only_named() {
     assert_eq!(task(&machine, daily, &written), Task::Script);
     let second = written.replace("</Exec>", "</Exec><Exec><Command>mine.exe</Command></Exec>");
     let longer = written.replace("</Arguments>", " -Mine</Arguments>");
-    for changed in [second, longer] {
+    let another = written.replace("pwsh.exe", "tool.exe");
+    for changed in [second, longer, another] {
         assert_eq!(task(&machine, daily, &changed), Task::Named, "{changed}");
     }
     for (name, call, whose) in [
