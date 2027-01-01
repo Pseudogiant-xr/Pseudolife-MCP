@@ -1,9 +1,8 @@
-//! `memory_dream(action="rollback")`: the undo of the latest committed dream
-//! pass, from its v27 pre-image journal (`dream_run_slots`), newest row
-//! first (`service_dream.dream_rollback`, 2570-2925). Nothing is deleted but
-//! the run's chronicle events. Refused when a newer run is `failed` or
-//! `running`, or when `run_id` names anything but the latest committed run.
-//! Source traces are kept and the dream cursor is not rewound.
+//! Undo the newest remaining dream, including a failed or interrupted
+//! pass. The flight excludes a live pass and the bank's writer lease
+//! excludes another daemon. An interrupted pass can therefore be undone
+//! without waiting for maintenance. Keep its journal, history and traces.
+//! Only journaled chronicle inserts are deleted. The cursor never moves.
 //!
 //! The undo works one slot at a time (#2721). For each it holds the write
 //! lock once: it replays the slot's rows on a copy (`dream::undo_slot`, which
@@ -12,7 +11,7 @@
 //! is undone whole or not at all, in memory and in the bank, and other
 //! writes wait for one slot, never for the whole undo. The rows done are
 //! kept in the run's `tallies` under [`UNDONE`]: an undo that failed part
-//! way leaves the run `committed`, and the next one does the rest. It holds
+//! way leaves the run open, and the next one does the rest. It holds
 //! the dream's single flight throughout (`dream::flight`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -44,108 +43,115 @@ struct Run {
     started_at: f64,
     finished_at: Option<f64>,
     status: String,
+    atomic: bool,
 }
 
-const RUN_SQL: &str = "SELECT id, started_at, finished_at, status FROM dream_runs";
-
-fn run_of(r: &tokio_postgres::Row) -> Run {
-    Run {
-        id: r.get(0),
-        started_at: r.get(1),
-        finished_at: r.get(2),
-        status: r.get(3),
-    }
-}
-
-/// The windows (start, finish; a run still going has no finish) of every
-/// dream run a rollback can still replay: any still running, and every
-/// committed one newer than the newest failed run, since a failed run
-/// refuses a rollback of every run before it (`newer_unjournaled_runs`)
-/// and the journal prune drops those runs before it; every committed run
-/// whose undo is unfinished, which that prune spares; and the run of every
-/// rollback under way ([`Admitted`]), which replays even if a newer run
-/// fails meanwhile. A record one of them displaced is what its rollback
-/// restores from, so compaction keeps it (`CortexStore::compact`): without
-/// it the restored value's sources, and whether a forget left it with none,
-/// would be lost (#2377).
+/// Keep displaced records for every run still on the undo stack. They
+/// carry the sources, including evidence that a note was forgotten. A
+/// failed run without a finish stamp needs only its recorded changes.
 pub(crate) async fn replayable_windows(ready: &Ready) -> Result<Vec<(f64, f64)>, String> {
     let rows = crate::txn::with_client(ready.storage.client(), |c| async move {
         c.query(
-            "SELECT started_at, finished_at FROM dream_runs WHERE status = 'running' \
-             OR (status = 'committed' AND (tallies ? $1 OR id > COALESCE( \
-               (SELECT max(id) FROM dream_runs WHERE status = 'failed'), 0)))",
-            &[&UNDONE],
-        )
-        .await
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    let mut windows: Vec<(f64, f64)> = rows
+            "SELECT started_at, CASE WHEN status = 'running' THEN NULL ELSE \
+             COALESCE(finished_at, (SELECT max(at) FROM dream_run_slots WHERE run_id = r.id), started_at) END \
+             FROM dream_runs r WHERE status IN ('running', 'committed', 'failed')",
+            &[],
+        ).await
+    }).await.map_err(|e| e.to_string())?;
+    Ok(rows
         .iter()
         .map(|r| {
             let finished: Option<f64> = r.get(1);
             (r.get(0), finished.unwrap_or(f64::INFINITY))
         })
-        .collect();
-    windows.extend(Admitted::windows());
-    Ok(windows)
+        .collect())
 }
 
-/// The windows of the rollbacks under way, each pinned from its admission
-/// (under the write lock, where compaction reads it) until the rollback
-/// returns. Process-wide: a daemon holds one bank, and in a test process
-/// with several banks a pin can only spare more history, never less.
-static ADMITTED: std::sync::Mutex<Vec<(u64, f64, f64)>> = std::sync::Mutex::new(Vec::new());
-static ADMITTED_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// One rollback's pin on its run's window; dropping it unpins.
-struct Admitted(u64);
-
-impl Admitted {
-    fn pin(run: &Run) -> Admitted {
-        let seq = ADMITTED_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let hi = run.finished_at.unwrap_or(f64::INFINITY);
-        ADMITTED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((seq, run.started_at, hi));
-        Admitted(seq)
-    }
-
-    fn windows() -> Vec<(f64, f64)> {
-        ADMITTED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .map(|&(_, lo, hi)| (lo, hi))
-            .collect()
-    }
+enum Admission {
+    Reply(Value),
+    Undo(Run, Vec<i64>),
 }
 
-impl Drop for Admitted {
-    fn drop(&mut self) {
-        ADMITTED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|&(seq, _, _)| seq != self.0);
+/// Check the requested ID, step past proven empty failures and protect the
+/// chosen run from pruning in the same transaction. A named empty run ends
+/// the call there. A legacy failure may have written even with zero rows.
+async fn admit(c: &Client, named: Option<Option<i64>>) -> Result<Admission, ToolError> {
+    if let Some(Some(id)) = named
+        && let Some(reply) = nothing_left(c, id).await?
+    {
+        return Ok(Admission::Reply(reply));
     }
-}
-
-async fn latest_committed(c: &Client) -> Result<Option<Run>, ToolError> {
-    Ok(c.query_opt(
-        &format!("{RUN_SQL} WHERE status = 'committed' ORDER BY id DESC LIMIT 1"),
+    let mut empty = Vec::new();
+    let mut target = None;
+    let candidates = c.query(
+        "SELECT id, started_at, finished_at, status, tallies @> jsonb_build_object('journal_atomic', true) \
+         FROM dream_runs WHERE status IN ('committed','failed','running') ORDER BY id DESC FOR UPDATE",
         &[],
-    )
-    .await
-    .map_err(internal)?
-    .as_ref()
-    .map(run_of))
+    ).await.map_err(internal)?;
+    for row in candidates {
+        let mut run = Run {
+            id: row.get(0),
+            started_at: row.get(1),
+            finished_at: row.get(2),
+            status: row.get(3),
+            atomic: row.get(4),
+        };
+        if run.status != "committed" {
+            let last: Option<f64> = c
+                .query_one(
+                    "SELECT max(at) FROM dream_run_slots WHERE run_id=$1",
+                    &[&run.id],
+                )
+                .await
+                .map_err(internal)?
+                .get(0);
+            if run.atomic && last.is_none() && named != Some(Some(run.id)) {
+                empty.push(run.id);
+                continue;
+            }
+            run.finished_at = run.finished_at.or(last).or(Some(run.started_at));
+        }
+        if named.is_some_and(|id| id != Some(run.id)) {
+            return Ok(Admission::Reply(
+                json!({"error":"stale_run_id", "latest":run.id}),
+            ));
+        }
+        target = Some(run);
+        break;
+    }
+    if target.is_none()
+        && named.is_some()
+        && let Some(latest) = empty.first()
+    {
+        return Ok(Admission::Reply(
+            json!({"error":"stale_run_id", "latest":latest}),
+        ));
+    }
+    if !empty.is_empty() {
+        c.execute(
+            "UPDATE dream_runs SET rolled_back_at = $1, \
+            tallies = tallies || jsonb_build_object('status_before_undo', status), \
+            status = 'rolled_back' WHERE id = ANY($2)",
+            &[&episodes::now(), &empty],
+        )
+        .await
+        .map_err(internal)?;
+    }
+    let Some(run) = target else {
+        return Ok(Admission::Reply(if empty.is_empty() {
+            json!({"error":"no_committed_run"})
+        } else {
+            json!({"empty_runs":empty,"reverted":0,"skipped":0,"partial":0,"details":[],
+                   "detail":"Only empty interrupted or failed dreams remained. No changes were recorded."})
+        }));
+    };
+    open_progress(c, run.id).await?;
+    Ok(Admission::Undo(run, empty))
 }
 
 /// The answer when nothing is left to undo of the run a caller names: it is
 /// undone, or not on record though a later run is (the retention prune took
-/// it). Neither names another run, because undoing that one instead would
-/// take away a dream nobody asked about.
+/// it). Neither undoes another run.
 async fn nothing_left(c: &Client, id: i64) -> Result<Option<Value>, ToolError> {
     let sql = "SELECT (SELECT status FROM dream_runs WHERE id = $1), \
                EXISTS (SELECT 1 FROM dream_runs WHERE id > $1)";
@@ -154,7 +160,10 @@ async fn nothing_left(c: &Client, id: i64) -> Result<Option<Value>, ToolError> {
     let (error, detail) = match status.as_deref() {
         Some("rolled_back") => (
             "already_undone",
-            format!("Run {id} is undone already; nothing is left to do."),
+            format!(
+                "Run {id} is undone already; nothing is left to do. memory_dream(action=\"runs\") \
+                 shows whether an earlier dream still has changes in place."
+            ),
         ),
         None if later => (
             "run_not_on_record",
@@ -172,15 +181,18 @@ async fn nothing_left(c: &Client, id: i64) -> Result<Option<Value>, ToolError> {
     ))
 }
 
-async fn newer_than(c: &Client, id: i64) -> Result<Vec<Run>, ToolError> {
-    Ok(
-        c.query(&format!("{RUN_SQL} WHERE id > $1 ORDER BY id"), &[&id])
-            .await
-            .map_err(internal)?
-            .iter()
-            .map(run_of)
-            .collect(),
-    )
+/// A retry can merely confirm a value saved before a failure, or
+/// skip it because its trace is already present. In both cases it is
+/// the earlier run that owns the change. Look past empty failures by
+/// the same rule as admission, but never past another committed run.
+async fn earlier_interruption(c: &Client, id: i64) -> Result<bool, ToolError> {
+    let row = c.query_opt(
+        "SELECT status FROM dream_runs r WHERE id < $1 AND (status = 'committed' OR \
+          (status IN ('failed', 'running') AND (NOT tallies @> jsonb_build_object('journal_atomic', true) \
+            OR EXISTS (SELECT 1 FROM dream_run_slots WHERE run_id = r.id)))) \
+         ORDER BY id DESC LIMIT 1", &[&id],
+    ).await.map_err(internal)?;
+    Ok(row.is_some_and(|r| r.get::<_, &str>(0) != "committed"))
 }
 
 /// The run's journal rows an earlier, unfinished undo has not done yet, and
@@ -229,33 +241,31 @@ fn slot_of(r: &tokio_postgres::Row) -> Slot {
 
 /// Opens the run's progress before anything is undone: from here to the
 /// end of its undo, however many it takes, the retention prune leaves the
-/// run and its journal alone (`maintenance::prune_runs`). False when the run
-/// is not there to undo any more.
-async fn open_progress(c: &Client, id: i64) -> Result<bool, ToolError> {
-    let opened = c
-        .execute(
-            "UPDATE dream_runs SET tallies = jsonb_set(tallies, ARRAY[$2::text], \
-             COALESCE(tallies -> $2::text, '[]'::jsonb)) WHERE id = $1 AND status = 'committed'",
-            &[&id, &UNDONE],
-        )
-        .await
-        .map_err(internal)?;
-    Ok(opened == 1)
+/// run and its journal alone (`maintenance::prune_runs`).
+async fn open_progress(c: &Client, id: i64) -> Result<(), ToolError> {
+    c.execute(
+        "UPDATE dream_runs SET tallies = jsonb_set(tallies, ARRAY[$2::text], \
+             COALESCE(tallies -> $2::text, '[]'::jsonb)) WHERE id = $1",
+        &[&id, &UNDONE],
+    )
+    .await
+    .map_err(internal)?;
+    Ok(())
 }
 
 /// Records that the undo of run `id` has done `rows`, in the transaction
 /// that does them.
-async fn mark_done(c: &Client, id: i64, rows: &[&Slot]) -> anyhow::Result<()> {
+async fn mark_done(c: &Client, run: &Run, rows: &[&Slot]) -> anyhow::Result<()> {
     let seqs = json!(rows.iter().map(|r| r.seq).collect::<Vec<_>>());
     let marked = c
         .execute(
             "UPDATE dream_runs SET tallies = jsonb_set(tallies, ARRAY[$2::text], \
              COALESCE(tallies -> $2::text, '[]'::jsonb) || $3::jsonb) \
-             WHERE id = $1 AND status = 'committed'",
-            &[&id, &UNDONE, &seqs],
+             WHERE id = $1 AND status = $4",
+            &[&run.id, &UNDONE, &seqs, &run.status],
         )
         .await?;
-    anyhow::ensure!(marked == 1, "dream run {id} is no longer committed");
+    anyhow::ensure!(marked == 1, "dream run {} changed during undo", run.id);
     Ok(())
 }
 
@@ -275,7 +285,7 @@ struct Undo<'a> {
     ready: &'a Arc<Ready>,
     caller: &'a Caller,
     writer: &'a str,
-    run: i64,
+    run: &'a Run,
     window: Window,
 }
 
@@ -291,10 +301,12 @@ impl Undo<'_> {
         if in_doubt() {
             return Ok(None);
         }
+        // The audit log is saved whole, so an edit still waiting goes first.
+        save_cortex(self.svc, ready).await?;
         let mut copy = ready.cortex.snapshot().slot_copy(key);
         // A fact forget removes all of this slot's journal rows. A
         // replacement written since then belongs to a different history.
-        let run = self.run;
+        let run = self.run.id;
         let seq = rows[0].seq;
         let present = crate::txn::with_client(db, |c| async move {
             c.query_opt(
@@ -460,6 +472,18 @@ fn why(outcome: &str) -> Option<&'static str> {
             "A list item was removed by hand after this change, so undo left the slot empty. Use memory_history with this entity and attribute to see older values."
         }
         "skipped:already_gone" => "What the dream wrote is not here any more.",
+        "skipped:history_gone" => "The earlier record is missing. Its sources cannot be checked.",
+        "skipped:confirmed" => {
+            "The dream confirmed an existing value. There is no earlier value to restore."
+        }
+        "skipped:no_reversal" => "The journal records no supported reversal for this change.",
+        "partial:source_forgotten" => "The earlier value was supplied only by forgotten notes.",
+        "partial:member_not_restored" => "The current list could not accept the earlier member.",
+        "partial:set_retained" => "The list remains because it could not safely be converted back.",
+        "partial:not_reached" => "A previous commit was not confirmed. Retry this undo by ID.",
+        s if s.starts_with("partial:error:") => {
+            "The database did not confirm this step. Retry this undo by ID."
+        }
         _ => return None,
     })
 }
@@ -480,52 +504,32 @@ pub(crate) async fn rollback(
         Err(busy) => return Ok(super::flight::undo_refused(&busy)),
     };
     let client = ready.storage.client();
-    // Pinned under the lock compaction holds, so no compaction between
-    // here and the replay purges the history it restores from.
-    let (target, _admitted) = {
+    let admission = {
         let _ws = ready.write.lock().await;
-        let target = reads(client, |c| async move { latest_committed(c).await }).await?;
-        let admitted = target.as_ref().map(Admitted::pin);
-        (target, admitted)
+        in_txn(client, |c| async move { admit(c, run_id).await }).await?
     };
-    let latest = target.as_ref().map(|t| t.id);
-    if let Some(Some(named)) = run_id.filter(|r| *r != latest)
-        && let Some(answer) = reads(client, |c| async move { nothing_left(c, named).await }).await?
-    {
-        return Ok(answer);
-    }
-    let Some(target) = target else {
-        return Ok(json!({"error": "no_committed_run"}));
+    let (target, empty) = match admission {
+        Admission::Reply(reply) => return Ok(reply),
+        Admission::Undo(run, empty) => (run, empty),
     };
     let id = target.id;
-    if run_id.is_some_and(|r| r != Some(id)) {
-        return Ok(json!({"error": "stale_run_id", "latest": id}));
-    }
-    let newer = reads(client, |c| async move { newer_than(c, id).await }).await?;
-    let blocking: Vec<Value> = newer
-        .iter()
-        .filter(|r| matches!(r.status.as_str(), "failed" | "running"))
-        .map(|r| json!({"id": r.id, "status": r.status}))
-        .collect();
-    if !blocking.is_empty() {
-        return Ok(json!({"error": "newer_unjournaled_runs", "runs": blocking}));
-    }
-    if !in_txn(client, |c| async move { open_progress(c, id).await }).await? {
-        // The retention prune took it a moment ago.
-        return Ok(json!({"error": "no_committed_run"}));
-    }
     #[cfg(test)]
     gap::pause("rollback-admitted").await;
-    let (rows, before) = reads(client, |c| async move { journal(c, id).await }).await?;
+    let (rows, before, earlier) = reads(client, |c| async move {
+        let (rows, before) = journal(c, id).await?;
+        Ok((rows, before, earlier_interruption(c, id).await?))
+    })
+    .await?;
     let undo = Undo {
         svc,
         ready,
         caller,
         writer,
-        run: id,
+        run: &target,
         window: Window {
             started_at: target.started_at,
             finished_at: target.finished_at,
+            legacy: !target.atomic,
         },
     };
     // Newest first, and with a slot's newest row all of that slot's.
@@ -647,6 +651,19 @@ pub(crate) async fn rollback(
     }
     let mut out = Map::new();
     out.insert("run_id".into(), json!(id));
+    if !empty.is_empty() {
+        out.insert("empty_runs".into(), json!(empty));
+    }
+    if target.status != "committed" {
+        out.insert("status_before_undo".into(), json!(target.status));
+        out.insert(
+            "detail".into(),
+            json!("Unacknowledged notes may be read again by the next dream."),
+        );
+        if !target.atomic {
+            out.insert("warning".into(), json!("One change from this dream may be missing from its record. It cannot be identified or undone. If a fact looks wrong, check memory_history for that fact."));
+        }
+    }
     for (b, n) in counts {
         out.insert(b, json!(n));
     }
@@ -662,17 +679,24 @@ pub(crate) async fn rollback(
     let marked = if in_doubt() {
         Err(internal(anyhow::anyhow!("a COMMIT went unanswered")))
     } else {
-        finish(svc, ready, id).await
+        finish(svc, ready, &target).await
     };
     match marked {
         Ok(None) => return Ok(json!({"run_id": id})),
-        Ok(Some(true)) => {}
+        Ok(Some(true)) => {
+            if earlier {
+                out.insert("hint".into(), json!(
+                    "An earlier unfinished dream may still have changes in place. Check recent \
+                     runs and their status with memory_dream(action=\"runs\"). Increase limit for older runs."
+                ));
+            }
+        }
         Ok(Some(false)) => {
             out.insert("finished".into(), json!(false));
             out.insert(
                 "next".into(),
                 json!(format!(
-                    "Run {id} is no longer committed, so it was not marked rolled_back: see \
+                    "Run {id} changed during undo, so it was not marked rolled_back: see \
                      memory_dream(action=\"runs\")."
                 )),
             );
@@ -690,9 +714,9 @@ pub(crate) async fn rollback(
 }
 
 /// Saves what is left of the cortex and marks the run undone, under the
-/// caller's write lock. False when the run is not committed any more; None
+/// caller's write lock. False when the run changed; None
 /// from the mutant that leaves the audit alone.
-async fn finish(svc: &Service, ready: &Ready, id: i64) -> Result<Option<bool>, ToolError> {
+async fn finish(svc: &Service, ready: &Ready, run: &Run) -> Result<Option<bool>, ToolError> {
     save_cortex(svc, ready).await?;
     if crate::mutants::active("mcp-dream-rollback-audit-kept") {
         return Ok(None);
@@ -701,8 +725,9 @@ async fn finish(svc: &Service, ready: &Ready, id: i64) -> Result<Option<bool>, T
     in_txn(ready.storage.client(), |c| async move {
         c.execute(
             "UPDATE dream_runs SET status = 'rolled_back', rolled_back_at = $1, \
-             tallies = tallies - $3::text WHERE id = $2 AND status = 'committed'",
-            &[&at, &id, &UNDONE],
+             tallies = (tallies - $3::text) || jsonb_build_object('status_before_undo', status) \
+             WHERE id = $2 AND status = $4",
+            &[&at, &run.id, &UNDONE, &run.status],
         )
         .await
         .map_err(internal)
@@ -722,10 +747,7 @@ fn unfinished(mut out: Map<String, Value>, id: i64, what: &str) -> Value {
             "{what}. Once the database accepts writes, run memory_dream(action=\"rollback\", \
              run_id={id}): it does the rest and nothing twice, and answers already_undone (or, \
              much later, run_not_on_record) if this undo did finish. Always pass run_id. On \
-             stale_run_id a newer dream has finished meanwhile: this run can only be undone \
-             after that one. On newer_unjournaled_runs a newer dream failed: this undo cannot be \
-             finished while that failed run is on record, and no command clears it. Tell the \
-             user, and change nothing by hand."
+             stale_run_id, undo the newer dream first, even if it failed. Then retry this ID."
         )),
     );
     Value::Object(out)

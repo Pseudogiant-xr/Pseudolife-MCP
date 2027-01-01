@@ -57,6 +57,7 @@ mod health;
 mod heap_trim;
 mod hlc;
 mod http;
+mod http_client;
 mod junk_names;
 mod labels;
 mod lesson_tools;

@@ -83,6 +83,11 @@ An installer that stops names what it found and the fix:
   does a `curl` that you run yourself. A daemon at any other address is asked
   by the proxy settings of your environment, `NO_PROXY` included, and `doctor`
   says whether the proxy is used.
+  The daemon follows the same rule when it asks a model for a dream: a server
+  at `127.0.0.1`, `localhost` or `host.docker.internal`, or the stack's own
+  `pseudolife-extractor`, is asked directly, and any other by the proxy
+  settings of the daemon's environment. Up to 0.35.0 the daemon asked all of
+  them by those settings, so dreams failed until `NO_PROXY` named the server.
 - **The installer or the client refuses a lite bank.** The lite tier is
   retired. Move the bank with
   [Move a lite bank to Docker](configuration.md#move-a-lite-bank-to-docker).

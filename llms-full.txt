@@ -1989,7 +1989,7 @@ Five rows above are summaries. The rest of what those tools do follows.
   refused (`legacy_cursor_unsupported`).
 - `run` uses the server-side extractor.
 - `runs` is the audit trail of recent passes.
-- `rollback` reverts the latest committed pass from its pre-image journal.
+- `rollback` reverts the newest remaining pass, including a failed or interrupted one.
   What you or an agent wrote after that pass stays, and the answer names it
   ([details](dreaming.md#dream-runs--audit-and-rollback-schema-v27)).
 - `deep` is the full-corpus graph consolidation. It is a dry run unless
@@ -5198,8 +5198,11 @@ stall record and reports it:
   dream runs on the primary, and `last_error` ends `fallback does not
   resolve`. With no usable primary, or in `fallback` mode, it is still
   dialled, so the dream fails and holds its batch. A temporary DNS failure,
-  or a fallback reached through a proxy (`http_proxy`, `https_proxy`,
-  `all_proxy`), is never judged. `memory_dream(action="status")` carries
+  or a fallback that the daemon asks through a proxy (`http_proxy`,
+  `https_proxy`, `all_proxy`, unless `no_proxy` excludes it), is never judged.
+  The daemon uses no proxy for a model server on its own computer:
+  `127.0.0.1`, `localhost`, `host.docker.internal` and the stack's own
+  `pseudolife-extractor`. `memory_dream(action="status")` carries
   it as `fallback_warning`, saying what the mode does with it and the fix:
   remove the fallback, or start the extractor it names. The daemon also
   logs it once, the first time a dream skips it.
@@ -5318,12 +5321,18 @@ engine; it was deleted on 29 November 2026 with the other frozen Python evals.
 
 ## Dream runs — audit and rollback (schema v27)
 
-Every dream pass that produces claims records a **run row** and a per-claim
-**pre-image journal** — what each touched slot held before the write. The
-journal lives outside the facts supersession chain on purpose: superseded-row
-compaction purges that chain in steady state, so it was never durable enough
-to revert from. Passes that write nothing (outages, zero-claim batches)
-leave no row.
+Before it reads any notes, a dream saves the fact edits that the database
+refused earlier and that still wait in memory. If the database refuses them
+again, the dream does not start: it answers `pending_save_failed` with the
+database's own words and reads no note. Run it again once the database
+accepts writes. If the answer is `earlier_save_unconfirmed`, run the dream again
+at once: the daemon first reads what was saved.
+
+A dream opens a **run row** when it has claims or events to process.
+It saves each fact change together with a **journal** entry recording
+what was there before. A new chronicle event and its journal entry also
+commit together. If the database refuses the journal entry, the change
+does not go through. An outage before extraction can leave no run row.
 
 - `memory_dream(action="runs")` lists recent passes: id, cursor movement,
   tallies (including the literal-gate counters and, since 0.30.0,
@@ -5333,10 +5342,23 @@ leave no row.
   claim write or acknowledgement failed — partial claim writes are
   journaled. A lost acknowledgement response may require a retry to discover
   whether the database committed it.
-- `memory_dream(action="rollback")` reverts the **latest committed** pass by
-  replaying its journal in reverse: the value a dream replaced is current
-  again (history preserved, nothing deleted), a dream-inserted slot is
-  retired, member adds/removes are mirrored.
+- `memory_dream(action="rollback")` undoes the **newest remaining run**,
+  including a failed run or one interrupted by a restart. It restores replaced
+  values, retires inserted facts, reverses list changes and removes events the
+  run inserted. The journal and fact history remain.
+  Use `run_id` to name the run you intend to undo. If you get `stale_run_id`,
+  check `latest` and undo that run first. A failed or interrupted run proven
+  to have saved nothing is listed in `empty_runs` and skipped in the same call.
+  Naming that empty run explicitly ends the call there.
+  If a retry only confirmed or skipped a value saved before a failure,
+  the first undo leaves it in place. Check `memory_dream(action="runs")`
+  for earlier failed or interrupted runs. Increase `limit` to see older runs.
+  **Older banks.** A failed or interrupted run from before these writes were
+  saved together may have one unrecorded change. Rollback warns you even
+  when the journal is empty and stops at that run. It cannot identify the
+  missing change. Check `memory_history` for any fact that looks wrong.
+  If compaction removed the record needed to check the previous value's
+  sources, rollback leaves that slot alone (`skipped:history_gone`).
   **What came after the dream stays.** A slot the user or an agent has
   written since is left alone, and the answer's `details` name it with a
   `why`: `skipped:superseded_by_later` (another value is there now),
@@ -5348,13 +5370,12 @@ leave no row.
   the same value from a dream's confirm of it, the value stays too.
   **A slot is undone whole or not at all.** If the database fails part way,
   the answer has `finished: false`, a `next` sentence and
-  `outcome: "partial:..."` for what is still to do; the pass stays
-  `committed`, is kept from the retention prune, and running the rollback
-  again with its `run_id` does the rest. If only the answer to its last step
-  was lost, that call says `already_undone`, or `run_not_on_record` once the
-  retention prune has taken the run. If a later dream fails first, the
-  rollback is refused (`newer_unjournaled_runs`) and cannot be finished while
-  that failed run is on record; no command clears it.
+  `outcome: "partial:..."` for what is still to do. The run keeps its
+  original status and is protected from pruning. Repeat the rollback with
+  its `run_id` to finish. An earlier edit that the database refused is saved
+  first here too; while that fails, the slot is not undone. If only the answer to its last step was lost, that
+  call says `already_undone`, or `run_not_on_record` after pruning.
+  Undo newer runs first, even if they failed.
   **One at a time.** A rollback is refused with
   `{"error": "dream_in_progress"}` while a dream runs and with
   `{"error": "undo_in_progress"}` while another rollback does; ordinary
@@ -5367,23 +5388,21 @@ leave no row.
   wrote over it is still retired. A value another remaining note supplies,
   a direct write backs, or a daemon before 0.30.0 recorded, is restored as
   before.
-  Rollback covers fact writes only (not relations/lessons/graph), keeps the
-  source traces, and does not reset input acknowledgement or the display
-  cursor. It refuses when a newer
-  run is `failed`/`running` (unjournaled uncertainty) and on double
-  rollback. Both actions are full-tier tools — expand with
+  Rollback leaves relations, lessons, the graph and source traces alone.
+  It keeps the display cursor and input acknowledgement where they are.
+  The next dream may read unacknowledged notes again. Both actions are
+  full-tier tools. Expand with
   `memory_toolset(action="expand")` from a core-tier session.
 - `memory_history(entity, attribute, as_of=...)` answers "what did this slot
   say on date X?" from the version chain (ISO or epoch). Compaction keeps
   only the newest few non-live versions past ~30 days, so a very old
   `as_of` may return an incomplete chain. Since 0.30.0 it also keeps
   every version a rollback could still restore (one replaced during a run
-  that is running, committed after the last failed run, or whose rollback
-  is unfinished), because only that version records which notes supplied it.
+  that is running, committed or failed), because only that version records which notes supplied it.
 
 Retention: the newest `memory.dream.runs_keep` (default 50) runs survive;
-older rows and their journals are pruned on the sweep tick beside
-superseded-row compaction. Design doc:
+the sweep prunes older rows and their journals beside superseded-row
+compaction. It spares runs still in progress and unfinished rollbacks. Design doc:
 `docs/superpowers/specs/2026-08-01-dream-run-journal-design.md`.
 
 ## Consolidation quarantine — the two-man rule (opt-in)
@@ -15881,6 +15900,11 @@ An installer that stops names what it found and the fix:
   does a `curl` that you run yourself. A daemon at any other address is asked
   by the proxy settings of your environment, `NO_PROXY` included, and `doctor`
   says whether the proxy is used.
+  The daemon follows the same rule when it asks a model for a dream: a server
+  at `127.0.0.1`, `localhost` or `host.docker.internal`, or the stack's own
+  `pseudolife-extractor`, is asked directly, and any other by the proxy
+  settings of the daemon's environment. Up to 0.35.0 the daemon asked all of
+  them by those settings, so dreams failed until `NO_PROXY` named the server.
 - **The installer or the client refuses a lite bank.** The lite tier is
   retired. Move the bank with
   [Move a lite bank to Docker](configuration.md#move-a-lite-bank-to-docker).
@@ -17289,7 +17313,7 @@ mitigation that is off by default is a mitigation you have not got yet.
 | **Human-reviewed merge queue** | Entity-level poisoning: folding a hostile entity into a trusted one would inherit its facts. Merges of near-duplicates are **proposals** carrying their evidence; without a verdict the deep dream merges only two spellings of one name (`auto_apply_safe`, on by default), never a pair somebody dismissed; **merge vetoes** block bad **fold directions** at filing; accept/reject writes an audit-stamped `merge_decisions` row (`decided_by=agent` over MCP, `human` via the Console). By default (`judge_mode: shadow`) a background judge's verdict is a lead, never a decision; the opt-in `judge_mode: auto` folds a pair only when two accepts from DIFFERENT models agree on a non-low-differential row — measured 6/6 on one distinct-model pairing of the 2026-09-02 panel (n=6; not itself a recommendation to flip the default) | On (a near-duplicate needs a review by default; `auto` is opt-in) |
 | **Review-queue judges** (links, junk, lesson/world duplicates, deep-dream link candidates) | Same class of risk, scoped narrower: `link_judge_mode`'s `auto` accepts/rejects edge proposals (reversible via `memory_graph_unrelate`/supersede); `junk_judge_mode`'s `auto` deletes only under a structural evidence bar (degree <= 2, at most one fact slot, no alias); `curation_judge_mode`'s `auto-distinct` is a reversible dismissal, its `auto` retires (not deletes) the losing lesson/world slot; `candidate_judge_mode` turns deep-dream link candidates into filed proposals or dismissed pairs | `shadow` for links/junk/curation (verdict recorded, nothing applied); `candidate_judge_mode` off |
 | **Unreachable-orphan sweep** (`orphan_sweep`) | Deletes entities carrying no evidence at all (no edge, fact, lesson, alias, scope or proposal) once older than `orphan_min_age_days`, capped per pass — the one review-queue mechanism that is a plain delete, not a judged accept/reject | Off — the one destructive default that would fire unattended on the first apply after an upgrade |
-| **Dream rollback journal** (schema v27) | Blast radius of one bad consolidation pass. Every dream records a run row plus a per-claim pre-image of what each slot held before the write; `memory_dream(action="rollback")` replays it to revert the latest committed pass | On |
+| **Dream rollback journal** (schema v27) | Blast radius of one bad consolidation pass. Every dream records a run row plus a per-claim pre-image of what each slot held before the write; `memory_dream(action="rollback")` replays it to revert the newest remaining pass, including a failed or interrupted one | On |
 | **Engram cross-index** (`memory.traces.enabled`) | Attribution and cleanup: a fact the dream writes from a note links back to that note, so a bad fact is traceable to the entry that fed it and the rest of that entry's output can be found. A fact written directly, or by the dream with tracing off, has no such link | On |
 | **Supersession history** (**HLC**-ordered) | Audit. Nothing is silently overwritten, so "when did this value change, and which writer changed it" is answerable after the fact via `memory_history` | On |
 | **Writer keying / per-principal tokens** | Narrows the blast radius of a leaked credential: a matched per-principal token *becomes* its caller's writer id, where the singular shared token's holder may assert any writer via `X-PL-Writer` | Single token / open loopback |

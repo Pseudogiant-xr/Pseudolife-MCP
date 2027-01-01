@@ -1779,6 +1779,7 @@ dependencies = [
  "hmac 0.12.1",
  "http-body-util",
  "hyper",
+ "hyper-util",
  "indexmap",
  "libc",
  "ndarray",
