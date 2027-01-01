@@ -41,9 +41,21 @@ def _await_file(path, process):
         time.sleep(0.02)
     assert path.exists(), "fixture did not become ready"
 
+# How both stand-ins write the state back. The updater passes an interrupt on
+# to the stand-in it waits for: a write in place that is cut short there
+# leaves an empty file, and every later call fails. Windows refuses to replace
+# a file somebody is reading, as host()'s server does, so it writes in place.
+SAVE = r'''
+def save(path,state):
+ import json,os
+ if os.name=="nt":path.write_text(json.dumps(state));return
+ new=path.with_name(path.name+"."+str(os.getpid()));new.write_text(json.dumps(state));os.replace(new,path)
+'''
+
+
 # Runs only inside the disposable home. Its sole authority is the explicit
 # fixture-state path passed by the harness, never the caller's environment.
-DOCKER = r'''
+DOCKER = SAVE + r'''
 import gzip,io,json,os,pathlib,sys,tarfile,time
 p=pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"])
 s=json.loads(p.read_text());a=sys.argv[1:]
@@ -310,7 +322,7 @@ elif a[:1]==["cp"]:
  else:
   with tarfile.open(target,"w:gz") as tar:
    member=tarfile.TarInfo("config.yaml");member.size=2;tar.addfile(member,io.BytesIO(b"{}"))
-p.write_text(json.dumps(s))
+save(p,s)
 if mark:p.with_name(mark).touch()
 if slow:time.sleep(60);raise SystemExit(1)
 if code and "inspect" in a[:2] and a[0]!="manifest":
@@ -323,13 +335,13 @@ raise SystemExit(code)
 '''
 
 
-BACKUP = r'''
+BACKUP = SAVE + r'''
 import gzip,io,json,os,pathlib,sys,tarfile,time
 p=pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"]);s=json.loads(p.read_text());s["calls"].append(["fixture-backup",*sys.argv[1:]])
 # The script's record of the last backup, which it copies into the daemon.
 if s.get("script_records"):
  s["last_backup"]=json.dumps({"dump":"x","created_at":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"rotation":"ok","tables":{}})
-p.write_text(json.dumps(s))
+save(p,s)
 if s["failure"]=="backup":raise SystemExit(1)
 a=sys.argv[1:];flag="-OutDir" if "-OutDir" in a else "--out-dir"
 directory=pathlib.Path(a[a.index(flag)+1]) if flag in a else pathlib.Path(os.environ["UPDATE_FIXTURE_BACKUPS"])
