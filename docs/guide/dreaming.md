@@ -2072,12 +2072,15 @@ Step C drains. It carries:
   opinion that fails counts for its judge, and `last_error` says which.
   After three failures in a row the sweeps leave the call that fails out
   until `retry_at`: for two sweep intervals from the end of the sweep, then
-  twice as long after each further failure, up to an hour. Every other judge is still asked in each
-  sweep, and so is the first opinion of a judge whose second or third one
-  waits. A sweep that asks without an error clears it, and so does a daemon
-  restart. A saved change of an Extractor, Dream or Deep dream setting starts the count again
-  at the next sweep once the change counts, and while dreaming is switched off it is empty, because
-  no judge runs;
+  twice as long after each further failure, up to an hour. Every other judge
+  is still asked in each sweep, and so is the first opinion of a judge whose
+  second or third one waits. Where that further model has the same address and
+  key as the first, its failure is the whole judge's, and the whole judge
+  waits. Where a second and a third opinion both wait, `retry_at` is the
+  second one's time. A sweep that asks without an error clears it, and so does
+  a daemon restart. A saved change of an Extractor, Dream or Deep dream
+  setting starts the count again at the next sweep once the change counts, and
+  while dreaming is switched off it is empty, because no judge runs;
 - `attention: {needed, reasons, queues, seen}`, where `queues` names the
   ones that wait too long or hold too much, and `seen` those among them
   whose judge applies verdicts and has been through what is late;

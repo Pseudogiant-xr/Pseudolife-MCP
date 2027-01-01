@@ -168,8 +168,9 @@ impl JudgeFailures {
         )
     }
 
-    /// Take one sweep's `answer` of `judge`, asked without what was `paused`. Any answer without an error ends the run of failures of each
-    /// call it did not leave out, one that called no model included: a row
+    /// Take one sweep's `answer` of `judge`, asked without what was `paused`.
+    /// Any answer without an error ends the run of failures of each call it
+    /// did not leave out, one that called no model included: a row
     /// the endpoint could not judge stays unjudged and is asked again, so a
     /// judge with nothing to ask has nothing it fails at, and one that was
     /// turned off is not failing. (A sweep whose whole budget went to one
