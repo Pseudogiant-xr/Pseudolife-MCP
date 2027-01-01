@@ -535,18 +535,86 @@ fn agents<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     }
 }
 
-/// The tasks that the scripts in `ops/` set up, and how each calls its own
-/// script, in lower case.
-const SCRIPTS: [(&str, &str); 2] = [
+/// What the tasks run that the scripts in `ops/` set up: all of it, in parts
+/// that only some releases wrote where a part begins with `?`. In it `@` is
+/// text within quotes and `#` a number, which those scripts filled in.
+const SCRIPTS: [(&str, &[&str]); 4] = [
+    // `ops/install-backup-task.ps1`.
     (
         "Pseudolife-MCP daily backup",
-        "\\ops\\backup.ps1' -outdir '",
+        &[
+            r#"$log = '@'
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null
+"==> $(Get-Date -Format s) scheduled backup" | Out-File -Append -FilePath $log
+"#,
+            r#"?$checkout = '@'
+$head = try { git -C $checkout rev-parse --short HEAD 2>$null } catch { $null }
+"backup.ps1 from $checkout, checkout HEAD $(if ($head) { $head } else { 'unknown' })" |
+    Out-File -Append -FilePath $log
+"#,
+            r#"?$deadline = (Get-Date).AddSeconds(#)
+$ready = $false
+while ((Get-Date) -lt $deadline) {
+    $global:LASTEXITCODE = 1
+    docker exec pseudolife-mcp-postgres pg_isready -q *> $null
+    if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+    $left = ($deadline - (Get-Date)).TotalMilliseconds
+    Start-Sleep -Milliseconds ([Math]::Max(100, [Math]::Min(10000, $left)))
+}
+if (-not $ready -and # -gt 0) {
+    "Docker/Postgres not ready after #s; trying the backup anyway" |
+        Out-File -Append -FilePath $log
+}
+"#,
+            r"try { & '@\ops\backup.ps1'",
+            "? -OutDir '@'",
+            r#" *>> $log }
+catch { "FAILED: $_" | Out-File -Append -FilePath $log; exit 1 }"#,
+        ],
+    ),
+    // `ops/install-cache-retention.ps1`, now and in two earlier forms.
+    (
+        "Pseudolife-MCP Docker cache retention",
+        &[
+            r"New-Item -ItemType Directory -Force '@' | Out-Null; if (-not (Test-Path -LiteralPath '@\ops\prune-build-cache.ps1' -PathType Leaf)) { ((Get-Date -Format o) + ' ' + 'FAILED: @') | Out-File -Encoding utf8 '@'; exit 2 }; $code = 0; try { & '@\ops\prune-build-cache.ps1' -MaxAgeHours # -MaxUsedSpaceGB # -PruneDanglingImages *>&1 | Out-File -Encoding utf8 '@' } catch { $code = 1; ((Get-Date -Format o) + ' FAILED: ' + $_) | Out-File -Append -Encoding utf8 '@' }; ((Get-Date -Format o) + ' exit ' + $code) | Out-File -Append -Encoding utf8 '@'; exit $code",
+        ],
     ),
     (
         "Pseudolife-MCP Docker cache retention",
-        "\\ops\\prune-build-cache.ps1' -maxagehours ",
+        &[
+            r"New-Item -ItemType Directory -Force '@' | Out-Null; if (-not (Test-Path -LiteralPath '@\ops\prune-build-cache.ps1' -PathType Leaf)) { ((Get-Date -Format o) + ' ' + 'FAILED: @') | Out-File -Encoding utf8 '@'; exit 2 }; & '@\ops\prune-build-cache.ps1' -MaxAgeHours # -MaxUsedSpaceGB # -PruneDanglingImages *>&1 | Out-File -Encoding utf8 '@'; $code = $LASTEXITCODE; ((Get-Date -Format o) + ' exit ' + $code) | Out-File -Append -Encoding utf8 '@'; exit $code",
+        ],
+    ),
+    (
+        "Pseudolife-MCP Docker cache retention",
+        &[r"& '@\ops\prune-build-cache.ps1' -MaxAgeHours # -MaxUsedSpaceGB #"],
     ),
 ];
+
+/// Whether the whole of a task's script is what ours wrote under this name.
+fn our_script(name: &str, script: &str) -> bool {
+    let script = script.replace("\r\n", "\n");
+    SCRIPTS
+        .iter()
+        .filter(|(task, _)| *task == name)
+        .any(|(_, parts)| {
+            let mut all = String::from(r"(?i)\A");
+            for part in *parts {
+                let text = part.strip_prefix('?');
+                let words = regex::escape(text.unwrap_or(part))
+                    // A quote within the text is doubled, in each of the forms
+                    // that PowerShell takes for one.
+                    .replace('@', r"(?:[^'\u{2018}-\u{201B}\n]|['\u{2018}-\u{201B}]{2})*")
+                    .replace(r"\#", "[0-9]+");
+                all.push_str(&format!(
+                    "(?:{words}){}",
+                    if text.is_some() { "?" } else { "" }
+                ));
+            }
+            all.push_str(r"\n?\z");
+            regex::Regex::new(&all).is_ok_and(|all| all.is_match(&script))
+        })
+}
 
 /// How a scheduled task of ours is taken away.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -584,11 +652,7 @@ fn task(machine: &Machine, name: &str, xml: &str) -> Task {
         return Task::Scheduled;
     }
     let runs = task_text(xml);
-    if powershell_alone(xml).is_some_and(|script| {
-        SCRIPTS
-            .iter()
-            .any(|(task, call)| name == *task && script.to_lowercase().contains(call))
-    }) {
+    if powershell_alone(xml).is_some_and(|script| our_script(name, &script)) {
         return Task::Script;
     }
     if uses_us(machine, &runs) {

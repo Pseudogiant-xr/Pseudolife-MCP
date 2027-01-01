@@ -45,6 +45,8 @@ const DATABASE: &str = "PSEUDOLIFE_MCP_DATABASE_URL";
 const MODELS_FOLDERS: [&str; 2] = ["/models", "/extractor-model"];
 /// The names of the bank's PostgreSQL in our Compose network.
 const POSTGRES: [&str; 2] = ["pseudolife-pg", crate::cli::update::PG_CONTAINER];
+/// The server of the local extractor. Its makers publish the image.
+const EXTRACTOR: &str = "ghcr.io/ggml-org/llama.cpp";
 /// The repositories of our images.
 const REPOSITORIES: [&str; 6] = [
     "pseudolife-daemon",
@@ -250,26 +252,62 @@ fn our_compose_file(file: &Path, installed: bool) -> bool {
     engine || release::packaged_compose(file) || python_versioned_bundle(file) || deleted
 }
 
-/// Whether the installer could open this bank again with what it accepted
-/// last. It asks the same before it starts one: after an update that failed,
-/// the server that ran and the accepted release are not the same. A bank that
-/// was built here has a command of its own.
-fn accepted(containers: &[Value]) -> bool {
-    let record = service(&engine::release_accepted());
-    containers
-        .iter()
-        .filter(|container| holds_the_settings(container))
-        .all(|daemon| {
-            built_here(std::slice::from_ref(daemon))
-                || [engine::ACTIVATION_LABEL, engine::RELEASE_LABEL]
-                    .iter()
-                    .all(|name| {
-                        let noted = record.as_ref().map(|it| &it["labels"][*name]);
-                        noted.and_then(Value::as_str).is_some_and(|noted| {
-                            !noted.is_empty() && label(daemon, name) == Some(noted)
-                        })
-                    })
+/// The server's part of an engine selection, as its own container says it: the
+/// installer starts that release again. Not what was accepted last, because an
+/// install or an update can have stopped between the two.
+fn selection_of(containers: &[Value]) -> Option<Value> {
+    let daemon = containers.iter().find(|it| holds_the_settings(it))?;
+    let mut labels = serde_json::Map::new();
+    for name in [
+        engine::ACTIVATION_LABEL,
+        engine::ENGINE_LABEL,
+        engine::RELEASE_LABEL,
+    ] {
+        labels.insert(name.into(), label(daemon, name)?.into());
+    }
+    (labels[engine::ENGINE_LABEL] == "rust").then(|| {
+        serde_json::json!({
+            "services": {"pseudolife-daemon": {"image": daemon["Config"]["Image"], "labels": labels}}
         })
+    })
+}
+
+/// Whether an update stopped while the Rust server took over what the Python
+/// one had kept. Only an update can go on with that, from its records here.
+fn taking_over(machine: &Machine) -> bool {
+    [machine.own(), machine.data.clone()]
+        .iter()
+        .any(|folder| folder.join("update-engine/pending-import").exists())
+}
+
+/// The PostgreSQL major and the Debian release of our image. A bank's text
+/// indexes are sorted by the libraries of the system that made them.
+const RELEASED: (&str, &str) = ("18", "12");
+
+/// Why our PostgreSQL image must not open the bank of these containers. What
+/// runs images that were built here is started with those again.
+fn other_libraries(containers: &[Value]) -> Option<String> {
+    let postgres = containers.iter().find(|it| holds_the_bank(it))?;
+    let risk = "The installer opens the bank with the image of the release, and on other system libraries the bank's text indexes can be wrong";
+    // The image sets it, so a container that does not run says it, too.
+    let version = variable(postgres, "PG_VERSION").unwrap_or_default();
+    let major = version.split(['.', '~']).next().unwrap_or_default();
+    let system = version
+        .rsplit_once(".pgdg")
+        .and_then(|(_, rest)| rest.split('+').next())
+        // Older images say 120 for Debian 12.
+        .map(|system| system.get(..2).unwrap_or(system));
+    let (ours, debian) = RELEASED;
+    match system {
+        Some(system) if (major, system) == RELEASED => None,
+        Some(system) => Some(format!(
+            "its PostgreSQL is version {major} on Debian {system}, and the image of the release has version {ours} on Debian {debian}. {risk}"
+        )),
+        None => Some(format!(
+            "the system libraries of its PostgreSQL could not be read (the container {} does not say them in PG_VERSION). {risk}",
+            name(postgres)
+        )),
+    }
 }
 
 /// Whether the record of an install on this computer names the bank of these
@@ -391,8 +429,9 @@ fn describe(containers: &[Value]) -> Record {
 /// chose it, or can have built it under our name.
 fn not_ours(container: &Value) -> Option<&str> {
     let image = container["Config"]["Image"].as_str()?;
-    let repository = image.rsplit_once(':').map_or(image, |(name, _)| name);
-    if !REPOSITORIES.contains(&repository) {
+    let named = image.split('@').next().unwrap_or(image);
+    let repository = named.rsplit_once(':').map_or(named, |(name, _)| name);
+    if !REPOSITORIES.contains(&repository) && repository != EXTRACTOR {
         return Some(image);
     }
     let own_file = label(container, FILES_LABEL)?.split(',').any(|file| {
@@ -401,7 +440,7 @@ fn not_ours(container: &Value) -> Option<&str> {
             && !std::fs::read_to_string(file)
                 .is_ok_and(|text| text.starts_with("# pseudolife-mcp install: managed override"))
     });
-    (own_file && !repository.starts_with("ghcr.io/")).then_some(image)
+    (own_file && !repository.starts_with("ghcr.io/pseudogiant-xr/")).then_some(image)
 }
 
 /// Whether the bank runs images that were built on this computer.
@@ -662,9 +701,11 @@ fn keep(machine: &Machine, containers: &[Value]) -> Result<(), String> {
             .backup
             .filter(|backup| backup.still_holds(containers)),
     };
-    // The record itself goes with the bank's programs.
-    if let Ok(engine) = std::fs::read_to_string(engine::release_accepted()) {
-        write(kept_bank::ENGINE, &engine)?;
+    if record.start.is_some() {
+        // It starts with images from here, never with a release.
+        let _ = std::fs::remove_file(folder.join(kept_bank::ENGINE));
+    } else if let Some(engine) = selection_of(containers) {
+        write(kept_bank::ENGINE, &engine.to_string())?;
     }
     write(kept_bank::READ_ME, &read_me(machine, &record)?)?;
     // Last: with it a later run knows that the rest is written.
@@ -697,24 +738,35 @@ fn put_back(machine: &Machine, settings: &Path) -> String {
     format!("{word} {kept} {}", quote(settings))
 }
 
+const INSTALLER: &str = if cfg!(windows) {
+    "install.ps1"
+} else {
+    "install.sh"
+};
+
+/// The line that runs an installer, in the shell that ran this command.
+fn run_it(installer: &Path) -> String {
+    let quoted = crate::cli::update::seams::quote(&installer.display().to_string());
+    if cfg!(windows) {
+        format!("& {quoted}")
+    } else {
+        quoted
+    }
+}
+
 /// How to open the bank again where its checkout still is.
 fn way_back(machine: &Machine, record: &Record) -> String {
     if let Some(start) = &record.start {
         return format!("To use it again, run:\n  {start}\n");
     }
-    let installer = if cfg!(windows) {
-        "install.ps1"
-    } else {
-        "install.sh"
-    };
     let Some(checkout) = record
         .checkout
         .as_ref()
-        .filter(|checkout| checkout.join("ops").join(installer).is_file())
+        .filter(|checkout| checkout.join("ops").join(INSTALLER).is_file())
     else {
         return String::new();
     };
-    let run = checkout.join("ops").join(installer).display().to_string();
+    let run = run_it(&checkout.join("ops").join(INSTALLER));
     let settings = checkout.join("ops").join(".env");
     let run = if settings.is_file() {
         run
@@ -740,7 +792,6 @@ fn way_back(machine: &Machine, record: &Record) -> String {
 }
 
 fn read_me(machine: &Machine, record: &Record) -> Result<String, String> {
-    let folder = folder(machine).display().to_string();
     let volume = |name: &Option<String>, what: &str| {
         name.as_ref()
             .map(|name| format!("  {name}  {what}\n"))
@@ -781,24 +832,22 @@ fn read_me(machine: &Machine, record: &Record) -> Result<String, String> {
             ),
         )
     };
-    let (copy, install) = if cfg!(windows) {
-        (
-            format!("copy \"{folder}\\ops.env\" Pseudolife-MCP\\ops\\.env"),
-            "Pseudolife-MCP\\ops\\install.ps1",
-        )
+    // Nothing but the images from here starts a bank that was built here.
+    let cloned = if record.start.is_some() {
+        String::new()
     } else {
-        (
-            format!("cp '{folder}/ops.env' Pseudolife-MCP/ops/.env"),
-            "Pseudolife-MCP/ops/install.sh",
+        let ops = Path::new("Pseudolife-MCP").join("ops");
+        format!(
+            "If the folder that you installed from is gone:\n  git clone {REPOSITORY}\n  {}\n  {}\n\n",
+            put_back(machine, &ops.join(".env")),
+            run_it(&ops.join(INSTALLER))
         )
     };
     Ok(format!(
         "Your Pseudolife memory is still on this computer, in Docker volumes:\n\n{}{}\n{version}\
          The file ops.env in this folder holds the password of the bank. Only you\n\
          can read it. Keep it for as long as you keep the memory.\n{checked}\n\
-         TO USE THE MEMORY AGAIN\n\n{}\
-         If the folder that you installed from is gone:\n  \
-         git clone {REPOSITORY}\n  {copy}\n  {install}\n\n\
+         TO USE THE MEMORY AGAIN\n\n{}{cloned}\
          TO DELETE THE MEMORY FOR GOOD\n\n{first}  docker volume rm {}\n\n\
          Then delete this folder. Backups are files of their own, in\n{}.\n\n{prune}",
         volume(&record.bank, "the memories"),
@@ -878,15 +927,13 @@ fn networks(going: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
     Ok((ours, used))
 }
 
-/// What the bank's accepted release runs, when no server has that image: an
-/// update's tag to go back to, for example.
-fn only_here(machine: &Machine) -> Option<String> {
-    let image = [
-        engine::release_accepted(),
-        folder(machine).join(kept_bank::ENGINE),
-    ]
-    .iter()
-    .find_map(|file| service(file))?["image"]
+/// What the bank's server runs, when no server has that image: an update's tag
+/// to go back to, for example. An earlier run noted it, if its container is
+/// gone.
+fn only_here(machine: &Machine, containers: &[Value]) -> Option<String> {
+    let image = selection_of(containers)
+        .map(|mut all| all["services"]["pseudolife-daemon"].take())
+        .or_else(|| service(&folder(machine).join(kept_bank::ENGINE)))?["image"]
         .as_str()?
         .to_owned();
     let released = image
@@ -1168,30 +1215,38 @@ fn look<'a>(machine: &'a Machine, plan: &mut Plan<'a>, running: &[String]) -> Re
         let is_noted = noted.is_some();
         let mut now = completed(now, noted);
         let stuck = if lost(&now, &found) {
-            Some(
-                "the container of its PostgreSQL or the one of its server is gone, so nothing says which Docker volume holds what. Start the bank with its installer, then run this again",
-            )
+            Some(format!(
+                "the container of its PostgreSQL or the one of its server is not there, because its install did not finish or something removed it, so nothing says which Docker volume holds what. {}, then run this again",
+                match found
+                    .iter()
+                    .filter(|it| built_here(std::slice::from_ref(it)))
+                    .find_map(start)
+                {
+                    Some(start) => format!("Start the whole bank with: {start}"),
+                    None => "Run its installer again, which finishes it".into(),
+                }
+            ))
         } else if built_here(&found) && now.start.is_none() {
-            Some(
-                "it runs images that were built on this computer, and a file that starts them is gone. Run pseudolife-mcp update --checkout with the folder that it was built in, then run this again",
-            )
-        } else if !accepted(&found) {
-            Some(
-                "its server is not the release that was accepted last, as after an update that failed. Run pseudolife-mcp update, then run this again",
-            )
-        } else {
+            Some("it runs images that were built on this computer, and a file that starts them is gone. Run pseudolife-mcp update --checkout with the folder that it was built in, then run this again".into())
+        } else if now.start.is_some() {
             None
+        } else if taking_over(machine) {
+            Some("an update stopped while the new server took over the data of the old one. Run pseudolife-mcp update, which goes on with it, then run this again".into())
+        } else if found.iter().any(holds_the_settings) && selection_of(&found).is_none() {
+            Some("its server is not a release of the Rust server, and the installer starts no other. Run pseudolife-mcp update, which moves the bank to one, then run this again".into())
+        } else {
+            other_libraries(&found)
         };
         // Before anything goes, also for --dry-run.
         let unsure = match stuck {
-            Some(why) => Some(why.to_owned()),
+            Some(why) => Some(why),
             None => opens(&now, &found, is_noted)
                 .err()
                 .map(|why| format!("{why}. Once that is solved, run this again")),
         };
         if let Some(why) = unsure {
             plan.refuse(format!(
-                "nothing could open the memory bank again: {why}. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only"
+                "the memory bank could not be opened again safely: {why}. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only"
             ));
             name_memory(plan, &now)?;
             return Ok(false);
@@ -1299,7 +1354,7 @@ fn look<'a>(machine: &'a Machine, plan: &mut Plan<'a>, running: &[String]) -> Re
             );
         }
     }
-    let needed = only_here(machine);
+    let needed = only_here(machine, &found);
     let going = images(&record, needed.as_deref(), &users)?;
     if !going.is_empty() {
         let (record, needed) = (record.clone(), needed.clone());
@@ -1437,3 +1492,6 @@ fn unsure(name: &str) -> String {
 #[cfg(test)]
 #[path = "stack_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "way_back_tests.rs"]
+mod way_back_tests;

@@ -14,6 +14,7 @@ fn what_holds_memory_and_what_nobody_knows_stays() {
     for name in [
         "compose",
         "update-engine",
+        "extractor-move",
         "backup-job.json",
         "backup-job.lock",
         "keep-volumes.off",

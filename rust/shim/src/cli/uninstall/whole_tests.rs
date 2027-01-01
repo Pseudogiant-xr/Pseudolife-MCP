@@ -1499,6 +1499,10 @@ fn keeper(volumes: &[&str]) -> String {
     serde_json::json!({"Image": "pseudolife-pg:18", "Mounts": mounts}).to_string()
 }
 
+/// The image of the local extractor, as Compose names it.
+#[cfg(unix)]
+const EXTRACTOR: &str = "ghcr.io/ggml-org/llama.cpp:server-b1@sha256:ab";
+
 /// The containers of the bank.
 #[cfg(unix)]
 const BANK: [&str; 3] = [
@@ -1601,7 +1605,7 @@ impl Home {
             ENGINE,
         );
         let ops = home.path("checkout/ops");
-        let container = |name: &str, image: &str, mounts: &[(&str, &str)], env: &str| {
+        let container = |name: &str, image: &str, mounts: &[(&str, &str)], env: &[&str]| {
             let mounts: Vec<_> = mounts
                 .iter()
                 .map(|(name, at)| serde_json::json!({"Type": "volume", "Name": name, "Destination": at}))
@@ -1613,7 +1617,7 @@ impl Home {
                 "State": {"Running": true, "StartedAt": "2026-12-31T00:00:00Z"},
                 "Mounts": mounts,
                 "HostConfig": {"PortBindings": {"8765/tcp": [{"HostPort": "8765"}]}},
-                "Config": {"Image": image, "Env": [env], "Labels": {
+                "Config": {"Image": image, "Env": env, "Labels": {
                     "com.docker.compose.project": "pseudolife-mcp",
                     "com.docker.compose.project.config_files": format!("{0}/docker-compose.yml,{0}/docker-compose.ghcr.yml", ops.display()),
                     "com.docker.compose.project.working_dir": ops,
@@ -1624,11 +1628,12 @@ impl Home {
             // As in Compose: only the server has the marks of its release.
             if name == "pseudolife-mcp-daemon" {
                 made["Config"]["Labels"]["org.pseudolife.activation"] = "a1".into();
+                made["Config"]["Labels"]["org.pseudolife.engine"] = "rust".into();
                 made["Config"]["Labels"]["org.pseudolife.release"] = "0.34.0".into();
             }
             home.write(&format!("stand-in/things/c/{name}"), &made.to_string());
             home.write(
-                &format!("stand-in/things/i/{image}"),
+                &format!("stand-in/things/i/{}", image.replace('/', "+")),
                 &format!("id-{image}\n"),
             );
         };
@@ -1636,7 +1641,10 @@ impl Home {
             "pseudolife-mcp-postgres",
             "pseudolife-pg:18",
             &[("my-bank", "/var/lib/postgresql")],
-            "POSTGRES_PASSWORD=an earlier one",
+            &[
+                "POSTGRES_PASSWORD=an earlier one",
+                "PG_VERSION=18.7-1.pgdg12+2",
+            ],
         );
         container(
             "pseudolife-mcp-daemon",
@@ -1645,16 +1653,18 @@ impl Home {
                 ("my-state", "/data"),
                 ("pseudolife-mcp_pseudolife_rust_models", "/models"),
             ],
-            "PSEUDOLIFE_MCP_DATABASE_URL=postgresql://pseudolife:p%20w@pseudolife-pg:5432/pseudolife_memory",
+            &[
+                "PSEUDOLIFE_MCP_DATABASE_URL=postgresql://pseudolife:p%20w@pseudolife-pg:5432/pseudolife_memory",
+            ],
         );
         container(
             "pseudolife-mcp-extractor",
-            "pseudolife-extractor:0.34.0",
+            EXTRACTOR,
             &[(
                 "pseudolife-mcp_pseudolife_extractor_model",
                 "/extractor-model",
             )],
-            "",
+            &[],
         );
         let scope = crate::cli::update::rollback_scope("pseudolife-mcp", "my-state");
         let other = crate::cli::update::rollback_scope("pseudolife-mcp", "another");
@@ -1710,6 +1720,18 @@ impl Home {
             change(&mut made);
             self.write(&file, &made.to_string());
         }
+    }
+
+    /// The bank runs a server that `update --checkout` built.
+    fn built_here(&self) {
+        for file in ["docker-compose.yml", "docker-compose.ghcr.yml"] {
+            self.write(&format!("checkout/ops/{file}"), "");
+        }
+        self.containers(&BANK[..1], |made| {
+            let labels = made["Config"]["Labels"].as_object_mut().unwrap();
+            labels.remove("org.pseudolife.release");
+            labels.insert("org.pseudolife.checkout".into(), "abc".into());
+        });
     }
 
     fn things(&self, kind: &str) -> Vec<String> {
@@ -1873,7 +1895,9 @@ fn the_installer_opens_a_bank_again_that_an_uninstall_kept() {
     );
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 0, "{text}");
-    assert_eq!(home.read(".pseudolife-mcp/kept-bank/engine.json"), ENGINE);
+    let engine = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    let kept = ".pseudolife-mcp/kept-bank/engine.json";
+    assert_eq!(engine(&home.read(kept)), engine(ENGINE));
     assert_eq!(detected(&home), "rust");
     // The models went, and a server that fetches them at its first start is
     // not ready in the time that the installer gives it.
@@ -1998,59 +2022,157 @@ fn a_bank_whose_volume_nobody_can_name_stays() {
     assert_eq!(home.things("v").len(), 7, "{text}");
 }
 
-/// Changes nothing and says why, and that only the apps' part can go.
+/// Everything in the stand-in for Docker.
 #[cfg(unix)]
-fn refuses_a_bank_that_nothing_could_open_again(home: &Home, why: &str) {
-    let docker = || ["c", "h", "n", "i", "v", "t", "k"].map(|kind| home.things(kind));
-    let before = (docker(), home.files());
+fn in_docker(home: &Home) -> [Vec<String>; 7] {
+    ["c", "h", "n", "i", "v", "t", "k"].map(|kind| home.things(kind))
+}
+
+/// Changes nothing and says why.
+#[cfg(unix)]
+fn refuses_what_is_in_docker(home: &Home, why: &str) {
+    let before = (in_docker(home), home.files());
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 2, "{why}: {text}");
     for named in [why, "uninstall --clients-only"] {
         assert!(text.contains(named), "{named}: {text}");
     }
-    assert!(before == (docker(), home.files()), "{why}: {text}");
+    assert!(before == (in_docker(home), home.files()), "{why}: {text}");
+}
+
+/// The same, and only the apps' part can go.
+#[cfg(unix)]
+fn refuses_a_bank_that_nothing_could_open_again(home: &Home, why: &str) {
+    refuses_what_is_in_docker(home, why);
+    let before = in_docker(home);
     let (code, text) = home.run(&["--yes", "--clients-only"]);
     assert_eq!(code, 0, "{why}: {text}");
-    assert_eq!(docker(), before.0, "{why}");
+    assert_eq!(in_docker(home), before, "{why}");
     assert!(!home.layout().launcher.exists(), "{why}");
 }
 
-/// The installer starts a bank only with the release that was accepted last,
-/// and the program that repairs the others goes with an uninstall.
+/// An install or an update stopped after it had started its server, so the
+/// record of what was accepted is not there or says another release. The
+/// installer finishes the first, and `update` refuses it. The way back is the
+/// release that the server runs.
 #[cfg(unix)]
 #[test]
-fn a_bank_whose_server_was_never_accepted_stays() {
+fn a_bank_whose_server_was_not_accepted_yet_can_go_and_come_back() {
     const ACCEPTED: &str = ".pseudolife-mcp/update-engine/docker-compose.release-accepted.json";
-    // An update failed after it had started its server.
-    for (label, other) in [("activation", "a2"), ("release", "0.35.0")] {
+    for recorded in [true, false] {
+        let home = Home::with_a_bank();
+        home.containers(&BANK[..1], |made| {
+            made["Config"]["Image"] = "pseudolife-daemon:0.35.0".into();
+            made["Config"]["Labels"]["org.pseudolife.activation"] = "a2".into();
+            made["Config"]["Labels"]["org.pseudolife.release"] = "0.35.0".into();
+        });
+        if !recorded {
+            std::fs::remove_file(home.path(ACCEPTED)).unwrap();
+        }
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{text}");
+        assert!(home.things("c").is_empty(), "{text}");
+        assert_eq!(home.things("v").len(), 5, "{text}");
+        let kept = home.read(".pseudolife-mcp/kept-bank/engine.json");
+        let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        let service = &kept["services"]["pseudolife-daemon"];
+        assert_eq!(service["image"], "pseudolife-daemon:0.35.0");
+        assert_eq!(service["labels"]["org.pseudolife.release"], "0.35.0");
+        let checkout = home.path("checkout").display().to_string();
+        let prepare = |home: &Home| {
+            let mut words = vec!["installer", "engine", "prepare", "--engine", "rust"];
+            words.extend(["--repo", &checkout]);
+            let (code, text) = home.run(&words);
+            assert_eq!(code, 0, "{text}");
+            home.read(".pseudolife-mcp/update-engine/docker-compose.engine-installer.yml")
+        };
+        // A record from before the uninstall stays in a folder of the user's.
+        home.write(ACCEPTED, ENGINE);
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let mut options = std::fs::File::options();
+        let file = options.write(true).open(home.path(ACCEPTED)).unwrap();
+        file.set_modified(old).unwrap();
+        assert!(prepare(&home).contains("pseudolife-daemon:0.35.0"));
+        // One of another bank that was set up since counts.
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        assert!(prepare(&home).contains("pseudolife-daemon:0.34.0"));
+    }
+}
+
+/// The installer starts a bank only with a release of the Rust server, and
+/// the program that moves the others to one goes with an uninstall.
+#[cfg(unix)]
+#[test]
+fn a_bank_whose_server_the_installer_cannot_start_stays() {
+    for (label, other) in [("release", ""), ("engine", ""), ("engine", "python")] {
         let home = Home::with_a_bank();
         home.containers(&BANK[..1], |made| {
             made["Config"]["Labels"][format!("org.pseudolife.{label}")] = other.into();
         });
-        refuses_a_bank_that_nothing_could_open_again(&home, "Run pseudolife-mcp update,");
+        refuses_a_bank_that_nothing_could_open_again(&home, "not a release of the Rust server");
     }
+    // Only an update can finish what it began there.
     let home = Home::with_a_bank();
-    std::fs::remove_file(home.path(ACCEPTED)).unwrap();
-    refuses_a_bank_that_nothing_could_open_again(&home, "Run pseudolife-mcp update,");
+    home.write(".pseudolife-mcp/update-engine/pending-import", "a");
+    refuses_a_bank_that_nothing_could_open_again(&home, "Run pseudolife-mcp update, which goes on");
     // It was built here, and a file that it was started with is gone.
     let home = Home::with_a_bank();
-    home.containers(&BANK[..1], |made| {
-        let labels = made["Config"]["Labels"].as_object_mut().unwrap();
-        labels.remove("org.pseudolife.release");
-        labels.insert("org.pseudolife.checkout".into(), "abc".into());
-        let files = labels["com.docker.compose.project.config_files"]
-            .as_str()
-            .unwrap();
-        let files = format!(
-            "{files},{}",
-            home.path("checkout/ops/docker-compose.gone.yml").display()
-        );
-        labels.insert(
-            "com.docker.compose.project.config_files".into(),
-            files.into(),
-        );
-    });
+    home.built_here();
+    let gone = home.path("checkout/ops/docker-compose.ghcr.yml");
+    std::fs::remove_file(gone).unwrap();
     refuses_a_bank_that_nothing_could_open_again(&home, "Run pseudolife-mcp update --checkout");
+}
+
+/// Images from this computer start it again, and no release: neither the
+/// installer nor the README may say anything else.
+#[cfg(unix)]
+#[test]
+fn a_bank_that_was_built_here_leaves_no_note_of_a_release() {
+    let home = Home::with_a_bank();
+    home.built_here();
+    // From an earlier uninstall, when it ran a release.
+    home.write(".pseudolife-mcp/kept-bank/engine.json", ENGINE);
+    let postgres = "stand-in/things/c/pseudolife-mcp-postgres";
+    let was = home.read(postgres);
+    std::fs::remove_file(home.path(postgres)).unwrap();
+    refuses_what_is_in_docker(&home, "Start the whole bank with: docker compose -p");
+    home.write(postgres, &was);
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(home.things("c").is_empty(), "{text}");
+    assert!(!home.path(".pseudolife-mcp/kept-bank/engine.json").exists());
+    let read_me = home.read(".pseudolife-mcp/kept-bank/README.txt");
+    assert!(
+        read_me.contains("  docker compose -p pseudolife-mcp -f "),
+        "{read_me}"
+    );
+    assert!(!read_me.contains("install.sh") && !read_me.contains("git clone"));
+}
+
+/// The text indexes of a bank fit the libraries that PostgreSQL made them
+/// with. `update` leaves a bank on others as it is, and the installer would
+/// open it with ours once its container is gone.
+#[cfg(unix)]
+#[test]
+fn a_bank_on_other_postgresql_libraries_stays() {
+    for running in [true, false] {
+        let home = Home::with_a_bank();
+        home.containers(&BANK, |made| made["State"]["Running"] = running.into());
+        home.containers(&BANK[2..], |made| {
+            made["Config"]["Env"] = serde_json::json!(["PG_VERSION=18.1-1.pgdg13+2"]);
+        });
+        refuses_a_bank_that_nothing_could_open_again(&home, "on Debian 13,");
+    }
+    // Nobody can tell, and the output says so.
+    for unread in [
+        serde_json::json!([]),
+        serde_json::json!(["PG_VERSION=18.1"]),
+    ] {
+        let home = Home::with_a_bank();
+        home.containers(&BANK[2..], |made| made["Config"]["Env"] = unread.clone());
+        refuses_a_bank_that_nothing_could_open_again(&home, "could not be read");
+    }
 }
 
 /// A Compose file of the user's own beside ours can choose an image, or build
@@ -2069,7 +2191,7 @@ fn an_image_of_the_users_own_stays() {
         });
         home
     };
-    let built = ["pseudolife-daemon:0.34.0", "pseudolife-extractor:0.34.0"];
+    let built = ["pseudolife-daemon:0.34.0", EXTRACTOR];
     for (text, stays) in [
         (
             "# pseudolife-mcp install: managed override\nservices: {}\n",
@@ -2083,7 +2205,7 @@ fn an_image_of_the_users_own_stays() {
         assert_eq!((home.things("c").len(), home.things("v").len()), (0, 5));
         for image in built {
             assert_eq!(
-                home.things("i").contains(&image.into()),
+                home.things("i").contains(&image.replace('/', "+")),
                 stays,
                 "{text}: {said}"
             );
@@ -2094,13 +2216,10 @@ fn an_image_of_the_users_own_stays() {
     let home = Home::with_a_bank();
     home.change(
         "stand-in/things/c/pseudolife-mcp-extractor",
-        "\"Image\":\"pseudolife-extractor:0.34.0\"",
+        &format!("\"Image\":\"{EXTRACTOR}\""),
         "\"Image\":\"mine:1\"",
     );
-    home.write(
-        "stand-in/things/i/mine:1",
-        "id-pseudolife-extractor:0.34.0\n",
-    );
+    home.write("stand-in/things/i/mine:1", &format!("id-{EXTRACTOR}\n"));
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 0, "{text}");
     assert!(home.things("i").contains(&"mine:1".into()), "{text}");
@@ -2202,16 +2321,13 @@ fn an_image_that_no_server_has_stays_for_the_way_back() {
     let home = Home::with_a_bank();
     let scope = crate::cli::update::rollback_scope("pseudolife-mcp", "my-state");
     let image = format!("pseudolife-daemon:0.33.0-pre-update-pl-{scope}-20261201-101112");
-    let accepted = ".pseudolife-mcp/update-engine/docker-compose.release-accepted.json";
-    home.change(accepted, "pseudolife-daemon:0.34.0", &image);
+    home.containers(&BANK[..1], |made| {
+        made["Config"]["Image"] = image.as_str().into();
+    });
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 0, "{text}");
     assert!(home.things("i").contains(&image), "{text}");
-    assert!(
-        !home
-            .things("i")
-            .contains(&"pseudolife-daemon:0.34.0".into())
-    );
+    assert!(!home.things("i").contains(&"pseudolife-pg:18".into()));
     assert!(
         text.contains(&format!("the image {image} (the bank needs it")),
         "{text}"
@@ -2362,7 +2478,7 @@ fn a_checkout_from_before_is_brought_to_this_version_first() {
         let first = format!("checkout v{ours}\n");
         assert_eq!(text.contains(&first), older, "{version}: {text}");
         assert!(
-            text.contains("checkout/ops/install.sh\n"),
+            text.contains("checkout/ops/install.sh'\n"),
             "{version}: {text}"
         );
     }

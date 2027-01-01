@@ -118,7 +118,7 @@ fn item(name: &str) -> Item {
         | "unattended-attended-releases"
         | "extractor-shims.env" => Item::Working,
         "backups" | "documents" | "moves" | "embedded_pg" | "ownership-repair" => Item::Bank,
-        "update-engine" | "compose" => Item::Stack,
+        "update-engine" | "compose" | "extractor-move" => Item::Stack,
         // Whether the bank has its daily backup and its volumes are kept.
         _ if name.starts_with("backup-job.") || name.starts_with("keep-volumes.") => Item::Stack,
         // Whose the backups in `backups` are.

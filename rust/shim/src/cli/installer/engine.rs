@@ -187,21 +187,32 @@ fn recorded() -> Option<Value> {
     selection(&release_accepted()).ok().flatten()
 }
 
-/// The same, or the copy that `uninstall` kept beside the notes about the
-/// bank's volumes: as long as the bank is there, it is opened again with the
-/// release that it last ran.
-fn selected_before() -> Option<Value> {
-    recorded().or_else(|| {
-        let kept = selection(&kept_bank::engine()).ok().flatten()?;
-        let volume = kept_bank::volume()?;
-        let there = docker(&["volume", "inspect", &volume], true, 60).ok()?;
-        (there.code == 0).then_some(kept)
-    })
+/// The release that `uninstall` noted beside the notes about the bank's
+/// volumes: as long as the bank is there, it is opened again with that one.
+fn kept_selection() -> Option<Value> {
+    let kept = selection(&kept_bank::engine()).ok().flatten()?;
+    let volume = kept_bank::volume()?;
+    let there = docker(&["volume", "inspect", &volume], true, 60).ok()?;
+    (there.code == 0).then_some(kept)
+}
+
+/// The later one of the two, with its file. Both can be there: an uninstall
+/// leaves the accepted selection in a data folder of the user's own, and
+/// another bank can have been set up since.
+fn selected_before() -> Option<(Value, PathBuf)> {
+    let live = recorded().map(|live| (live, release_accepted()));
+    let kept = kept_selection().map(|kept| (kept, kept_bank::engine()));
+    [live, kept]
+        .into_iter()
+        .flatten()
+        .max_by_key(|(_, file)| mtime_ns(file))
 }
 
 /// The accepted release selection matching the running container.
 fn accepted(found: &Map<String, Value>) -> Option<Value> {
-    matching(found, selected_before()?)
+    recorded()
+        .and_then(|live| matching(found, live))
+        .or_else(|| matching(found, kept_selection()?))
 }
 
 fn matching(found: &Map<String, Value>, selected: Value) -> Option<Value> {
@@ -218,11 +229,15 @@ fn matching(found: &Map<String, Value>, selected: Value) -> Option<Value> {
 
 /// The accepted release-mode Rust selection, read without a container.
 fn accepted_release() -> Option<Value> {
-    selected_before().filter(|selected| {
-        selected["labels"][ENGINE_LABEL] == "rust"
-            && truthy(&selected["labels"][RELEASE_LABEL])
-            && truthy(&selected["image"])
-    })
+    selected_before()
+        .map(|(selected, _)| selected)
+        .filter(starts_a_release)
+}
+
+fn starts_a_release(selected: &Value) -> bool {
+    selected["labels"][ENGINE_LABEL] == "rust"
+        && truthy(&selected["labels"][RELEASE_LABEL])
+        && truthy(&selected["image"])
 }
 
 fn mtime_ns(path: &Path) -> Option<i128> {
@@ -237,21 +252,18 @@ fn detect(repo: Option<&Path>) -> Result<&'static str> {
     let Some(found) = labels()? else {
         // `docker compose down` removes the container, not the selection. A
         // checkout-mode selection made after it supersedes it.
-        let release = accepted_release();
-        // A release-mode switch back to Python leaves a python record: it counts too.
-        let record = recorded();
-        let source = if record.is_some() {
-            Some(release_accepted())
-        } else {
-            release.is_some().then(kept_bank::engine)
-        };
-        let mut newest = source.and_then(|file| mtime_ns(&file)).unwrap_or(-1);
-        let mut choice = if release.is_some() {
-            "rust"
-        } else if record.is_some() {
-            "python"
-        } else {
-            "none"
+        let (mut newest, mut choice) = match selected_before() {
+            None => (-1, "none"),
+            Some((selected, file)) => (
+                mtime_ns(&file).unwrap_or(-1),
+                if starts_a_release(&selected) {
+                    "rust"
+                } else {
+                    // A release-mode switch back to Python leaves a python
+                    // record: it counts too.
+                    "python"
+                },
+            ),
         };
         for (name, engine) in [(PYTHON_ACCEPTED, "python"), (SELECTION, "rust-checkout")] {
             if let Some(path) = repo.map(|r| r.join(name))

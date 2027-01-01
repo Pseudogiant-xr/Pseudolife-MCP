@@ -35,6 +35,7 @@ fn only_the_downloaded_models_are_composes_own_volumes() {
         include_str!("../../../../../ops/docker-compose.rust-daemon.yml"),
         include_str!("../../../../../ops/docker-compose.rust-ghcr.yml"),
         include_str!("../../../../../ops/docker-compose.stack.yml"),
+        include_str!("../../../../../ops/docker-compose.stack-extractor.yml"),
     ];
     let mut own = BTreeSet::new();
     let mut external = BTreeSet::new();
@@ -45,9 +46,7 @@ fn only_the_downloaded_models_are_composes_own_volumes() {
             own.insert(name);
         }
     }
-    assert!(own.contains(MODELS[0]), "{own:?}");
-    let known = BTreeSet::from(MODELS.map(str::to_owned));
-    assert!(own.is_subset(&known), "{own:?}");
+    assert_eq!(own, BTreeSet::from(MODELS.map(str::to_owned)));
     assert!(
         external.contains("pseudolife_pgdata") && external.contains("pseudolife_data"),
         "{external:?}"
@@ -101,6 +100,35 @@ fn the_files_of_an_older_updater_are_ours() {
     assert!(!ours(
         "/stacks/compose/0.27.0-0123456789ab/docker-compose.yml"
     ));
+}
+
+/// A bank opens only on the libraries that its text indexes were made with.
+#[test]
+fn only_a_postgresql_like_ours_is_opened_by_the_installer() {
+    let identity = include_str!("../../../../../ops/pg-image-identity.json");
+    let facts = &serde_json::from_str::<Value>(identity).unwrap()["facts"];
+    assert_eq!(facts["os"], "debian");
+    assert_eq!(facts["pg_major"], RELEASED.0);
+    assert_eq!(facts["os_version"], RELEASED.1);
+    let said = |version: &str| {
+        let mounts = json!([{"Type": "volume", "Name": "b", "Destination": "/var/lib/postgresql"}]);
+        let env = [format!("PG_VERSION={version}")];
+        other_libraries(&[json!({"Mounts": mounts, "Config": {"Env": env}})])
+    };
+    for ours in ["18.7-1.pgdg12+2", "18.0-1.pgdg120+1", "18~rc1-1.pgdg12+1"] {
+        assert_eq!(said(ours), None, "{ours}");
+    }
+    for (other, why) in [
+        ("18.7-1.pgdg13+5", "version 18 on Debian 13,"),
+        ("18.0-1.pgdg130+1", "version 18 on Debian 13,"),
+        ("17.6-1.pgdg12+1", "version 17 on Debian 12,"),
+        ("18.7", "could not be read"),
+        ("", "could not be read"),
+    ] {
+        assert!(said(other).unwrap().contains(why), "{other}");
+    }
+    // A database at another place has no container here.
+    assert_eq!(other_libraries(&[json!({"Mounts": []})]), None);
 }
 
 #[test]
