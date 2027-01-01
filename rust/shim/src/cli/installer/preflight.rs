@@ -873,7 +873,7 @@ fn check_resources(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<Vec<
 }
 
 /// Check both ports even if one needs time. A listener on either wins.
-fn waiting_port(host: &dyn Host, containers: &[Value]) -> Result<Option<u16>> {
+fn waiting_port(host: &dyn Host, containers: &[Value], deadline: Instant) -> Result<Option<u16>> {
     let mut waiting = None;
     for port in [8765u16, 5433] {
         let text = port.to_string();
@@ -882,6 +882,16 @@ fn waiting_port(host: &dyn Host, containers: &[Value]) -> Result<Option<u16>> {
         });
         if bound_by_us {
             continue;
+        }
+        // A refused connect can take seconds on Windows. Check the
+        // deadline between ports as well as between rounds.
+        if host.now() >= deadline {
+            if waiting.is_some() {
+                break;
+            }
+            return refuse(format!(
+                "Timed out before checking port {port}. Rerun in about a minute. Nothing changed."
+            ));
         }
         match host.port_use(port) {
             PortUse::Free => {}
@@ -901,7 +911,7 @@ fn waiting_port(host: &dyn Host, containers: &[Value]) -> Result<Option<u16>> {
 pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()> {
     let mut containers = check_resources(host, repo, env_file)?;
     let deadline = host.now() + Duration::from_secs(65);
-    let mut waiting = waiting_port(host, &containers)?;
+    let mut waiting = waiting_port(host, &containers, deadline)?;
     let Some(first) = waiting else {
         return Ok(());
     };
@@ -910,19 +920,23 @@ pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()>
     ));
     while let Some(port) = waiting {
         let remaining = deadline.saturating_duration_since(host.now());
-        if remaining.is_zero() {
+        if !remaining.is_zero() {
+            host.sleep(remaining.min(Duration::from_secs(2)));
+        }
+        if host.now() >= deadline {
             return refuse(format!(
                 "Port {port} cannot be bound yet, and no service answered on it. Rerun in about a minute. Nothing changed."
             ));
         }
-        host.sleep(remaining.min(Duration::from_secs(2)));
-        waiting = waiting_port(host, &containers)?;
-        if waiting.is_none() {
-            // Another install could have started during the wait. Refresh
-            // ownership before accepting the ports against that snapshot.
-            containers = check_resources(host, repo, env_file)?;
-            waiting = waiting_port(host, &containers)?;
-        }
+        // The old snapshot is good enough to keep waiting, but never
+        // to accept a port or blame a listener. Our stack may have restarted.
+        waiting = match waiting_port(host, &containers, deadline) {
+            Ok(Some(pending)) => Some(pending),
+            Ok(None) | Err(_) => {
+                containers = check_resources(host, repo, env_file)?;
+                waiting_port(host, &containers, deadline)?
+            }
+        };
     }
     Ok(())
 }

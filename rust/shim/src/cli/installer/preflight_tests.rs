@@ -25,6 +25,8 @@ struct Fake {
     start: Instant,
     elapsed: Cell<Duration>,
     changes: BTreeMap<u16, (Duration, PortUse)>,
+    probe_time: Duration,
+    stack_starts: bool,
     /// A checked port answered by the real host on another port (the tests
     /// cannot use the real 8765 and 5433).
     real: BTreeMap<u16, u16>,
@@ -51,6 +53,8 @@ impl Fake {
             start: Instant::now(),
             elapsed: Cell::default(),
             changes: BTreeMap::new(),
+            probe_time: Duration::ZERO,
+            stack_starts: false,
             real: BTreeMap::new(),
             env: BTreeMap::new(),
             calls: RefCell::new(vec![]),
@@ -154,6 +158,7 @@ impl Host for Fake {
             return refuse(failure.unwrap_or(DOCKER_UNSAFE));
         }
         Ok(match args {
+            ["ps", "-a", ..] if self.stack_starts && self.elapsed.get().is_zero() => String::new(),
             ["ps", "-a", ..] => self
                 .containers
                 .iter()
@@ -196,6 +201,10 @@ impl Host for Fake {
         assert!(self.elapsed.get() <= Duration::from_secs(65));
     }
     fn port_use(&self, port: u16) -> PortUse {
+        if !self.probe_time.is_zero() {
+            assert!(self.elapsed.get() < Duration::from_secs(65), "late probe");
+            self.elapsed.set(self.elapsed.get() + self.probe_time);
+        }
         if let Some(&(after, usage)) = self.changes.get(&port)
             && self.elapsed.get() >= after
         {
@@ -1080,6 +1089,31 @@ fn a_listener_on_either_port_ends_the_wait_immediately() {
             assert_eq!(fake.warnings.borrow().len(), usize::from(delay != 0));
         }
     }
+}
+
+#[test]
+fn a_probe_can_finish_after_the_deadline_but_no_more_start() {
+    let mut fake = Fake::new();
+    fake.unbindable.extend([8765, 5433]);
+    // 8 seconds per round. The first probe at 64 s finishes at 67 s.
+    fake.probe_time = Duration::from_secs(3);
+    assert!(fake.refused().contains("Rerun in about a minute"));
+    assert_eq!(fake.elapsed.get(), Duration::from_secs(67));
+}
+
+#[test]
+fn a_stack_that_restarts_during_the_wait_can_reclaim_its_port() {
+    let mut fake = Fake::new();
+    fake.write_env(&format!(
+        "{BEGIN_LINE}\n{END_LINE}\nPOSTGRES_PASSWORD=fixture-password\n"
+    ));
+    fake.containers.push(ours("daemon"));
+    fake.stack_starts = true;
+    fake.unbindable.insert(8765);
+    fake.changes
+        .insert(8765, (Duration::from_secs(2), PortUse::Listener));
+    fake.check().unwrap();
+    assert_eq!(fake.elapsed.get(), Duration::from_secs(2));
 }
 
 #[test]
