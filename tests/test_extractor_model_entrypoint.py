@@ -171,6 +171,14 @@ def test_the_address_is_never_shown(world):
         world.server.content = content
         said += world.serve()[1:]
     said += world.run("fetch")[1:]
+    # What curl says about an address that it cannot use shows it.
+    plain = world.url
+    for address in (plain.replace("?", "?a[b]={1&"), plain.replace("127.0.0.1", "5ecre7.invalid")):
+        world.model.unlink(missing_ok=True)
+        world.url = address
+        said += world.run("fetch")[1:]
+    assert "(curl error " in said[-1], said
+    assert "5ecre7" not in "".join(said), said
     assert secret not in "".join(said), said
     assert all(secret.encode() not in path.read_bytes() for path in world.store.iterdir())
 
@@ -235,6 +243,18 @@ def test_copy_takes_the_model_out_of_an_older_image(world):
     code, out, err = world.serve()
     assert (code, out, err) == (0, world.served(), "")
     assert world.server.downloads == []
+
+
+def test_a_damaged_copy_is_thrown_away_and_named(world):
+    world.put(MODEL)
+    world.program("cp", 'head -c 1000 "$1" >"$2"')
+    code, out, err = world.run("copy")
+    assert (code, out, err) == (1, "", "extractor model: the copy is damaged and was thrown away\n")
+    assert world.part.read_bytes() == b"" and not world.model.exists()
+    # The download that follows is not refused for it.
+    world.own.unlink()
+    code, out, err = world.serve()
+    assert (code, out) == (0, world.served()), err
 
 
 def test_copy_leaves_another_model_and_says_which(world):

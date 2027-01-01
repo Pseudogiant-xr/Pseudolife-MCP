@@ -476,10 +476,12 @@ to 0.12.0 holds an earlier model; there the current one is downloaded. Nothing
 moves, and the run says why, when the disk has no room for a second copy
 (7.3 GB free), when the new sidecar does not answer (the old one is started
 again), or when the image holds any other model, such as one of your own. Where
-the build cache has two copies that look alike, one may be yours, so the run
-prints the commands that remove them and removes neither. A `build:` for
-`pseudolife-extractor` in your override file keeps working while the image it
-built is there; for a new install use the two lines above instead.
+the build cache has two copies that look alike, or one from before 0.27.0, it
+may be yours, so the run prints the commands that remove them and removes
+none. A `build:` for `pseudolife-extractor` in your override file keeps
+working while the image it built is there. To build a recipe of your own, give
+the image a name beside the `build:` (`image: my-extractor:1`); for another
+model use the two lines above instead.
 
 ## Extractor modes and dreamer models
 

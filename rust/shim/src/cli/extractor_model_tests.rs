@@ -22,6 +22,16 @@ struct Docker {
     version: &'static str,
     cache: Option<Value>,
     back: i32,
+    /// Docker calls that end with this text get no answer.
+    silent: Option<&'static str>,
+    /// Ctrl+C arrives during the call that contains this text.
+    cancel: Option<&'static str>,
+}
+
+thread_local!(static CANCELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+pub(super) fn cancelled() -> bool {
+    CANCELLED.get()
 }
 
 const CLAIMS: &str = r#"{"choices":[{"message":{"content":"{\"claims\":[{\"entity\":\"deploy target\",\"value\":\"prod-eu\"}]}"}}]}"#;
@@ -52,6 +62,8 @@ impl Docker {
             version: "29.1.0",
             cache: Some(json!([])),
             back: 0,
+            silent: None,
+            cancel: None,
         }
     }
     /// The step that the next run would find if this one ended now.
@@ -64,6 +76,15 @@ impl Docker {
         let keep = line.contains("docker-compose.keep-extractor.yml");
         let ok = |text: &str| (0, text.to_owned());
         let done = |code: i32| (code, String::new());
+        if self.cancel.is_some_and(|text| line.contains(text)) {
+            CANCELLED.set(true);
+        }
+        if CANCELLED.get() {
+            return done(130);
+        }
+        if self.silent.is_some_and(|text| line.ends_with(text)) {
+            return (1, "Cannot connect to the Docker daemon".into());
+        }
         match args[0].as_str() {
             "compose" if line.ends_with("config --format json") => ok(&self.config.to_string()),
             "compose" if line.ends_with("ps -a -q pseudolife-extractor") => {
@@ -127,6 +148,7 @@ fn run_in(docker: Docker, installer: bool, noted: &str) -> Ran {
     if !noted.is_empty() {
         write_atomic(&data.join("extractor-move"), noted.as_bytes()).unwrap();
     }
+    CANCELLED.set(false);
     let docker = Arc::new(Mutex::new(docker));
     let mut update = Update::new(Options {
         as_json: true,
@@ -387,6 +409,69 @@ fn a_repair_that_cannot_go_on_stays_noted() {
 }
 
 #[test]
+fn a_docker_that_does_not_answer_settles_nothing() {
+    let old_image = "{{.Id}} pseudolife-extractor:gemma4-e4b";
+    for (step, silent) in [
+        ("replacing", old_image),
+        ("clearing", old_image),
+        ("copying", old_image),
+        ("copying", "ps -a -q pseudolife-extractor"),
+        ("copying", "inspect c1"),
+    ] {
+        let mut docker = Docker::new();
+        docker.silent = Some(silent);
+        let ran = run_in(docker, false, step);
+        assert_eq!(ran.outcome, Ok(Outcome::Current), "{step} {silent}");
+        assert_eq!(ran.changes, [""; 0], "{step} {silent}");
+        assert_eq!(ran.noted, step, "{silent}");
+        assert!(ran.said.contains("Docker did not say"), "{}", ran.said);
+    }
+}
+
+#[test]
+fn an_extractor_whose_old_image_went_during_the_repair_is_started() {
+    let gone = || {
+        let mut docker = Docker::new();
+        (docker.old, docker.running) = (None, None);
+        docker
+    };
+    let ran = run_in(gone(), false, "replacing");
+    assert_eq!(ran.changes, [UP]);
+    assert_eq!(ran.noted, "");
+    let mut docker = gone();
+    docker.silent = Some(" up -d --no-deps --no-build pseudolife-extractor");
+    let ran = run_in(docker, false, "replacing");
+    assert_eq!(ran.outcome, Ok(Outcome::Kept));
+    assert_eq!(ran.noted, "replacing");
+}
+
+#[test]
+fn after_ctrl_c_the_next_run_goes_on_from_the_same_step() {
+    for (during, step) in [
+        (" copy", "copying"),
+        (" pull ", "copying"),
+        (" up -d ", "replacing"),
+        ("exec c1", "replacing"),
+        ("image rm", "clearing"),
+        ("system df", "clearing"),
+        ("builder prune", "clearing"),
+    ] {
+        let ran = updated(|d| {
+            d.cache = Some(json!([record("one", BUILD_STEPS[0], "5.34GB")]));
+            d.cancel = Some(during);
+        });
+        assert_eq!(ran.noted, step, "{during}");
+        assert!(!ran.said.contains("are gone"), "{during}: {}", ran.said);
+    }
+    // The rest of the clearing, once the old image has gone.
+    let mut docker = Docker::new();
+    docker.old = None;
+    docker.cache = Some(json!([record("one", BUILD_STEPS[0], "5.34GB")]));
+    docker.cancel = Some("builder prune");
+    assert_eq!(run_in(docker, false, "clearing").noted, "clearing");
+}
+
+#[test]
 fn nothing_is_replaced_that_the_next_run_could_not_repair() {
     let docker = Docker::new();
     let data = docker.data.clone();
@@ -456,6 +541,18 @@ fn a_users_build_stays_on_the_image_they_built() {
 }
 
 #[test]
+fn a_build_that_works_but_names_no_image_is_told_to_name_it() {
+    let ran = installed(|d| {
+        d.config["services"][SERVICE]["build"] =
+            json!({"dockerfile_inline": "FROM scratch", "context": "/x"});
+        d.old = None;
+    });
+    let refusal = ran.outcome.unwrap_err();
+    assert!(refusal.contains("image: my-extractor:1"), "{refusal}");
+    assert!(!refusal.contains("MODEL_URL"), "{refusal}");
+}
+
+#[test]
 fn an_image_that_the_user_builds_under_their_own_name_stays_in_use() {
     let folder = crate::cli::update::seams::temp_root().join(format!(
         "pseudolife-recipe-{}",
@@ -507,12 +604,11 @@ fn only_our_own_copies_leave_the_build_cache() {
         .replace(" && ", "     && ")
         .replace(" || ", "          || ");
     let other = "mount / from exec /bin/sh -c curl -fSL https://example.com/extractor.gguf -o /models/extractor.gguf";
+    // One download and one layer; the containerd store keeps them packed too.
     let ran = updated(|d| {
         d.cache = Some(json!([
             record("one", &folded, "5.34GB"),
-            record("packed-too", BUILD_STEPS[1], "10.67GB"),
-            record("oldest", BUILD_STEPS[2], "5.34GB"),
-            record("copied", BUILD_STEPS[3], "5.335GB"),
+            record("copied", BUILD_STEPS[3], "10.67GB"),
             // The user's own model, built with our file: the same text.
             record("lighter", BUILD_STEPS[0], "2.44GB"),
             record("theirs", other, "5.34GB"),
@@ -525,40 +621,36 @@ fn only_our_own_copies_leave_the_build_cache() {
         .filter(|c| c.starts_with("builder"))
         .collect();
     let by_id = |id: &str| format!("builder prune -af --filter id={id}");
-    assert_eq!(
-        pruned,
-        [
-            &by_id("one"),
-            &by_id("packed-too"),
-            &by_id("oldest"),
-            &by_id("copied")
-        ]
-    );
+    assert_eq!(pruned, [&by_id("one"), &by_id("copied")]);
     assert!(ran.said.contains("keeps 2.44GB"), "{}", ran.said);
     assert!(ran.said.contains("--filter id=lighter"), "{}", ran.said);
     assert!(!ran.said.contains("theirs"), "{}", ran.said);
 }
 
 #[test]
-fn of_two_copies_that_look_alike_none_is_removed() {
-    // One of them can be a model of the user's own, built with our file.
-    let ran = updated(|d| {
-        d.cache = Some(json!([
-            record("one", BUILD_STEPS[1], "5.34GB"),
-            record("another", BUILD_STEPS[1], "5.33GB"),
-            record("copied", BUILD_STEPS[3], "5.34GB"),
-        ]));
-    });
-    let pruned: Vec<_> = ran
-        .changes
-        .iter()
-        .filter(|c| c.starts_with("builder"))
-        .collect();
-    assert_eq!(pruned, ["builder prune -af --filter id=copied"]);
-    for id in ["one", "another"] {
-        assert!(ran.said.contains(&format!("--filter id={id}")));
+fn copies_that_may_be_the_users_are_named_and_left() {
+    // One of two can be a model of the user's own, built with our file, and
+    // so can a single one from before 0.27.0.
+    for steps in [&[1, 1, 3][..], &[0, 1], &[3, 3], &[2], &[2, 3], &[0, 2]] {
+        let ran = updated(|d| {
+            d.cache = Some(
+                steps
+                    .iter()
+                    .enumerate()
+                    .map(|(n, step)| record(&format!("r{n}"), BUILD_STEPS[*step], "5.34GB"))
+                    .collect(),
+            );
+        });
+        assert!(
+            !ran.changes.iter().any(|c| c.starts_with("builder")),
+            "{steps:?}: {:?}",
+            ran.changes
+        );
+        for n in 0..steps.len() {
+            assert!(ran.said.contains(&format!("--filter id=r{n}")), "{steps:?}");
+        }
+        assert!(!ran.said.contains("cache are gone"), "{}", ran.said);
     }
-    assert!(!ran.said.contains("cache are gone"), "{}", ran.said);
 }
 
 #[test]

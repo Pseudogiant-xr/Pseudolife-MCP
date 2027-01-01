@@ -10,14 +10,18 @@
 //! run that was cut short is repeated from the start; what is there already is
 //! kept. A model of the user's own (a mounted file, a `build:` in the override
 //! file, another model in the image) stays as it is.
+#[cfg(not(test))]
+use super::update::schedules::cancelled;
 use super::update::{
     Update,
     engine::{compose_config, inspect},
-    schedules::cancelled,
+    postgres::no_such_image,
     seams::{Environment, write_atomic},
 };
 use serde_json::{Value, json};
 use std::path::Path;
+#[cfg(test)]
+use tests::cancelled;
 
 const SERVICE: &str = "pseudolife-extractor";
 /// The tag that releases up to 0.35.0 gave the image they built.
@@ -35,15 +39,18 @@ const SERVER_IMAGE: &str = "ghcr.io/ggml-org/llama.cpp:";
 const MODEL_GB: f64 = 5.335;
 /// Runs the service in the old image (ops/docker-compose.keep-extractor.yml).
 const KEEP: &str = "services:\n  pseudolife-extractor:\n    build: !reset null\n    image: pseudolife-extractor:gemma4-e4b\n";
-/// The build steps of releases 0.34.0 and 0.35.0, of those from 0.27.0, and of
-/// those before, that put the model into the build cache, as Docker describes
-/// them there.
+/// The build steps that put the model into the build cache, as Docker
+/// describes them there: the download of releases 0.34.0 and 0.35.0, that of
+/// those from 0.27.0, that of those before (`EARLY`), and the `COPIED` layer
+/// of those before 0.34.0.
 const BUILD_STEPS: [&str; 4] = [
     r#"mount / from exec /bin/sh -c curl -fSL --create-dirs --retry 3 --retry-delay 5 "$MODEL_URL" -o /models/extractor.gguf && { echo "${MODEL_SHA256} /models/extractor.gguf" | sha256sum -c - || { echo "the GGUF does not match MODEL_SHA256: pass --build-arg MODEL_SHA256=<its sha256> with MODEL_URL" >&2; exit 1; }; }"#,
     r#"mount / from exec /bin/sh -c curl -fSL --retry 3 --retry-delay 5 "$MODEL_URL" -o /tmp/extractor.gguf && { echo "${MODEL_SHA256} /tmp/extractor.gguf" | sha256sum -c - || { echo "the GGUF does not match MODEL_SHA256: pass --build-arg MODEL_SHA256=<its sha256> with MODEL_URL" >&2; exit 1; }; }"#,
     r#"mount / from exec /bin/sh -c curl -fSL --retry 3 --retry-delay 5 "$MODEL_URL" -o /tmp/extractor.gguf"#,
     "[stage-1 2/2] COPY --from=fetch /tmp/extractor.gguf /models/extractor.gguf",
 ];
+const EARLY: usize = 2;
+const COPIED: usize = 3;
 /// In the data folder during a move, with the step it is at, so that the next
 /// run finishes one that was cut short.
 const UNDER_WAY: &str = "extractor-move";
@@ -73,7 +80,7 @@ pub(crate) enum Outcome {
 
 /// Whether an image of an older release is here.
 pub(crate) fn old_image(u: &Update) -> bool {
-    image_id(u, OLD_IMAGE).is_some()
+    matches!(image_id(u, OLD_IMAGE), Ok(Some(_)))
 }
 
 /// Whether a move was cut short.
@@ -109,7 +116,9 @@ impl Move<'_> {
         if !service.is_object() || !mounts(STORE) {
             return Ok(Outcome::Current);
         }
-        let old = image_id(u, OLD_IMAGE);
+        let Ok(old) = image_id(u, OLD_IMAGE) else {
+            return Ok(self.unknown(u));
+        };
         if !service["build"].is_null() {
             return self.users_build(u, service, old.is_some());
         }
@@ -122,7 +131,13 @@ impl Move<'_> {
             if under_way == CLEARING {
                 self.clear_cache(u);
             }
-            self.forget();
+            // Neither extractor may run, and the old one cannot any more.
+            if under_way == REPLACING && !self.installer && !self.up(u, None) {
+                return Ok(self.kept(u, "the new extractor could not be started"));
+            }
+            if !cancelled() {
+                self.forget();
+            }
             if self.installer {
                 self.first_model(u, &image);
             }
@@ -139,7 +154,9 @@ impl Move<'_> {
             return Ok(Outcome::Current);
         }
         if !self.installer && under_way != REPLACING {
-            let running = self.running(u);
+            let Ok(running) = self.running(u) else {
+                return Ok(self.unknown(u));
+            };
             if running != Some(true) {
                 self.forget();
             }
@@ -196,10 +213,7 @@ impl Move<'_> {
                 // The next run goes on from here.
                 return Ok(Outcome::Kept);
             }
-            let mut back = self.with(Some(&overlay));
-            back.extend(words("up -d --no-deps --no-build pseudolife-extractor"));
-            let (code, _) = u.command_holding_lock(&back, Some(self.env), 300, false);
-            if code == 0 {
+            if self.up(u, Some(&overlay)) {
                 self.forget();
                 return Ok(self.kept(u, &format!("{why}, so the old one runs again")));
             }
@@ -210,8 +224,25 @@ impl Move<'_> {
         }
         self.note(CLEARING);
         self.clear_old(u, &config, &old);
-        self.forget();
+        // After Ctrl+C the next run clears the rest.
+        if !cancelled() {
+            self.forget();
+        }
         Ok(Outcome::Moved)
+    }
+
+    /// Nothing is concluded from a Docker that did not answer: the note of a
+    /// move under way stays for the next run.
+    fn unknown(&self, u: &mut Update) -> Outcome {
+        self.say(u, "Local extractor: Docker did not say what is here, so nothing of it was changed; the next run looks again");
+        Outcome::Current
+    }
+
+    /// Recreates the extractor alone, on the old image with `overlay`.
+    fn up(&self, u: &Update, overlay: Option<&Path>) -> bool {
+        let mut args = self.with(overlay);
+        args.extend(words("up -d --no-deps --no-build pseudolife-extractor"));
+        u.command_holding_lock(&args, Some(self.env), 300, false).0 == 0
     }
 
     fn under_way(&self) -> String {
@@ -234,7 +265,7 @@ impl Move<'_> {
         // One without a name of its own got the older releases' tag.
         let named = !image.starts_with(SERVER_IMAGE);
         let here = if named {
-            image_id(u, image).is_some()
+            matches!(image_id(u, image), Ok(Some(_)))
         } else {
             built
         };
@@ -250,6 +281,7 @@ impl Move<'_> {
         match (here, named) {
             (true, true) => Ok(Outcome::KeptBuild),
             (true, false) => Ok(Outcome::Kept),
+            (false, false) if service["build"]["args"]["MODEL_URL"].is_null() && can_build(&service["build"]) => Err("ops/docker-compose.override.yml has a build: for pseudolife-extractor that gives the image no name. Add a line with a name of your own beside that build:, for example image: my-extractor:1, then rerun the installer. Nothing was started.".into()),
             // The address is not repeated here, because it can hold a key.
             (false, _) => Err("ops/docker-compose.override.yml has a build: for pseudolife-extractor, and the extractor is no longer built here: it downloads its model. Remove that build: (and an image: beside it), put its MODEL_URL into ops/.env as PSEUDOLIFE_EXTRACTOR_MODEL_URL and its MODEL_SHA256 as PSEUDOLIFE_EXTRACTOR_MODEL_SHA256, then rerun the installer. Nothing was started.".into()),
         }
@@ -266,14 +298,13 @@ impl Move<'_> {
 
     /// Recreate the extractor on the new image and have it extract something.
     fn start(&self, u: &Update) -> Result<(), String> {
-        let mut up = self.with(None);
-        up.extend(words("up -d --no-deps --no-build pseudolife-extractor"));
-        let (code, _) = u.command_holding_lock(&up, Some(self.env), 300, false);
-        if code != 0 {
+        if !self.up(u, None) {
             return Err("the new extractor could not be started".into());
         }
         let id = self
             .container(u)
+            .ok()
+            .flatten()
             .ok_or("the new extractor's container was not found")?;
         for tried in 0..HEALTH_TRIES {
             let (code, _) =
@@ -332,8 +363,12 @@ impl Move<'_> {
             u,
             "Local extractor: its model is in its own Docker volume now, and it answers",
         );
-        let same = image_id(u, OLD_IMAGE).as_deref() == Some(old);
-        if !same || u.docker_call(&["image", "rm", OLD_IMAGE]).0 != 0 {
+        let same = matches!(image_id(u, OLD_IMAGE), Ok(Some(now)) if now == old);
+        let gone = same && u.docker_call(&["image", "rm", OLD_IMAGE]).0 == 0;
+        if cancelled() {
+            return;
+        }
+        if !gone {
             self.say(u, &format!("Local extractor: Docker did not remove its old image, perhaps because another container uses it; Pseudolife does not need it any more: docker image rm {OLD_IMAGE}"));
             return;
         }
@@ -341,7 +376,11 @@ impl Move<'_> {
     }
 
     fn clear_cache(&self, u: &mut Update) {
-        let Some((ours, unclear)) = cached_models(u) else {
+        let found = cached_models(u);
+        if cancelled() {
+            return;
+        }
+        let Some((ours, unclear)) = found else {
             self.say(u, "Local extractor: its old image is gone. Copies of the model may still be in Docker's build cache, and this Docker does not name them clearly enough to remove them for you: docker builder prune clears what no build of yours needs");
             return;
         };
@@ -354,6 +393,9 @@ impl Move<'_> {
             prune.push(format!("id={id}"));
             if u.command(&prune, Some(&env), 300, false).0 != 0 {
                 stays.push((id, size));
+            }
+            if cancelled() {
+                return;
             }
         }
         self.say(u, if stays.is_empty() {
@@ -383,7 +425,7 @@ impl Move<'_> {
     }
 
     fn pull(&self, u: &Update, image: &str) -> bool {
-        if image_id(u, image).is_some() {
+        if matches!(image_id(u, image), Ok(Some(_))) {
             return true;
         }
         let mut args = self.with(None);
@@ -400,20 +442,24 @@ impl Move<'_> {
         args
     }
 
-    fn container(&self, u: &Update) -> Option<String> {
+    /// `Err` when Docker did not say.
+    fn container(&self, u: &Update) -> Result<Option<String>, ()> {
         let mut args = self.with(None);
         args.extend(words("ps -a -q pseudolife-extractor"));
         let (code, ids) = u.command(&args, Some(self.env), 60, false);
-        ids.split_whitespace()
-            .next()
-            .filter(|_| code == 0)
-            .map(str::to_owned)
+        if code != 0 {
+            return Err(());
+        }
+        Ok(ids.split_whitespace().next().map(str::to_owned))
     }
 
     /// Whether the extractor's container runs; `None` without one.
-    fn running(&self, u: &Update) -> Option<bool> {
-        let container = inspect(u, &self.container(u)?).ok()?;
-        container["State"]["Running"].as_bool()
+    fn running(&self, u: &Update) -> Result<Option<bool>, ()> {
+        let Some(id) = self.container(u)? else {
+            return Ok(None);
+        };
+        let container = inspect(u, &id).map_err(|_| ())?;
+        container["State"]["Running"].as_bool().map(Some).ok_or(())
     }
 
     fn kept(&self, u: &mut Update, why: &str) -> Outcome {
@@ -456,9 +502,14 @@ fn is_sha256(word: &str) -> bool {
     word.len() == 64 && word.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn image_id(u: &Update, image: &str) -> Option<String> {
-    let (code, id) = u.docker_call(&["image", "inspect", "-f", "{{.Id}}", image]);
-    Some(id.trim().to_owned()).filter(|id| code == 0 && !id.is_empty())
+/// `Ok(None)` when Docker has no such image, `Err` when it did not say.
+fn image_id(u: &Update, image: &str) -> Result<Option<String>, ()> {
+    let (code, said) = u.docker_call(&["image", "inspect", "-f", "{{.Id}}", image]);
+    match said.trim() {
+        id if code == 0 && !id.is_empty() => Ok(Some(id.to_owned())),
+        said if no_such_image(said) => Ok(None),
+        _ => Err(()),
+    }
 }
 
 /// What the service's script gave as its reason, or `otherwise`.
@@ -511,10 +562,10 @@ fn can_build(build: &Value) -> bool {
 
 /// The build cache's records with this model, as (ID, size): those that are
 /// certainly a release's, and those that a model of the user's own, built with
-/// our file, may have left. Docker gives both the same text, so a record is a
-/// release's only when it has the model's size and is the only such one of its
-/// step: the image that just went was a release's, and the cache drops older
-/// records first. `None` when Docker does not say.
+/// our file, may have left. Docker gives both the same text, so records are a
+/// release's only when they have the model's size, each step is there once and
+/// none is from before 0.27.0: the image that just went was a release's, and
+/// the cache drops older records first. `None` when Docker does not say.
 #[allow(clippy::type_complexity)]
 fn cached_models(u: &Update) -> Option<(Vec<(String, String)>, Vec<(String, String)>)> {
     // The filter by ID was tried on Docker 24 and later.
@@ -528,14 +579,17 @@ fn cached_models(u: &Update) -> Option<(Vec<(String, String)>, Vec<(String, Stri
     let records: Vec<Value> = serde_json::from_str(records.trim())
         .ok()
         .filter(|_| code == 0)?;
-    let (mut ours, mut unclear) = (vec![], vec![]);
+    let (mut models, mut unclear) = (vec![], vec![]);
     for record in &records {
         let text = record["Description"].as_str().unwrap_or("");
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let (Some(id), Some(size)) = (record["ID"].as_str(), record["Size"].as_str()) else {
             continue;
         };
-        if !BUILD_STEPS.contains(&text.as_str()) || id.is_empty() {
+        let Some(step) = BUILD_STEPS.iter().position(|step| *step == text) else {
+            continue;
+        };
+        if id.is_empty() {
             continue;
         }
         let gb = size
@@ -549,19 +603,18 @@ fn cached_models(u: &Update) -> Option<(Vec<(String, String)>, Vec<(String, Stri
         });
         let record = (id.to_owned(), size.to_owned());
         if fits {
-            ours.push((text, record));
+            models.push((step, record));
         } else {
             unclear.push(record);
         }
     }
-    let (single, several): (Vec<_>, Vec<_>) = ours
-        .iter()
-        .partition(|(text, _)| ours.iter().filter(|(other, _)| other == text).count() == 1);
-    unclear.extend(several.into_iter().map(|(_, record)| record.clone()));
-    let ours = single
-        .into_iter()
-        .map(|(_, record)| record.clone())
-        .collect();
+    let copied = models.iter().filter(|(step, _)| *step == COPIED).count();
+    let certain =
+        copied <= 1 && models.len() - copied <= 1 && models.iter().all(|(step, _)| *step != EARLY);
+    let mut ours: Vec<_> = models.into_iter().map(|(_, record)| record).collect();
+    if !certain {
+        unclear.append(&mut ours);
+    }
     Some((ours, unclear))
 }
 

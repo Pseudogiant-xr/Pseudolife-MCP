@@ -320,18 +320,19 @@ services:
           room_for "$$(bytes "$$own")"
           cp "$$own" "$$part"
         elif [ ! -f "$$model" ]; then
-          # The address can hold a key, so it is neither shown nor kept.
+          # The address can hold a key, so it is neither shown nor kept. What
+          # curl says can show it, so only its error number is repeated.
           source=$$(echo "$$url $$sha" | sha256sum)
           if [ "$${1:-}" != fetch ] && [ "$$(cat "$$store/refused" 2>/dev/null)" = "$$source" ]; then
             say "the file at PSEUDOLIFE_EXTRACTOR_MODEL_URL does not have the SHA-256 $$sha, so it is not downloaded again. Correct PSEUDOLIFE_EXTRACTOR_MODEL_URL or PSEUDOLIFE_EXTRACTOR_MODEL_SHA256"
             sleep 60
             exit 1
           fi
-          size=$$(curl -fsSIL --retry 3 "$$url" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: *//p' | tail -1)
+          size=$$(curl -gfsIL --retry 3 "$$url" 2>/dev/null | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: *//p' | tail -1)
           size=$${size:-0}
           say "downloading $$(gb "$$size") GB, once: it stays in a Docker volume"
           room_for "$$((size - $$(bytes "$$part")))"
-          curl -fsSL --retry 5 --retry-delay 5 -C - "$$url" -o "$$part" &
+          curl -gfsL --retry 5 --retry-delay 5 -C - "$$url" -o "$$part" 2>/dev/null &
           got=0
           while kill -0 $$! 2>/dev/null; do
             sleep 1
@@ -347,13 +348,14 @@ services:
               say "this server cannot go on with a download that stopped, so the next start begins it again"
               exit 1
             fi
-            say "the download stopped at $$(gb "$$(bytes "$$part")") GB, and goes on from there at the next start"
+            say "the download stopped at $$(gb "$$(bytes "$$part")") GB (curl error $$failed), and goes on from there at the next start"
             exit 1
           fi
         fi
         if [ ! -f "$$model" ]; then
           if ! is_it "$$part"; then
             : >"$$part"
+            [ "$${1:-}" != copy ] || { say "the copy is damaged and was thrown away"; exit 1; }
             echo "$$source" >"$$store/refused"
             say "the file at PSEUDOLIFE_EXTRACTOR_MODEL_URL does not have the SHA-256 $$sha and was thrown away"
             exit 1

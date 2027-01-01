@@ -617,7 +617,7 @@ fn repository_and_tag(image: &str) -> (&str, &str) {
 }
 
 /// Docker said that it has no such image, not that it could not answer.
-pub(super) fn no_such_image(out: &str) -> bool {
+pub(crate) fn no_such_image(out: &str) -> bool {
     out.to_lowercase().contains("no such image")
 }
 
