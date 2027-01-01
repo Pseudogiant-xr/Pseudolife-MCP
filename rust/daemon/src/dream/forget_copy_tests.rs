@@ -189,23 +189,26 @@ async fn a_refused_event_delete_leaves_the_note_and_event_together() {
 
 #[tokio::test]
 #[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
-async fn a_forget_between_event_and_journal_leaves_no_actor_or_description() {
+async fn a_forget_after_the_event_commits_strips_its_journal_row() {
     let (svc, ready) = fixture_service().await;
     let app = test_app(&svc);
     let id = store_note(&svc, &ready, &caller(), NOTE).await;
     let events = "SELECT count(*) FROM chronicle_events";
     let journal = "SELECT count(*) FROM dream_run_slots WHERE kind='event'";
-    let (reached, go) = crate::dream::rollback::gap::install("event-journal");
+    let (reached, go) = crate::dream::rollback::gap::install("event-saved");
     tokio::join!(dated(&svc, &ready, id), async {
         reached.notified().await;
         assert_eq!(count(&ready, events).await, 1);
-        assert_eq!(count(&ready, journal).await, 0);
+        assert_eq!(count(&ready, journal).await, 1);
         let args = json!({"scope":"memory","text":NOTE});
         assert_eq!(call(&app, "memory_forget", args).await["deleted_count"], 1);
         go.notify_one();
     });
     assert_eq!(count(&ready, events).await, 0);
-    assert_eq!(count(&ready, journal).await, 0);
+    assert_eq!(count(&ready, journal).await, 1);
+    let stripped = "SELECT count(*) FROM dream_run_slots WHERE kind='event' \
+                    AND entity='' AND entity_norm='' AND new_value=''";
+    assert_eq!(count(&ready, stripped).await, 1);
 }
 
 #[tokio::test]
