@@ -220,6 +220,8 @@ pub(super) struct Model {
     past: BTreeMap<Name, BTreeSet<Name>>,
     /// Values that were deleted with their slot and not written since.
     pub erased: BTreeMap<Name, BTreeSet<Name>>,
+    /// Support across all versions, including history after an undo.
+    journal: BTreeMap<(Name, Name), Held>,
     /// Dreams that can still be undone, and failed ones, oldest first.
     runs: Vec<Run>,
     pub merged: bool,
@@ -288,6 +290,12 @@ impl Model {
         }
     }
 
+    pub fn journal_cleared(&self, slot: &str, value: &str) -> bool {
+        self.journal
+            .iter()
+            .any(|(&(k, v), h)| k == slot && v == value && !h.hand && h.notes.is_empty())
+    }
+
     fn touch(&mut self, slot: Name, value: Option<Name>, removal: bool) {
         for c in self.runs.iter_mut().flat_map(|r| &mut r.changes) {
             if c.slot != slot {
@@ -315,6 +323,7 @@ impl Model {
             },
             _ => Held::hand(&self.fresh),
         };
+        self.journal.entry((slot, value)).or_default().hand = true;
         self.touch(slot, None, false);
         self.slots.insert(slot, Slot::One(value, held));
         self.wrote(slot, value);
@@ -322,6 +331,9 @@ impl Model {
 
     /// A single value becomes the first entry of the list.
     fn add(&mut self, slot: Name, value: Name, by: Held) {
+        if by.hand {
+            self.journal.entry((slot, value)).or_default().hand = true;
+        }
         let mut members = match self.slots.remove(slot) {
             Some(Slot::Many(m)) => m,
             Some(Slot::One(v, held)) => BTreeMap::from([(v, held)]),
@@ -356,6 +368,7 @@ impl Model {
         if slot == CHOICE {
             self.contender = false;
         }
+        self.journal.retain(|(k, _), _| *k != slot);
         let past = self.past.remove(slot).unwrap_or_default();
         self.erased.entry(slot).or_default().extend(past);
     }
@@ -368,6 +381,9 @@ impl Model {
         self.twice.remove(&id);
         self.forgotten.insert(id);
         self.previews.retain(|old, new| *old != id && *new != id);
+        for h in self.journal.values_mut() {
+            h.notes.remove(&id);
+        }
         let notes = self.notes.clone();
         let orphan = |held: &mut Held| {
             held.notes.remove(&id) && !held.hand && !held.notes.iter().any(|n| notes[n])
@@ -487,6 +503,13 @@ impl Model {
                 Did::Removed(value)
             }
         };
+        if !matches!(did, Did::Removed(_)) {
+            self.journal
+                .entry((slot, value))
+                .or_default()
+                .notes
+                .insert(id);
+        }
         // The guide: the bank may not tell a later write of the same value
         // from a dream's confirm of it, and then the value stays.
         for c in self.runs.iter_mut().flat_map(|r| &mut r.changes) {

@@ -1328,6 +1328,7 @@ async fn add_chronicle_event(
     description: &str,
     episode: Option<&str>,
     src_entry_id: Option<i64>,
+    entries: &[PEntry],
 ) -> Result<Option<(i64, bool)>, ToolError> {
     encodable(&[
         actor,
@@ -1344,6 +1345,11 @@ async fn add_chronicle_event(
         ) {
             return Ok(None);
         }
+    } else if matches!(
+        crate::fact_set::settle_source(ready, &ws, batch_source(entries)).await?,
+        crate::stores::sources::Settled::Forgotten(_)
+    ) {
+        return Ok(None);
     }
     let actor_norm = norm_key(actor);
     let description_norm = norm_value(description);
@@ -1543,6 +1549,10 @@ pub(super) struct PEntry {
     pub saved_at: Option<f64>,
 }
 
+fn batch_source(entries: &[PEntry]) -> crate::stores::sources::Source {
+    crate::stores::sources::Source::Batch(entries.iter().filter_map(|e| e.db_id).collect())
+}
+
 fn opt_str(v: &Value, k: &str) -> Option<String> {
     v.get(k).and_then(Value::as_str).map(str::to_string)
 }
@@ -1595,6 +1605,7 @@ struct Counts {
     qt_promoted: i64,
     events_inserted: i64,
     events_duplicate: i64,
+    events_source_forgotten: i64,
     events_pass_failed: bool,
     /// The claims and events that could not be stored: note id and field.
     not_stored: Vec<Value>,
@@ -1741,6 +1752,12 @@ impl Pass<'_> {
         let Some(id) = self.run_id else { return };
         let c = &self.c;
         let mut tallies = c.tally.clone();
+        if c.events_source_forgotten > 0 {
+            tallies.insert(
+                "events_source_forgotten".into(),
+                json!(c.events_source_forgotten),
+            );
+        }
         for (k, v) in [
             ("literal_flagged", json!(c.literal_flagged)),
             ("literal_dropped", json!(c.literal_dropped)),
@@ -1878,9 +1895,11 @@ impl Pass<'_> {
             &desc,
             episode.as_deref(),
             src_id,
+            &self.entries,
         )
         .await?
         else {
+            self.c.events_source_forgotten += 1;
             return Ok(());
         };
         if !inserted {
@@ -2272,7 +2291,7 @@ impl Pass<'_> {
                 crate::stores::sources::Source::Entry(id)
             }
             Some(id) => crate::stores::sources::Source::Untraced(id),
-            None => crate::stores::sources::Source::Unknown,
+            None => batch_source(&self.entries),
         };
         let res: Value = match op.as_deref() {
             Some("add") => {
@@ -3193,6 +3212,7 @@ async fn run_locked(
 /// when not 0, as an action count appears only when that action happened.
 fn rust_only_counts(m: &mut Map<String, Value>, c: &Counts) {
     for (key, n) in [
+        ("events_source_forgotten", c.events_source_forgotten),
         ("literal_exempt_confirmed", c.literal_exempt_confirmed),
         ("member_added_with_contained", c.added_with_contained),
     ] {

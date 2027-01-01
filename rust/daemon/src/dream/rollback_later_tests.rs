@@ -1290,11 +1290,13 @@ async fn an_unfinished_undo_keeps_its_history_behind_a_failed_dream() {
     let first = [said("Dana", "office", "Sydney", 0.8, Some(0))];
     pass_over(&svc, &ready, &[text], &first, &[]).await;
     fact(&app, "Dana", "desk", "twelve", None).await;
+    let later = "Dana moved to Perth and desk thirteen.";
+    note(&svc, &ready, later, "agent").await;
     let claims = [
-        said("Dana", "office", "Perth", 0.9, None),
-        said("Dana", "desk", "thirteen", 0.9, None),
+        said("Dana", "office", "Perth", 0.9, Some(0)),
+        said("Dana", "desk", "thirteen", 0.9, Some(0)),
     ];
-    let run_id = pass_over(&svc, &ready, &[], &claims, &[]).await;
+    let run_id = pass_over(&svc, &ready, &[later], &claims, &[]).await;
     sql(
         &ready,
         "CREATE FUNCTION undo_fails() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
@@ -1314,6 +1316,14 @@ async fn an_unfinished_undo_keeps_its_history_behind_a_failed_dream() {
     .await;
     assert_eq!(out["error"], Value::Null, "{out}");
 
+    assert_eq!(
+        crate::store::gate_tests::count(
+            &ready,
+            "SELECT count(*) FROM dream_run_slots WHERE prev_value='Sydney' OR new_value='Sydney'"
+        )
+        .await,
+        0
+    );
     let broken = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
     finish_run_row(&ready, broken, "failed", Some(0.0), 0, json!({}))
         .await
@@ -1502,11 +1512,13 @@ async fn an_undo_that_stays_open_advises_no_edit() {
     let first = [said("Dana", "office", "Sydney", 0.8, Some(0))];
     pass_over(&svc, &ready, &[text], &first, &[]).await;
     fact(&app, "Dana", "desk", "twelve", None).await;
+    let later = "Dana moved to Perth and desk thirteen.";
+    note(&svc, &ready, later, "agent").await;
     let claims = [
-        said("Dana", "office", "Perth", 0.9, None),
-        said("Dana", "desk", "thirteen", 0.9, None),
+        said("Dana", "office", "Perth", 0.9, Some(0)),
+        said("Dana", "desk", "thirteen", 0.9, Some(0)),
     ];
-    let run_id = pass_over(&svc, &ready, &[], &claims, &[]).await;
+    let run_id = pass_over(&svc, &ready, &[later], &claims, &[]).await;
     let args = json!({"scope": "memory", "text": text});
     let out = tool(&app, "memory_forget", args).await;
     assert_eq!(out["error"], Value::Null, "{out}");
@@ -1518,6 +1530,14 @@ async fn an_undo_that_stays_open_advises_no_edit() {
     let desk = outcome(&open, "desk");
     assert!(desk.starts_with("partial:error:"), "{open}");
 
+    assert_eq!(
+        crate::store::gate_tests::count(
+            &ready,
+            "SELECT count(*) FROM dream_run_slots WHERE prev_value='Sydney' OR new_value='Sydney'"
+        )
+        .await,
+        0
+    );
     let broken = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
     finish_run_row(&ready, broken, "failed", Some(0.0), 0, json!({}))
         .await
@@ -1824,9 +1844,11 @@ async fn an_undo_leaves_a_list_the_user_emptied_alone() {
     note(&svc, &ready, text, "agent").await;
     let first = [said("Dana", "city", "Sydney", 0.8, Some(0))];
     pass_over(&svc, &ready, &[text], &first, &[]).await;
+    let later = "Dana plays violin.";
+    note(&svc, &ready, later, "agent").await;
     let changes =
-        ["role", "team", "desk", "city"].map(|attr| said("Dana", attr, "violin", 0.9, None));
-    let id = pass_over(&svc, &ready, &[], &changes, &[]).await;
+        ["role", "team", "desk", "city"].map(|attr| said("Dana", attr, "violin", 0.9, Some(0)));
+    let id = pass_over(&svc, &ready, &[later], &changes, &[]).await;
     // The user can replace the dream's value before converting the
     // replacement to a list. The empty list is theirs in either case.
     fact(&app, "Dana", "desk", "ledger", Some("user")).await;
@@ -1946,11 +1968,13 @@ async fn a_dream_removing_a_member_does_not_count_as_a_hand_clear() {
     note(&svc, &ready, middle, "agent").await;
     let first = [said("Dana", "team", "payments", 0.9, Some(0))];
     let older = pass_over(&svc, &ready, &[middle], &first, &[]).await;
+    let later = "Dana left payments and joined shipping.";
+    note(&svc, &ready, later, "agent").await;
     let second = [
-        (claim("Dana", "team", "shipping", Some("add")), None),
-        (claim("Dana", "team", "payments", Some("remove")), None),
+        (claim("Dana", "team", "shipping", Some("add")), Some(0)),
+        (claim("Dana", "team", "payments", Some("remove")), Some(0)),
     ];
-    let newer = pass_over(&svc, &ready, &[], &second, &[]).await;
+    let newer = pass_over(&svc, &ready, &[later], &second, &[]).await;
     left(
         &ready,
         "Dana",
@@ -2167,8 +2191,10 @@ async fn a_skip_never_quotes_a_forgotten_value_with_an_older_copy() {
         &json!(first_id),
     )
     .await;
-    let second = [said("Dana", "team", "payments", 0.95, None)];
-    let id = pass_over(&svc, &ready, &[], &second, &[]).await;
+    let later = "Dana is in payments.";
+    note(&svc, &ready, later, "agent").await;
+    let second = [said("Dana", "team", "payments", 0.95, Some(0))];
+    let id = pass_over(&svc, &ready, &[later], &second, &[]).await;
     member(&app, "Dana", "team", "support").await;
     for item in ["payments", "support"] {
         let args = json!({"entity":"Dana", "attribute":"team", "member":item});
@@ -2496,9 +2522,15 @@ async fn a_legacy_undo_never_guesses_a_value_after_compaction() {
     let app = app(&svc);
     let old = "Dana's office is in Sydney.";
     note(&svc, &ready, old, "agent").await;
-    let first = [said("Dana", "office", "Sydney", 0.8, Some(0))];
+    let first = [
+        said("Dana", "office", "Sydney", 0.8, Some(0)),
+        said("Dana", "team", "billing", 0.8, None),
+    ];
     pass_over(&svc, &ready, &[old], &first, &[]).await;
-    let second = [said("Dana", "office", "Perth", 0.9, None)];
+    let second = [
+        said("Dana", "office", "Perth", 0.9, None),
+        said("Dana", "team", "payments", 0.9, None),
+    ];
     let id = pass_over(&svc, &ready, &[], &second, &[]).await;
     sql(&ready, "UPDATE dream_runs SET tallies = '{}'").await;
     {
@@ -2506,7 +2538,7 @@ async fn a_legacy_undo_never_guesses_a_value_after_compaction() {
         let removed = ready
             .cortex
             .write(|s| s.compact(0, 0.0, now() + 1.0, &[], None));
-        assert_eq!(removed, 1);
+        assert_eq!(removed, 2);
         crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
     }
     let out = tool(
@@ -2519,9 +2551,12 @@ async fn a_legacy_undo_never_guesses_a_value_after_compaction() {
     let rolled = rollback(&app, Some(json!(id))).await;
     assert_eq!(
         outcome(&rolled, "office"),
-        "skipped:history_gone",
+        "skipped:source_forgotten",
         "{rolled}"
     );
+    // The untouched slot still has journal text but lost its evidence.
+    assert_eq!(outcome(&rolled, "team"), "skipped:history_gone", "{rolled}");
+    left(&ready, "Dana", "team", &[("payments", "current")], &rolled).await;
     left(&ready, "Dana", "office", &[("Perth", "current")], &rolled).await;
 }
 

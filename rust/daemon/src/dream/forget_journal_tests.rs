@@ -1,0 +1,435 @@
+//! Forget through both public paths. Inspect the saved rows before any undo.
+use super::*;
+use crate::store::gate_tests::{Who, count, execute, open, try_call};
+
+async fn erase(svc: &Arc<Service>, note: &str) {
+    let out = mcp(svc, "memory_forget", json!({"scope":"memory","text":note})).await;
+    assert_eq!(out["deleted_count"], 1, "{out}");
+}
+
+pub(super) async fn values(ready: &Ready, attr: &str) -> Value {
+    let attr = attr.to_owned();
+    crate::txn::with_client(ready.storage.client(), |c| async move {
+        c.query_one(
+            "SELECT jsonb_agg(jsonb_build_array(prev_value, new_value) ORDER BY id) \
+             FROM dream_run_slots WHERE attribute=$1",
+            &[&attr],
+        )
+        .await
+    })
+    .await
+    .unwrap()
+    .get(0)
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn forget_clears_both_sides_and_undo_keeps_the_earlier_sources() {
+    let f = open(
+        "journal",
+        "memory:\n  cortex:\n    dream_slot_match_threshold: 0.0\n",
+    )
+    .await;
+    let (svc, ready) = (&f.svc, &f.ready);
+    fact_set(svc, ready, "team", "billing", "agent", 0.5).await;
+    let first = "Our office opened in Sydney.";
+    let middle = "Payments moved to Perth.";
+    let last = "Shipping moved to Adelaide.";
+    let a = store_note(svc, ready, &caller(), first).await;
+    let b = store_note(svc, ready, &caller(), middle).await;
+    let c = store_note(svc, ready, &caller(), last).await;
+    dream(svc, ready, first, a, &[scalar("office", "Sydney", 0.5)]).await;
+    dream(
+        svc,
+        ready,
+        middle,
+        b,
+        &[
+            scalar("office", "Perth", 0.8),
+            scalar("team", "payments", 0.8),
+        ],
+    )
+    .await;
+    dream(
+        svc,
+        ready,
+        last,
+        c,
+        &[
+            scalar("office", "Adelaide", 0.99),
+            scalar("team", "shipping", 0.99),
+        ],
+    )
+    .await;
+    assert_eq!(
+        values(ready, "office").await,
+        json!([[null, "Sydney"], ["Sydney", "Perth"], ["Perth", "Adelaide"]])
+    );
+    erase(svc, middle).await;
+    let f = f.reopen().await;
+    let (svc, ready) = (&f.svc, &f.ready);
+    assert_eq!(
+        values(ready, "office").await,
+        json!([[null, "Sydney"], ["Sydney", null], [null, "Adelaide"]])
+    );
+    assert_eq!(
+        values(ready, "team").await,
+        json!([["billing", null], [null, "shipping"]])
+    );
+    let undone = roll_back(svc, ready).await;
+    assert_eq!(undone["partial"], 2, "{undone}");
+    assert!(!undone.to_string().contains("Perth"));
+    let earlier = roll_back(svc, ready).await;
+    assert_eq!(earlier["reverted"], 2, "{earlier}");
+    assert_eq!(
+        stored(ready, "user", "team").await,
+        [live("billing", "current", hand())]
+    );
+    assert_eq!(
+        resident(ready, "user", "office"),
+        [live("Sydney", "current", known(&[a], false))]
+    );
+    let out = post(svc, "/api/delete", json!({"text":first})).await;
+    assert_eq!(out["deleted_count"], 1);
+    assert_eq!(
+        values(ready, "office").await,
+        json!([[null, null], [null, null], [null, "Adelaide"]])
+    );
+    assert!(resident(ready, "user", "office").is_empty());
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn confirmations_survive_until_the_last_source_goes() {
+    let (svc, ready) = fixture_service().await;
+    let notes = [
+        "We live in Perth.",
+        "Our house is in Perth.",
+        "Our home is still in Perth.",
+    ];
+    for text in notes {
+        let id = store_note(&svc, &ready, &caller(), text).await;
+        dream(&svc, &ready, text, id, &[scalar("city", "Perth", 0.8)]).await;
+    }
+    let all = json!([[null, "Perth"], ["Perth", "Perth"], ["Perth", "Perth"]]);
+    for text in &notes[..2] {
+        erase(&svc, text).await;
+        assert_eq!(values(&ready, "city").await, all);
+    }
+    let out = post(&svc, "/api/delete", json!({"text":notes[2]})).await;
+    assert_eq!(out["deleted_count"], 1);
+    assert_eq!(
+        values(&ready, "city").await,
+        json!([[null, null], [null, null], [null, null]])
+    );
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn a_refused_scrub_or_delete_rolls_back_the_other() {
+    let (svc, ready) = fixture_service().await;
+    let text = "We live in Perth.";
+    let id = store_note(&svc, &ready, &caller(), text).await;
+    dream(&svc, &ready, text, id, &[scalar("city", "Perth", 0.8)]).await;
+    execute(
+        &ready,
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ \
+      BEGIN RAISE EXCEPTION 'blocked'; END $$; CREATE TRIGGER refuse BEFORE DELETE ON entries \
+      FOR EACH ROW EXECUTE FUNCTION refuse()",
+    )
+    .await;
+    let app = test_app(&svc);
+    for attempt in 0..2 {
+        let args = json!({"scope":"memory","text":text});
+        assert!(
+            try_call(&app, "memory_forget", args, Who::default())
+                .await
+                .is_err()
+        );
+        assert_eq!(values(&ready, "city").await, json!([[null, "Perth"]]));
+        assert_eq!(count(&ready, "SELECT count(*) FROM entries").await, 1);
+        assert_eq!(
+            resident(&ready, "user", "city"),
+            [live("Perth", "current", known(&[id], false))]
+        );
+        if attempt == 0 {
+            execute(&ready,"DROP TRIGGER refuse ON entries; CREATE TRIGGER refuse BEFORE UPDATE ON dream_run_slots FOR EACH ROW EXECUTE FUNCTION refuse()").await;
+        }
+    }
+    execute(&ready, "DROP TRIGGER refuse ON dream_run_slots").await;
+    erase(&svc, text).await;
+    assert_eq!(values(&ready, "city").await, json!([[null, null]]));
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn a_trace_alone_finds_the_slot_after_an_upgrade() {
+    let (svc, ready) = fixture_service().await;
+    let a = "Red sample on the desk.";
+    let b = "Blue sample at home.";
+    for (text, attr, value) in [(a, "µ", "red"), (b, "μ", "blue")] {
+        let id = store_note(&svc, &ready, &caller(), text).await;
+        dream(&svc, &ready, text, id, &[scalar(attr, value, 0.8)]).await;
+    }
+    as_written_before_the_fix(&svc, &ready).await;
+    execute(
+        &ready,
+        "UPDATE dream_run_slots SET src_entry_id=NULL, attribute_norm='μ'",
+    )
+    .await;
+    erase(&svc, a).await;
+    assert_eq!(values(&ready, "μ").await, json!([[null, "blue"]]));
+    assert_eq!(values(&ready, "µ").await, json!([[null, null]]));
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn no_trace_is_needed_to_clear_a_claim_or_an_echo() {
+    let (svc, ready) = fixture_service_with(|c| c.memory.traces_enabled = false).await;
+    let text = "The deploy pipeline runs nightly in Perth.";
+    let full = "the deploy pipeline runs nightly on the bench box";
+    let short = "deploy pipeline runs nightly";
+    fact_set(&svc, &ready, "schedule", full, "agent", 0.8).await;
+    let id = store_note(&svc, &ready, &caller(), text).await;
+    dream(
+        &svc,
+        &ready,
+        text,
+        id,
+        &[scalar("city", "Perth", 0.8), scalar("schedule", short, 0.8)],
+    )
+    .await;
+    assert_eq!(values(&ready, "schedule").await, json!([[full, short]]));
+    erase(&svc, text).await;
+    assert_eq!(values(&ready, "schedule").await, json!([[full, null]]));
+    assert_eq!(values(&ready, "city").await, json!([[null, null]]));
+    assert_eq!(
+        resident(&ready, "user", "city"),
+        [live("Perth", "current", Attribution::Unknown)]
+    );
+}
+
+async fn unsourced(lost: bool) {
+    let (svc, ready) = fixture_service().await;
+    let who = caller();
+    let text = "Perth opened the fair on 2026-10-04.";
+    let a = store_note(&svc, &ready, &who, text).await;
+    let b = store_note(&svc, &ready, &who, "Azul joined the games.").await;
+    let run = start_run(&ready, 0.0, 2, "fixture").await.unwrap();
+    let mut p = pass(&svc, &ready, &who, run);
+    p.entries = parse_entries(
+        &json!({"entries":[{"db_id":a,"text":text},{"db_id":b,"text":"Azul joined the games."}]}),
+    );
+    p.batch_text = text.into();
+    p.batch_has_date = true;
+    if lost {
+        crate::txn::lost_answer::arm(1);
+        let mut args = Map::new();
+        args.insert("text".into(), json!(text));
+        assert!(
+            crate::forget_tools::delete(&svc, &ready, &args)
+                .await
+                .is_err()
+        );
+        assert!(crate::txn::take_commit_outcome_unknown());
+        assert!(!ready.write.lock().await.forgotten_entries.contains(&a));
+    } else {
+        erase(&svc, text).await;
+    }
+    assert_eq!(count(&ready, "SELECT count(*) FROM entries").await, 1);
+    let event = Event {
+        actor: "Perth".into(),
+        description: "opened the fair".into(),
+        date: Some("2026-10-04".into()),
+        date_phrase: None,
+        source: None,
+    };
+    p.write_event(&event, None).await.unwrap();
+    for c in [
+        claim("user", "city", "Perth", None),
+        claim("user", "games", "Perth", Some("add")),
+    ] {
+        p.claim(&c, None, None, &HashSet::new(), &mut Vec::new())
+            .await
+            .unwrap();
+    }
+    p.claim(
+        &claim("user", "games", "Azul", Some("add")),
+        Some(b),
+        Some(1),
+        &HashSet::new(),
+        &mut Vec::new(),
+    )
+    .await
+    .unwrap();
+    p.finish_run("committed", Some(0.0)).await;
+    assert_eq!(values(&ready, "games").await, json!([[null, "Azul"]]));
+    assert_eq!(
+        count(&ready, "SELECT count(*) FROM chronicle_events").await,
+        0
+    );
+    assert_eq!(
+        count(&ready, "SELECT count(*) FROM dream_run_slots").await,
+        1
+    );
+    assert_eq!(count(&ready,"SELECT count(*) FROM dream_runs WHERE tallies @> '{\"source_forgotten\":2,\"events_source_forgotten\":1}'").await,1);
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn unattributed_claims_and_events_check_the_entire_batch() {
+    unsourced(false).await;
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn a_missing_batch_note_counts_even_after_a_lost_reply() {
+    unsourced(true).await;
+}
+
+/// An undo has already read both changes. Forget just the first note
+/// before the slot lock, then undo the unrelated slot in the same run.
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn undo_reloads_every_row_in_the_slot_before_reversing_it() {
+    let (svc, ready) = fixture_service().await;
+    let who = caller();
+    let text = "Our office opened in Perth.";
+    let next = "Our office moved to Adelaide and gained a desk.";
+    let a = store_note(&svc, &ready, &who, text).await;
+    let b = store_note(&svc, &ready, &who, next).await;
+    let run = start_run(&ready, 0.0, 2, "fixture").await.unwrap();
+    let mut p = pass(&svc, &ready, &who, run);
+    p.batch_text = format!("{text}\n{next}");
+    for (attr, val, id) in [
+        ("desk", "oak", b),
+        ("office", "Perth", a),
+        ("office", "Adelaide", b),
+    ] {
+        p.claim(
+            &claim("user", attr, val, None),
+            Some(id),
+            None,
+            &HashSet::new(),
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap();
+    }
+    p.finish_run("committed", Some(0.0)).await;
+    assert_eq!(
+        values(&ready, "office").await,
+        json!([[null, "Perth"], ["Perth", "Adelaide"]])
+    );
+    // No source marks on the old records. Replaying the cached rows
+    // would overwrite the surviving unknown value.
+    as_written_before_the_fix(&svc, &ready).await;
+    let (reached, go) = crate::dream::rollback::gap::install("rollback-read");
+    let (rolled, ()) = tokio::join!(roll_back(&svc, &ready), async {
+        reached.notified().await;
+        erase(&svc, text).await;
+        go.notify_one();
+    });
+    assert_eq!(rolled["skipped"], 2, "{rolled}");
+    assert_eq!(rolled["reverted"], 1, "{rolled}");
+    assert!(rolled["details"][0]["why"].is_string());
+    assert!(!rolled.to_string().contains("Perth"));
+    assert_eq!(
+        stored(&ready, "user", "office").await,
+        [live("Adelaide", "current", Attribution::Unknown)]
+    );
+    assert!(resident(&ready, "user", "desk").is_empty());
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn a_forget_keeps_an_evicted_predecessor_and_an_independent_member() {
+    let (svc, ready) = fixture_service().await;
+    let first = "The office was in Perth and we played Azul.";
+    let next = "The office moved to Adelaide and we sold Azul.";
+    let a = store_note(&svc, &ready, &caller(), first).await;
+    let b = store_note(&svc, &ready, &caller(), next).await;
+    dream(
+        &svc,
+        &ready,
+        first,
+        a,
+        &[scalar("office", "Perth", 0.5), add("games", "Azul")],
+    )
+    .await;
+    dream(
+        &svc,
+        &ready,
+        next,
+        b,
+        &[
+            scalar("office", "Adelaide", 0.9),
+            (claim("user", "games", "Azul", Some("remove")), 0.9),
+        ],
+    )
+    .await;
+    evict(&ready, a).await;
+    erase(&svc, next).await;
+    assert_eq!(
+        values(&ready, "office").await,
+        json!([[null, "Perth"], ["Perth", null]])
+    );
+    assert_eq!(
+        values(&ready, "games").await,
+        json!([[null, "Azul"], ["Azul", "Azul"]])
+    );
+    let rolled = roll_back(&svc, &ready).await;
+    assert_eq!(rolled["reverted"], 2, "{rolled}");
+    assert_eq!(
+        resident(&ready, "user", "office"),
+        [live("Perth", "current", Attribution::Unknown)]
+    );
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn a_contender_forgotten_after_undo_is_absent_from_the_reply() {
+    let (svc, ready) = fixture_service().await;
+    let who = caller();
+    let first = "Catan might be my favourite game.";
+    let next = "Catan is definitely my favourite game now.";
+    let a = store_note(&svc, &ready, &who, first).await;
+    let b = store_note(&svc, &ready, &who, next).await;
+    fact_set(&svc, &ready, "game", "Azul", "agent", 0.9).await;
+    let mut c = claim("user", "game", "Catan", None);
+    c.origin = "user".into();
+    dream(&svc, &ready, first, a, &[(c.clone(), 0.7)]).await;
+    let run = start_run(&ready, 0.0, 1, "fixture").await.unwrap();
+    let mut p = pass(&svc, &ready, &who, run);
+    p.batch_text = next.into();
+    let event = Event {
+        actor: "Club".into(),
+        description: "held a game night".into(),
+        date: None,
+        date_phrase: None,
+        source: Some(0),
+    };
+    p.write_event(&event, Some(b)).await.unwrap();
+    assert_eq!(p.c.events_inserted, 1);
+    c.confidence = 0.99;
+    p.claim(&c, Some(b), None, &HashSet::new(), &mut Vec::new())
+        .await
+        .unwrap();
+    p.finish_run("committed", Some(0.0)).await;
+    let (reached, go) = crate::dream::rollback::gap::install("event-undo");
+    let (rolled, ()) = tokio::join!(roll_back(&svc, &ready), async {
+        reached.notified().await;
+        assert!(resident(&ready, "user", "game").contains(&live(
+            "Catan",
+            "contested",
+            known(&[a], false)
+        )));
+        erase(&svc, first).await;
+        go.notify_one();
+    });
+    assert_eq!(
+        resident(&ready, "user", "game"),
+        [live("Azul", "current", hand())]
+    );
+    assert!(!rolled.to_string().contains("Catan"), "{rolled}");
+}

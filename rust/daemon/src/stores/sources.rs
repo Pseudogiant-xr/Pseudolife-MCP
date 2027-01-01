@@ -72,6 +72,9 @@ pub enum Source {
     /// record it stamps `unattributed`, since something of unknown source
     /// now backs it.
     Unknown,
+    /// No reliable citation. Check all pulled entries before writing,
+    /// without treating any of them as evidence.
+    Batch(Vec<i64>),
     /// A dream claim from this entry while traces are off: written as
     /// [`Source::Unknown`], but only while the entry is still in the bank
     /// ([`settle`]), so a claim from a note forgotten mid-pass writes
@@ -168,7 +171,11 @@ impl Source {
     /// reserved tokens and nothing else.
     fn tokens(&self) -> Vec<String> {
         match self {
-            Source::None | Source::Unknown | Source::Untraced(_) | Source::Uncited(_) => Vec::new(),
+            Source::None
+            | Source::Unknown
+            | Source::Batch(_)
+            | Source::Untraced(_)
+            | Source::Uncited(_) => Vec::new(),
             Source::Entry(id) => vec![entry_token(*id)],
             Source::Hand => vec![HAND.to_string()],
             // The mark is the carried record's own history, not a source:
@@ -185,7 +192,7 @@ impl Source {
     /// unknown.
     fn unknown(&self) -> bool {
         match self {
-            Source::Unknown | Source::Untraced(_) => true,
+            Source::Unknown | Source::Batch(_) | Source::Untraced(_) => true,
             Source::Carry(t) => attribution(t) == Attribution::Unknown,
             _ => false,
         }
@@ -326,6 +333,7 @@ pub enum Settled {
 pub fn entries_named(source: &Source) -> Vec<i64> {
     match source {
         Source::Entry(id) | Source::Untraced(id) | Source::Uncited(id) => vec![*id],
+        Source::Batch(ids) => ids.clone(),
         Source::Carry(tokens) => named_entries(tokens).into_iter().collect(),
         _ => Vec::new(),
     }
@@ -346,6 +354,10 @@ pub fn settle(source: Source, state: impl Fn(i64) -> EntryState) -> Settled {
         Source::Entry(id) | Source::Untraced(id) | Source::Uncited(id) if absent(id) => {
             Settled::Forgotten(Some(id))
         }
+        Source::Batch(ids) => match ids.into_iter().find(|&id| absent(id)) {
+            Some(id) => Settled::Forgotten(Some(id)),
+            None => Settled::Write(Source::Unknown),
+        },
         Source::Untraced(_) => Settled::Write(Source::Unknown),
         Source::Uncited(_) => Settled::Write(Source::None),
         Source::Carry(tokens) => {

@@ -431,6 +431,95 @@ pub(crate) struct Plan {
     /// The same for each current record of unknown source the forget
     /// touched and kept ([`old_record_touched`]).
     pub kept_unattributed: Vec<Value>,
+    journal: JournalScrub,
+}
+
+/// The journal names the note behind the operation, not the sources of
+/// the previous value. Keep either side only where a record in this slot
+/// still backs that value. This never transfers sources between records.
+#[derive(Default)]
+struct JournalScrub {
+    previous: Vec<i64>,
+    written: Vec<i64>,
+}
+
+async fn journal_scrub(
+    client: &tokio_postgres::Client,
+    store: &crate::stores::cortex::CortexStore,
+    forgotten: &BTreeSet<i64>,
+    live: &HashSet<i64>,
+    strip: &[usize],
+) -> Result<JournalScrub, tokio_postgres::Error> {
+    use crate::stores::cortex::slot_key;
+    use crate::stores::cortex_write::norm_value;
+    use crate::stores::sources::{Verdict, verdict};
+
+    let ids: Vec<_> = forgotten.iter().copied().collect();
+    let (traces, rows) = crate::txn::with_client(client, |c| async move {
+        let traces = c
+            .query(
+                "SELECT entity_norm, attribute_norm FROM memory_traces WHERE entry_id=ANY($1)",
+                &[&ids],
+            )
+            .await?;
+        let rows = c
+            .query(
+                "SELECT id, entity, attribute, prev_value, new_value, src_entry_id \
+             FROM dream_run_slots WHERE kind <> 'event'",
+                &[],
+            )
+            .await?;
+        Ok::<_, tokio_postgres::Error>((traces, rows))
+    })
+    .await?;
+    let mut touched: HashSet<_> = strip
+        .iter()
+        .map(|&i| store.records[i].key.clone())
+        .collect();
+    touched.extend(
+        traces
+            .iter()
+            .map(|r| (r.get::<_, String>(0), r.get::<_, String>(1))),
+    );
+    let rows: Vec<_> = rows
+        .into_iter()
+        .map(|row| {
+            // As in undo, use the original names even on banks with older folds.
+            let key = slot_key(row.get(1), row.get(2));
+            if row
+                .get::<_, Option<i64>>(5)
+                .is_some_and(|id| forgotten.contains(&id))
+            {
+                touched.insert(key.clone());
+            }
+            (key, row)
+        })
+        .collect();
+    let mut kept = HashMap::new();
+    for r in &store.records {
+        if touched.contains(&r.key)
+            && verdict(&r.provenance, forgotten, |id| live.contains(&id)) == Verdict::Keep
+        {
+            kept.entry(&r.key)
+                .or_insert_with(HashSet::new)
+                .insert(norm_value(&r.value));
+        }
+    }
+    let mut scrub = JournalScrub::default();
+    for (key, row) in rows {
+        if !touched.contains(&key) {
+            continue;
+        }
+        let backed = kept.get(&key);
+        for (column, remove) in [(3, &mut scrub.previous), (4, &mut scrub.written)] {
+            if let Some(value) = row.get::<_, Option<&str>>(column)
+                && !backed.is_some_and(|values| values.contains(&norm_value(value)))
+            {
+                remove.push(row.get(0));
+            }
+        }
+    }
+    Ok(scrub)
 }
 
 fn record_id(s: &crate::stores::cortex::CortexStore, i: usize) -> RecordId {
@@ -755,7 +844,10 @@ async fn forget_entries(
         .into_iter()
         .collect();
     let live = live_entries(client, &named).await.map_err(internal)?;
-    let plan = plan_retirement(&snap, &forgotten, |e| live.contains(&e), &ctx);
+    let mut plan = plan_retirement(&snap, &forgotten, |e| live.contains(&e), &ctx);
+    plan.journal = journal_scrub(client, &snap, &forgotten, &live, &plan.strip)
+        .await
+        .map_err(internal)?;
     // The plan owns what it needs; a snapshot kept past here would make the
     // resident write below clone the whole cortex.
     drop(snap);
@@ -877,6 +969,19 @@ async fn forget_entry_ids(
                 .iter()
                 .map(|r| r.get(0))
                 .collect();
+            // Keep sequence numbers for interrupted undos. The status
+            // distinguishes an erased predecessor from an empty slot.
+            let scrub = &plan.journal;
+            if !scrub.previous.is_empty() || !scrub.written.is_empty() {
+                c.execute(
+                    "UPDATE dream_run_slots SET \
+                     prev_value = CASE WHEN id=ANY($1) THEN NULL ELSE prev_value END, \
+                     new_value = CASE WHEN id=ANY($2) THEN NULL ELSE new_value END \
+                     WHERE id=ANY($1) OR id=ANY($2)",
+                    &[&scrub.previous, &scrub.written],
+                )
+                .await?;
+            }
             // The facts plan, by record identity (#2377): the resident
             // half applies the same plan after commit. Every slot was saved
             // under this lock before the plan, so each retiring record is
