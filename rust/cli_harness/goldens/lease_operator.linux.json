@@ -2968,11 +2968,11 @@
    "home": null,
    "utc_offset": 0,
    "exit": 0,
-   "stdout": "dXNhZ2U6IHBzZXVkb2xpZmUtbWNwIGxlYXNlIGJyZWFrIFstaF0gTkFNRQoKT3BlcmF0b3Igb25seTogZnJlZSB0aGUgbGVhc2UgTkFNRSBvbiB0aGUgYm9hcmQsIHdoYXRldmVyIGl0cyBob2xkZXIgc2F5cywgYW5kCmdyYW50IGl0IHRvIHRoZSBuZXh0IHdhaXRlci4gSXQgb3BlbnMgdGhlIGJhbmsgZGlyZWN0bHksIHRoZSB3YXkgYm9hcmQtYXVkaXQKYW5kIGV4cG9ydCBmaW5kIGl0IChQU0VVRE9MSUZFX01DUF9EQVRBQkFTRV9VUkwsIGVsc2UgdGhlIGxpdGUgdGllcidzIGRhdGEKZGlyLCBlbHNlIGluc2lkZSB0aGUgcHNldWRvbGlmZS1tY3AtZGFlbW9uIGNvbnRhaW5lciB3aGVuIGl0IHJ1bnMgaGVyZSksIG5ldmVyCnRocm91Z2ggYW4gYWdlbnQncyBjcmVkZW50aWFsLCBhbmQgdGhlIGF1ZGl0IGxvZyByZWNvcmRzIHRoZSBicmVhayB3aXRoIHRoZQpvcGVyYXRvciBhcyBpdHMgYWN0b3IuIEl0IGZyZWVzIHRoZSBib2FyZCdzIHJlY29yZCBvbmx5OiBhIHByb2Nlc3Mgc3RpbGwKaG9sZGluZyB0aGUgbG9jYWwgbG9jayBrZWVwcyBpdCB1bnRpbCBpdCBleGl0cy4KCnBvc2l0aW9uYWwgYXJndW1lbnRzOgogIE5BTUUgICAgICAgIHRoZSBsZWFzZSB0byBmcmVlCgpvcHRpb25zOgogIC1oLCAtLWhlbHAgIHNob3cgdGhpcyBoZWxwIG1lc3NhZ2UgYW5kIGV4aXQK",
+   "stdout": "dXNhZ2U6IHBzZXVkb2xpZmUtbWNwIGxlYXNlIGJyZWFrIFstaF0gTkFNRQoKT3BlcmF0b3Igb25seTogZnJlZSB0aGUgbGVhc2UgTkFNRSBvbiB0aGUgYm9hcmQsIHdoYXRldmVyIGl0cyBob2xkZXIgc2F5cywgYW5kCmdyYW50IGl0IHRvIHRoZSBuZXh0IHdhaXRlci4gSXQgb3BlbnMgdGhlIGJhbmsgZGlyZWN0bHksIHRoZSB3YXkgYm9hcmQtYXVkaXQKZmluZHMgaXQgKFBTRVVET0xJRkVfTUNQX0RBVEFCQVNFX1VSTCwgZWxzZSBpbnNpZGUgdGhlIHBzZXVkb2xpZmUtbWNwLWRhZW1vbgpjb250YWluZXIgd2hlbiBpdCBydW5zIGhlcmUpLCBuZXZlciB0aHJvdWdoIGFuIGFnZW50J3MgY3JlZGVudGlhbCwgYW5kIHRoZQphdWRpdCBsb2cgcmVjb3JkcyB0aGUgYnJlYWsgd2l0aCB0aGUgb3BlcmF0b3IgYXMgaXRzIGFjdG9yLiBJdCBmcmVlcyB0aGUKYm9hcmQncyByZWNvcmQgb25seTogYSBwcm9jZXNzIHN0aWxsIGhvbGRpbmcgdGhlIGxvY2FsIGxvY2sga2VlcHMgaXQgdW50aWwgaXQKZXhpdHMuCgpwb3NpdGlvbmFsIGFyZ3VtZW50czoKICBOQU1FICAgICAgICB0aGUgbGVhc2UgdG8gZnJlZQoKb3B0aW9uczoKICAtaCwgLS1oZWxwICBzaG93IHRoaXMgaGVscCBtZXNzYWdlIGFuZCBleGl0Cg==",
    "stderr": "",
    "window": [
-    1793600110.2170768,
-    1793600110.4044824
+    1798779732.0047143,
+    1798779732.0254002
    ],
    "files": {
     "cwd": "dir"
@@ -3366,6 +3366,12 @@
    "rust_tree": "clean",
    "platform": "linux",
    "candidate_sha256": "9a56a98d30123b27a3ee867fcae4d2210c89d1c34deda80ea392fe8e7be00c5d"
+  },
+  "help-break": {
+   "commit": "5f83f69161043e4ce91766c6a57b5aa0ac3b31a8",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "3aabf5637a861a072759eb53d39baa9f182f58dc4f53a9ee1c1887ab85b3f8c1"
   }
  }
 }

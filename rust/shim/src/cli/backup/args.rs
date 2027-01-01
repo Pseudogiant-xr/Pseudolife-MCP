@@ -475,7 +475,7 @@ fn help_at(width: usize) -> String {
         ("-h, --help", "show this help message and exit"),
         (
             "--data-dir DATA_DIR",
-            "bank data dir (default: PSEUDOLIFE_MCP_DATA_DIR, the lite tier's per-user dir, or ./data)",
+            "bank data dir (default: PSEUDOLIFE_MCP_DATA_DIR, or ./data)",
         ),
         ("--out OUT", "destination dir (default: <data-dir>/backups)"),
         (

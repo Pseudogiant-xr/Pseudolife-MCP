@@ -44,6 +44,7 @@ pub(crate) mod schedules {
         false
     }
 }
+use crate::cli::restore_cli::{LOCK_HELD, lock_held};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -571,10 +572,6 @@ pub(crate) fn version_key(v: &str) -> Option<Vec<u64>> {
     s.split('.').map(|p| p.parse().ok()).collect()
 }
 
-/// How a run says that the lock is held. A restore, a backup (the daily job's
-/// too) and a move hold the same one.
-const LOCK_HELD: &str = "another pseudolife-mcp update, restore, backup or move is running (pid ";
-
 /// The exclusive OS lock on `<data dir>/update.lock`, shared with the Python
 /// updater, held from before a run reads what to change until it exits; the
 /// pid beside it names the holder. A handed-off client run borrows it: when
@@ -641,9 +638,7 @@ impl UpdateLock {
                 // its pid file stays as it is.
                 return Ok(Self { held: None });
             }
-            return Err(UpdateError::usage(format!(
-                "{LOCK_HELD}{holder}); nothing was changed. Run this again when it has finished"
-            )));
+            return Err(UpdateError::usage(lock_held(holder)));
         }
         let _ = fs::write(&pid, format!("{}\n", std::process::id()));
         Ok(Self {
@@ -1360,8 +1355,8 @@ impl Update {
         self.report.exit_code
     }
     /// Keep the bank's volumes out of reach of a Docker prune, unless the user
-    /// switched that off. It never fails the update. `here`: this computer
-    /// runs the bank.
+    /// switched that off. It never fails the update. `here` means this
+    /// update selected the Docker tier.
     pub(crate) fn protect_volumes(&mut self, here: bool) {
         // A client hand-off child stands in for its parent, whose release may
         // know nothing of this; a plain --clients-only is no such run.

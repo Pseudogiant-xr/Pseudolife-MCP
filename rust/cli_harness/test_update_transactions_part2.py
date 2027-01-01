@@ -1941,6 +1941,7 @@ def test_a_server_the_docker_in_use_does_not_have_is_told_and_the_apps_are_updat
         pytest.skip("set PSEUDOLIFE_RUST_BINARY")
     from rust.ci import release_assets
     with host(tmp_path) as (repo, env, state_path):
+        del env["PSEUDOLIFE_KEEP_VOLUMES"]
         state = json.loads(state_path.read_text())
         state["canonical_missing"] = True
         state_path.write_text(json.dumps(state))
@@ -1966,6 +1967,11 @@ def test_a_server_the_docker_in_use_does_not_have_is_told_and_the_apps_are_updat
         assert report["tier"] == "client"
         if not unattended:
             assert report["ok"] and report["clients"]["ok"], report
+            volumes = [step for step in report["steps"] if "Bank volumes" in step]
+            assert volumes == [
+                "Bank volumes: no bank was confirmed through Docker. "
+                "This update can check only the selected engine, if available"
+            ]
         # It only looked: no container was changed.
         _only_probes(state_path)
 

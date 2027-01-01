@@ -27,7 +27,7 @@ fn lease_message_matches_python() {
     // The text postgres.py:_describe_lease_holder builds for these inputs.
     let tail = ". A bank has exactly one writer, because two would each save slots \
 from their own resident copy and erase each other's history. Stop that process first \
-(for the Docker daemon: `docker compose -f ops/docker-compose.yml stop pseudolife-daemon`), \
+(for the Docker daemon: `docker stop pseudolife-mcp-daemon`), \
 or point this one at a different database.";
     assert_eq!(
         lease_holder_message("pl_x", &[]),

@@ -3735,15 +3735,15 @@
   },
   "docker-lock-busy": {
    "home": null,
-   "utc_offset": 39600,
+   "utc_offset": 0,
    "exit": 2,
    "stdout": "",
-   "stderr": "cmVzdG9yZSBmYWlsZWQ6IGFub3RoZXIgcHNldWRvbGlmZS1tY3AgdXBkYXRlIGlzIHJ1bm5pbmcgKHBpZCA0MjQyKTsgbm90aGluZyB3YXMgY2hhbmdlZC4gUnVuIHRoaXMgYWdhaW4gd2hlbiBpdCBoYXMgZmluaXNoZWQK",
+   "stderr": "cmVzdG9yZSBmYWlsZWQ6IGFub3RoZXIgcHNldWRvbGlmZS1tY3AgdXBkYXRlLCByZXN0b3JlLCBiYWNrdXAgb3IgbW92ZSBpcyBydW5uaW5nIChwaWQgNDI0Mik7IG5vdGhpbmcgd2FzIGNoYW5nZWQuIFJ1biB0aGlzIGFnYWluIHdoZW4gaXQgaGFzIGZpbmlzaGVkCg==",
    "window": [
-    1794540224.067825,
-    1794540224.2591147
+    1798810484.608439,
+    1798810484.612882
    ],
-   "arm": "python",
+   "arm": "rust",
    "docker": [],
    "fixtures": "unchanged",
    "files": {
@@ -3761,6 +3761,12 @@
   }
  },
  "recorded_from_candidate": {
+  "docker-lock-busy": {
+   "commit": "1842173892723d288d316634ded3dd421853ed4f",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "653b34882b4e3dee3e47a4c63503268066f9e6c36d15894739aee920f3da46f6"
+  },
   "valid-dump-trailing-slash": {
    "commit": "23c82dbcf38dab40ed85c7387ca4cd1007627695",
    "rust_tree": "clean",

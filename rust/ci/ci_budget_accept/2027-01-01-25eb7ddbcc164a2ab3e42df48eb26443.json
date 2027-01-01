@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "08853b35a092022c",
+  "fingerprint": "c7130dccc1618165",
+  "reason": "One more test file in the fast set, tests/test_named_commands.py: it reads source texts, starts no process, and its four tests take about 2 seconds on the Linux dev box."
+}

@@ -257,8 +257,13 @@ if [ -n "$drops" ]; then
     fi
     note="fell by more than $MAX_ROW_DROP_PERCENT% since $(basename "$baseline"): $drops; last good dump: $good_dump"
     # restore.sh skips held dumps when no file is named; naming the last
-    # good one is still the unambiguous way back.
-    restore_hint=" To restore the last good backup instead: ops/restore.sh --backup-file '$(dirname "$baseline")/$good_dump'."
+    # good one is still the unambiguous way back. Only the rehearsal is named:
+    # no manifest says which database a dump is of, and two can share a folder.
+    # The command has a line of its own, so that no full stop is copied with it.
+    restore_hint="
+To try the last good dump without changing a bank (a rehearsal):
+    ops/restore.sh --backup-file '$(dirname "$baseline")/$good_dump'
+If this backup had its own --container, --db or --user, the rehearsal needs them too. If dumps of several databases share that folder, check first which one this dump is of."
 elif [ "$blind" -eq 1 ]; then
     note="no usable baseline among $n_history earlier backup record(s)$list_failures"
 fi
@@ -275,7 +280,7 @@ fi
     printf '  }\n}\n'
 } > "$manifest_out"
 if [ "$rotation" = held ]; then
-    echo "WARNING: ROW-COUNT GATE: $note. Rotation and mirror pruning are HELD: nothing older is deleted and the new dump is kept.$restore_hint If this is intended, re-run with --accept-row-drop; until then every backup holds." >&2
+    echo "WARNING: ROW-COUNT GATE: $note. Rotation and mirror pruning are HELD: nothing older is deleted and the new dump is kept. If this is intended, re-run with --accept-row-drop; until then every backup holds.$restore_hint" >&2
 elif [ "$rotation" = accepted ]; then
     echo "WARNING: ROW-COUNT GATE: $note. Accepted (--accept-row-drop): rotating, and this backup is the new baseline." >&2
 fi
