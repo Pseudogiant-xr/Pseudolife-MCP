@@ -147,19 +147,38 @@ without hooks: [Providers](providers.md#codex-specifics).
 
 ## Unattended install
 
-For an agent or a script, select unattended mode explicitly:
+**An agent asks you first.** A first install on this computer decides about
+many GB of disk and about where your notes go. So when nobody can answer (no
+terminal on stdin) and the command line makes no choice, the installer changes
+nothing, prints the questions with the flag for each answer, and exits with
+status 2. The agent puts them to you and runs the installer again with your
+answers, for example:
 
 ```bash
-ops/install.sh --yes
+ops/install.sh --yes --client claude,codex --extractor claude-only --codex-hook-trust yes
 # Windows (pwsh 7+):
-# ops/install.ps1 -Yes
+# ops/install.ps1 -Yes -Client claude,codex -Extractor claude-only -CodexHookTrust yes
 ```
 
-**What selects it.** `--yes` / `-Yes`, `PSEUDOLIFE_UNATTENDED=1`, and no
-terminal on stdin all select the same behaviour without prompts. A
-pseudo-terminal does not identify an agent: set that environment variable
-or pass the flag when no person can answer. The header says "Unattended
-install", and each default choice is reported.
+`--yes` / `-Yes`, `PSEUDOLIFE_UNATTENDED=1` or `--extractor` / `-Extractor` is a
+choice, and what you leave out then takes its default from the table below. A
+client-only install and a rerun never stop at the questions.
+
+**What selects unattended mode.** `--yes` / `-Yes`, `PSEUDOLIFE_UNATTENDED=1`,
+and no terminal on stdin. A pseudo-terminal does not identify an agent: set
+that environment variable or pass the flag when no person can answer. The
+header says "Unattended install", and each default choice is reported.
+
+**How it ends.** The last lines name the connected apps and then either
+"Done." or what still needs you, one line for each point. The exit status
+says the same:
+
+| Status | Meaning |
+|---|---|
+| 0 | Everything is set up |
+| 5 | It is set up, and the list at the end says what still needs you |
+| 2 | Refused; nothing was changed |
+| 1 | It stopped part way; a rerun finishes it |
 
 **What it does not grant.** These options take documented defaults; they do
 not grant consent to an optional firewall rule, exposure, hook trust or
@@ -172,7 +191,7 @@ scheduled jobs.
 | Extractor | The CPU sidecar on a fresh local install, which is refused when Docker reports 4 GiB of memory or less. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
 | Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list, and adds Antigravity when that folder exists and the list was detected ([Antigravity](providers.md#gemini-cli)). | Explicit client flags. Bank on this computer: name every app you use, because the list replaces the saved one. Bank on another computer (client-only install): [one run for each app](remote-bank.md#with-the-installer-client-only-path) |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
-| Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
+| Codex hooks | They receive no trust, and the end of the run lists that as open (status 5). | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
 | An `ask` firewall rule | Skipped with the finishing command. | On Linux, `--firewall-rule yes` authorizes that rule |
 | An `ask` client-update schedule | Skipped with the finishing command. | Client-only `--client-update-schedule yes\|HH:MM` opts into its timer |
@@ -1580,8 +1599,9 @@ dreams with the local model.
 
 You can run the installer again at any time: it keeps your answers and your
 memory. Every question, flag and refusal:
-[Install and move](docs/guide/install-and-move.md). For a script, or an
-agent that installs it for you:
+[Install and move](docs/guide/install-and-move.md). When an agent installs it
+for you, the installer first gives it the questions to ask you and changes
+nothing until your answers are on the command line:
 [unattended install](docs/guide/install-and-move.md#unattended-install).
 
 ### Check that it works
@@ -15356,8 +15376,8 @@ pseudolife-mcp connect <address> --read-code --client antigravity
 ```
 
 If Antigravity already works with your bank, you have nothing to do, even when
-an installer run reports a custom entry (with exit code 5 if you named
-Antigravity). If it does not work yet and `connect` leaves the entry alone:
+an installer run lists a custom entry as open (exit status 5). If it does not
+work yet and `connect` leaves the entry alone:
 
 1. Remove `pseudolife-memory` from `mcpServers` in
    `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added

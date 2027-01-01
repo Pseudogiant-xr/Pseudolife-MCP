@@ -148,6 +148,11 @@ def _menu(question: str) -> Callable:
     return read
 
 
+def _mode_question(only) -> list[str]:
+    """The modes that an agent's run asks the user about, in order."""
+    return re.findall(r"--?[eE]xtractor ([a-z-]+)", only(r"(?s)Which model reads the notes(.*?)Which apps share"))
+
+
 def _validate_set(only) -> list[str]:
     return re.findall(r'"([a-z-]*)"', only(r"\[ValidateSet\(([^)]*)\)\]\n(?: *#[^\n]*\n)*? *\[string\]\$Extractor\b"))
 
@@ -295,6 +300,7 @@ MARKED: dict[tuple[str, str], tuple[Callable, Callable]] = {
     (SH, "aliases"): (lambda only: re.findall(r"([a-z-]+)\) extractor_alias=([a-z-]+) ;;",
                                               only(r"((?:    [a-z-]+\) extractor_alias=[a-z-]+ ;;\n)+)")),
                       lambda cat: list(cat.aliases.items())),
+    (SH, "mode question"): (_mode_question, lambda cat: [m["id"] for m in cat.modes]),
     (SH, "mode menu"): (_menu("Which dream extractor"), lambda cat: list(cat.menu_order)),
     (SH, "claude menu"): (_menu("Which Claude model"), _menu_want(claude)),
     (SH, "openai menu"): (_menu("Which GPT model"), _menu_want(openai)),
@@ -307,6 +313,7 @@ MARKED: dict[tuple[str, str], tuple[Callable, Callable]] = {
     (PS, "lists"): (_ps_lists, _lists_want),
     (PS, "aliases"): (lambda only: re.findall(r'"([a-z-]+)" = "([a-z-]+)"', only(r"\$extractorAliases = @\{([^}]*)\}")),
                       lambda cat: list(cat.aliases.items())),
+    (PS, "mode question"): (_mode_question, lambda cat: [m["id"] for m in cat.modes]),
     (PS, "mode menu"): (_menu("Which dream extractor"), lambda cat: list(cat.menu_order)),
     (PS, "claude menu"): (_menu("Which Claude model"), _menu_want(claude)),
     (PS, "openai menu"): (_menu("Which GPT model"), _menu_want(openai)),

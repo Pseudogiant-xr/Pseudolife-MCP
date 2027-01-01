@@ -13,7 +13,9 @@
 # extractor choice -> compose up -> client hooks -> standing instructions ->
 # MCP registration -> health. Re-running is safe; re-running with a different
 # -Extractor is the supported way to switch modes.
-# Exit statuses: 0 completed, 1 operational failure, 2 usage or prerequisite refusal, 5 requested client or extractor setup incomplete.
+# Exit status: 0 everything is set up; 5 it is set up, and the list at the end
+# says what still needs you; 2 refused, nothing was changed; 1 it stopped part
+# way, and a rerun finishes it.
 #
 #   ops\install.ps1                                    # interactive
 #   ops\install.ps1 -Extractor sidecar -Client codex   # non-interactive
@@ -186,7 +188,11 @@ $EnvBegin = "# >>> pseudolife-mcp install (managed block — installer rewrites 
 $EnvEnd = "# <<< pseudolife-mcp install <<<"
 # >>> unattended mode >>>
 $interactive = ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) -and -not $Yes -and $env:PSEUDOLIFE_UNATTENDED -ne '1'
-if (-not $interactive -or $script:installerRerun) {
+# Redirected stdin alone chooses nothing: a first install then stops at "the
+# user's answers".
+$installerUnasked = -not $interactive -and -not $Yes -and $env:PSEUDOLIFE_UNATTENDED -ne '1' -and
+    -not $Extractor -and -not $ClientOnly -and -not $DaemonUrl -and -not $env:PSEUDOLIFE_MCP_DAEMON_URL
+if (-not $interactive -and -not $installerUnasked) {
     Write-Host "Unattended install: no prompts; documented defaults apply (explicit flags override)."
 }
 # <<< unattended mode <<<
@@ -916,6 +922,45 @@ if (-not $ClientOnly -and -not $DaemonUrl -and -not $env:PSEUDOLIFE_MCP_DAEMON_U
     if ($restoredExtractor) { Assert-ExtractorArgs }
 }
 # <<< recorded choices <<<
+# >>> the user's answers >>>
+# No terminal to ask on, and no choice made: the defaults would decide about
+# many GB of disk and about where the user's notes go. A rerun has its answers
+# in ops\.env, and so has an install from before they were recorded there.
+function Show-QuestionsForTheUser {
+    $found = @("claude", "codex", "gemini" | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }) -join ","
+    Write-Host "Nothing was changed: there is no terminal to ask on, and no choice on the command line."
+    Write-Host "If you are a coding agent, put these questions to the user, then run the installer with the answers."
+    Write-Host ""
+    Write-Host "  1. Where does the memory bank live?"
+    Write-Host "     On this computer: no flag. It needs Docker; on Linux, members of the docker group can become root."
+    Write-Host "     On another computer that already runs it: -ClientOnly -DaemonUrl <url> -PairingCode <code>, and questions 3 and 4 only."
+    Write-Host "  2. Which model reads the notes and turns them into facts?"
+    # >>> extractor catalogue: mode question >>>
+    Write-Host "     -Extractor sidecar: a local model on this computer. The notes stay here. About 11 GB of disk in all, and 7 GB of memory."
+    Write-Host "     -Extractor claude-only: Claude, through this computer's Claude Code login (Max plan). The notes go to Anthropic. About 5 GB of disk in all, and 2 GB of memory. No dreams while Claude does not answer."
+    Write-Host "     -Extractor claude-fallback: Claude as above, and the local model when Claude does not answer. Disk and memory as for sidecar."
+    Write-Host "     -Extractor openai-only: a GPT model, through this computer's Codex login (ChatGPT plan). The notes go to OpenAI. About 5 GB of disk in all, and 2 GB of memory. No dreams while OpenAI does not answer."
+    Write-Host "     -Extractor openai-fallback: a GPT model as above, and the local model when OpenAI does not answer. Disk and memory as for sidecar."
+    Write-Host "     -Extractor endpoint -ExtractorUrl <url> -Model <name>: a model server you name (LM Studio, Ollama, vLLM, a hosted one). The notes go to that server. About 5 GB of disk in all, and 2 GB of memory."
+    Write-Host "     -Extractor endpoint-fallback -ExtractorUrl <url> -Model <name>: that server, and the local model when it does not answer. Disk and memory as for sidecar."
+    # <<< extractor catalogue: mode question <<<
+    Write-Host "  3. Which apps share the memory? -Client <list>: claude, codex, gemini, claude-desktop, antigravity (found here: $(if ($found) { $found } else { 'none' }))."
+    Write-Host "  4. Only with codex: may Pseudolife's hooks run outside Codex's sandbox, and may Codex handle mail from other agents without asking?"
+    Write-Host "     Yes: -CodexHookTrust yes. Later updates then approve the hooks of each release too."
+    Write-Host "     No: -CodexHooks skip -Instructions append. Codex gets written instructions instead."
+    Write-Host ""
+    Write-Host "For example: ops\install.ps1 -Yes -Client $(if ($found) { "'$found'" } else { 'claude' }) -Extractor sidecar"
+    Write-Host "If the user leaves all of it to the defaults: ops\install.ps1 -Yes (the local model, every app found here, no Codex hooks)."
+}
+if ($installerUnasked) {
+    if (-not $script:installerRerun -and -not $Extractor -and
+            -not ((Test-Path -LiteralPath $envFile) -and @(Get-Content -LiteralPath $envFile) -ccontains $EnvBegin)) {
+        Show-QuestionsForTheUser
+        exit 2
+    }
+    Write-Host "Unattended install: no prompts; the recorded choices and documented defaults apply (explicit flags override)."
+}
+# <<< the user's answers <<<
 
 # -- presentation helpers -------------------------------------------------------
 # Art and color are interactive sugar only: NO_COLOR unset, no -NoArt, and an
@@ -4857,9 +4902,9 @@ function Get-CodexHookCompletionReason {
     switch ($hookState["codex"]) {
         "pending" {
             if ($codexSetup.recovery -clike "PseudoLife hooks await approval.*") {
-                "Hooks await approval. Open /hooks in the Codex CLI or Settings > Hooks in the Codex app. Review and trust the Pseudolife handlers, then start a new session."
+                "Hooks await approval, so Codex sessions start without a memory briefing. The user decides: open /hooks in the Codex CLI or Settings > Hooks in the Codex app, review and trust the Pseudolife handlers, then start a new session."
             } else {
-                "Hooks are not installed. Rerun the installer with -CodexHookTrust yes."
+                "Hooks are not installed, so Codex sessions start without a memory briefing. The user decides: rerun the installer with -CodexHookTrust yes, which installs them, lets them run outside Codex's sandbox, now and after each update, and lets Codex handle mail from other agents without asking; or with -CodexHooks skip, and Codex goes without them."
             }
         }
         "unavailable" {
@@ -4874,11 +4919,6 @@ function Get-CodexHookCompletionReason {
 function Get-ClientSetupWarnings {
     $script:httpCredentialWarnings
     if ($script:legacyClaude -eq "error") { "Claude Code legacy hook cleanup failed. See the repair above." }
-    if (-not $codexCredentialBootstrapFailed -and
-        ($hookState["codex"] -eq "pending" -or
-         ($CodexHooks -eq "skip" -and $hookState["codex"] -eq "unavailable"))) {
-        "Codex hook setup needs attention. $(Get-CodexHookCompletionReason)"
-    }
     if ($script:codexRuntimeDefaults -eq "failed") { "Codex runtime defaults were not confirmed. $script:codexRuntimeRecovery" }
     if ($script:geminiGuardWarning) { "Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in $($script:geminiSettingsFile)." }
     if ($script:geminiCredentialWarning) { $script:geminiCredentialWarning }
@@ -4886,8 +4926,8 @@ function Get-ClientSetupWarnings {
     foreach ($state in $instrState.Values) {
         if ($state -like "failed:*") { "Standing instructions could not be written to $($state.Substring(7)). Check permissions and rerun." }
     }
-    if ($script:extractorAutostartFailure -and -not $extractorRequested) {
-        "Extractor setup incomplete ($Extractor). $script:extractorAutostartFailure"
+    if ($script:extractorAutostartFailure) {
+        "The model that reads the notes (${Extractor}): $script:extractorAutostartFailure"
     }
     if ($script:clientScheduleState -eq "failed") { "Automatic client updates were not scheduled. See the scheduling command above." }
     if ($script:consoleSigninWarning) { "Console sign-in did not finish. Run pseudolife-mcp console once the reported problem is fixed." }
@@ -4908,15 +4948,17 @@ function Get-ClientCompletionReasons([string]$Provider, [string]$ConnectionFailu
             }
         }
         "codex" {
-            if (-not $codexCredentialBootstrapFailed -and $CodexHooks -ne "skip" -and $hookState["codex"] -eq "unavailable") {
+            # Who said no to the hooks, in this run or an earlier one, misses nothing.
+            if (-not $codexCredentialBootstrapFailed -and $CodexHooks -ne "skip" -and
+                $codexSetup.recovery -cnotlike "PseudoLife hooks stay off in Codex, as the user chose*") {
                 Get-CodexHookCompletionReason
             }
         }
     }
     if ($ConnectionFailure) { $ConnectionFailure }
 }
-$clientWarnings = @(Get-ClientSetupWarnings)
-$failedRequests = @()
+$connectedClients = @()
+$unfinished = @()
 foreach ($provider in $clients) {
     $label = switch ($provider) {
         "claude" { "Claude Code" }
@@ -4925,33 +4967,28 @@ foreach ($provider in $clients) {
         "antigravity" { "Google Antigravity" }
         "gemini" { "Gemini CLI" }
     }
+    if ($label -and -not $script:clientSetupFailures[$provider]) { $connectedClients += $label }
     foreach ($reason in Get-ClientCompletionReasons $provider $script:clientSetupFailures[$provider]) {
-        $reason = $reason -replace '[\r\n]+', ' '
-        if ($requestedClients -contains $provider) {
-            $failedRequests += "Requested client setup incomplete ($label). $reason"
-        } else {
-            $clientWarnings += "Detected client setup incomplete ($label). $reason"
-        }
+        $unfinished += "${label}: $($reason -replace '[\r\n]+', ' ')"
     }
 }
-if ($extractorRequested -and $script:extractorAutostartFailure) {
-    $failedRequests += "Requested extractor setup incomplete ($Extractor). $script:extractorAutostartFailure"
-}
-if ($clientWarnings.Count) {
-    [Console]::Error.WriteLine("Warnings")
-    foreach ($warning in $clientWarnings) { [Console]::Error.WriteLine($warning) }
-}
-if ($failedRequests.Count) {
-    $script:nativeRunDone = $true
-    foreach ($failure in $failedRequests) { [Console]::Error.WriteLine($failure) }
+$unfinished += @(Get-ClientSetupWarnings)
+$script:nativeRunDone = $true
+Write-Host ""
+if ($connectedClients.Count) { Write-Host "Connected to the memory: $($connectedClients -join ', ')." }
+if ($unfinished.Count) {
+    Write-Host "Set up, but not finished. This needs you:"
+    foreach ($part in $unfinished) { Write-Host "  - $part" }
+    Write-Host "Everything else is set up. Run the installer again after a fix: it keeps what is there and checks these points."
     exit 5
 }
-$script:nativeRunDone = $true
 Write-Host "Done. First session: tell your coding agent to remember something."
 # <<< client setup result <<<
 } finally {
     try {
         Remove-NativeStage
+        # ops\install.ps1 makes the exit status of it: see the header.
+        $global:pseudolifeInstallerRefused = -not $script:nativeHostChanging
         # An exit after the run's first change to the host (an exit, an error or
         # Ctrl-C) says the run stopped part way; nothing is undone.
         if ($script:nativeHostChanging -and -not $script:nativeRunDone -and -not $script:nativePartWaySaid) {

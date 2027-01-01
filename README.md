@@ -182,8 +182,9 @@ dreams with the local model.
 
 You can run the installer again at any time: it keeps your answers and your
 memory. Every question, flag and refusal:
-[Install and move](docs/guide/install-and-move.md). For a script, or an
-agent that installs it for you:
+[Install and move](docs/guide/install-and-move.md). When an agent installs it
+for you, the installer first gives it the questions to ask you and changes
+nothing until your answers are on the command line:
 [unattended install](docs/guide/install-and-move.md#unattended-install).
 
 ### Check that it works

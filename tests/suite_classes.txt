@@ -71,6 +71,7 @@ live test_hooks_digest.py
 live test_i18n_readme.py
 live test_image_supply_chain_pins.py
 live test_installed_acceptance.py
+live test_installer_asks_first.py
 live test_installer_bank_question_native.py
 live test_installer_bash32.py
 live test_installer_board_token_native.py

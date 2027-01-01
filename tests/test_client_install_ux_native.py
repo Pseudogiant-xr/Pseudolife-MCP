@@ -18,7 +18,7 @@ import pytest
 
 from tests.test_installer_client_only_native import _Shell, _stub
 from tests.test_installer_client_only_ps_native import _PowerShell, _q
-from tests.installer_fragments import _bash_variants
+from tests.installer_fragments import _bash_variants, needs_you
 from tests.test_installer_reruns_native import BEGIN, END, managed
 
 
@@ -242,16 +242,15 @@ def test_completion_lists_separate_failures_in_order(tmp_path, shell):
         + "\n".join(_marker_block(source, "client setup result")) + "\n"
     )
     assert proc.returncode == 5, proc.stdout + proc.stderr
-    assert proc.stderr.splitlines()[-7:] == [
-        "Warnings",
+    assert needs_you(proc.stdout) == [
+        "Claude Code: Fixture Claude repair.",
+        "Codex: Fixture Codex repair.",
+        "Gemini CLI: Fixture Gemini repair.",
         "The claude HTTP registration was preserved. The daemon requires a bearer token. "
         "Verify the registration's bearer credential in the client.",
         "The codex HTTP registration was preserved. The daemon requires a bearer token. "
         "Verify the registration's bearer credential in the client.",
-        "Detected client setup incomplete (Gemini CLI). Fixture Gemini repair.",
-        "Requested client setup incomplete (Claude Code). Fixture Claude repair.",
-        "Requested client setup incomplete (Codex). Fixture Codex repair.",
-        "Requested extractor setup incomplete (claude-only). Fixture extractor repair.",
+        "The model that reads the notes (claude-only): Fixture extractor repair.",
     ]
 
 
@@ -294,8 +293,8 @@ def test_an_antigravity_step_without_a_report_is_a_failure(tmp_path, shell):
         + "\n".join(_marker_block(source, "client setup result")) + "\n"
     )
     assert proc.returncode == 5, proc.stdout + proc.stderr
-    assert "Requested client setup incomplete (Google Antigravity). The native client stopped" in proc.stderr
-    assert "Done." not in proc.stdout
+    [named] = needs_you(proc.stdout)
+    assert named.startswith("Google Antigravity: The native client stopped")
 
 
 def _stage(path, start, end):
@@ -303,7 +302,7 @@ def _stage(path, start, end):
 
 
 @pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
-def test_requested_client_instruction_write_failure_is_a_warning(tmp_path, shell):
+def test_an_instruction_write_failure_is_named_at_the_end(tmp_path, shell):
     if shell == "powershell":
         runner = _PowerShell(tmp_path)
         path = "ops/install-native.ps1"
@@ -330,11 +329,9 @@ def test_requested_client_instruction_write_failure_is_a_warning(tmp_path, shell
         + "\n".join(_marker_block(_read(path), "client registration state")) + "\n"
         + "\n".join(_marker_block(_read(path), "client setup result")) + "\n"
     )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert proc.returncode == 5, proc.stdout + proc.stderr
     assert "REMAINING_STEPS_FINISHED" in proc.stdout
-    assert proc.stdout.splitlines()[-1] == "Done. First session: tell your coding agent to remember something."
-    assert proc.stderr.splitlines()[-2:] == [
-        "Warnings",
+    assert needs_you(proc.stdout) == [
         f"Standing instructions could not be written to {display_path}. Check permissions and rerun.",
     ]
 
@@ -343,7 +340,7 @@ EXTRACTOR_FAILURE = (
     "Shim autostart registration or start failed. "
     "Fix the reported error and rerun the installer with the same extractor mode."
 )
-REQUESTED_EXTRACTOR_FAILURE = "Requested extractor setup incomplete (claude-only). " + EXTRACTOR_FAILURE
+NAMED_EXTRACTOR_FAILURE = "The model that reads the notes (claude-only): " + EXTRACTOR_FAILURE
 
 
 def _run_extractor_fixture(runner, *, mode="", answer=None, locked=False, macos=False):
@@ -441,42 +438,37 @@ def test_extractor_autostart_failure_at_completion(tmp_path, shell, choice):
     proc = _run_extractor_fixture(runner, mode=mode, answer=answer, locked=locked, macos=choice == "macos")
     output = proc.stdout + proc.stderr
     assert "REMAINING_STEPS_FINISHED" in proc.stdout
-    assert proc.returncode == (5 if choice in ("flag", "prompt", "locked-flag") else 0), output
+    assert proc.returncode == (0 if choice in ("default", "enter", "locked-restored") else 5), output
     assert ("AUTOSTART extractor-shim install-autostart claude" in proc.stdout) == (
         choice in ("flag", "prompt", "restored") or locked
     )
-    if choice in ("flag", "prompt"):
-        assert proc.stderr.splitlines()[-1] == REQUESTED_EXTRACTOR_FAILURE
+    if choice in ("flag", "prompt", "restored"):
+        assert needs_you(proc.stdout) == [NAMED_EXTRACTOR_FAILURE]
     elif choice == "locked-flag":
-        assert proc.stderr.splitlines() == [
-            "Could not determine the owner of the fixture task.",
-            "Requested extractor setup incomplete (claude-only). An existing Windows scheduled task was left unchanged "
+        assert proc.stderr.splitlines() == ["Could not determine the owner of the fixture task."]
+        assert needs_you(proc.stdout) == [
+            "The model that reads the notes (claude-only): An existing Windows scheduled task was left unchanged "
             "because it was registered from an elevated shell, belongs to another account, or its run-as account could "
             "not be verified. Ask the task owner or a Windows administrator to remove it before rerunning the installer "
             "with the same extractor mode.",
         ]
     elif choice == "locked-restored":
         assert proc.stderr.splitlines() == ["Could not determine the owner of the fixture task."]
-        assert proc.stdout.splitlines()[-1] == "Done. First session: tell your coding agent to remember something."
+        assert needs_you(proc.stdout) == []
     elif choice == "macos":
         lead = "WARNING: Native shim autostart is unavailable on macOS. Start the shim by hand with "
         tail = ", or rerun the installer with --extractor sidecar."
-        line, blank, heading, warning = proc.stderr.splitlines()
-        assert [blank, heading, warning] == ["", "Warnings", line.removeprefix("WARNING: ")]
+        [line] = proc.stderr.splitlines()
+        assert needs_you(proc.stdout) == [line.removeprefix("WARNING: ")]
         assert line.startswith(lead) and line.endswith(tail)
         assert shlex.split(line[len(lead):-len(tail)]) == [
             runner.path(runner.bin / "fixture-shim"), "extractor-shim", "claude", "--repo", runner.path(ROOT),
             "--port", "8082", "--model", "haiku",
         ]
     else:
-        assert proc.stdout.splitlines()[-1] == "Done. First session: tell your coding agent to remember something."
-        if choice == "restored":
-            assert proc.stderr.splitlines()[-2:] == [
-                "Warnings", "Extractor setup incomplete (claude-only). " + EXTRACTOR_FAILURE
-            ]
-        else:
-            assert "Extractor mode: sidecar" in proc.stdout
-            assert proc.stderr == ""
+        assert needs_you(proc.stdout) == []
+        assert "Extractor mode: sidecar" in proc.stdout
+        assert proc.stderr == ""
 
 
 @pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
@@ -491,7 +483,7 @@ def test_explicit_extractor_failure_survives_a_plain_rerun(tmp_path, shell, sele
     second = _run_extractor_fixture(runner)
     for proc in (first, second):
         assert proc.returncode == 5, proc.stdout + proc.stderr
-        assert proc.stderr.splitlines()[-1] == REQUESTED_EXTRACTOR_FAILURE
+        assert needs_you(proc.stdout) == [NAMED_EXTRACTOR_FAILURE]
     assert "PSEUDOLIFE_INSTALL_EXTRACTOR_REQUESTED=claude-only\n" in record
     assert "Managed configuration unchanged" in second.stdout
 
@@ -509,10 +501,8 @@ def test_only_matching_managed_provenance_restores_an_explicit_extractor(tmp_pat
         "PSEUDOLIFE_INSTALL_EXTRACTOR_REQUESTED=claude-only\n" + managed(**choices), encoding="utf-8")
     runner = _PowerShell(tmp_path) if shell == "powershell" else _Shell(shell, tmp_path)
     proc = _run_extractor_fixture(runner)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert proc.stderr.splitlines()[-2:] == [
-        "Warnings", "Extractor setup incomplete (claude-only). " + EXTRACTOR_FAILURE,
-    ]
+    assert proc.returncode == 5, proc.stdout + proc.stderr
+    assert needs_you(proc.stdout) == [NAMED_EXTRACTOR_FAILURE]
 
 
 @pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
@@ -542,9 +532,7 @@ def test_new_explicit_extractor_replaces_the_saved_marker(tmp_path, shell):
     runner = _PowerShell(tmp_path) if shell == "powershell" else _Shell(shell, tmp_path)
     proc = _run_extractor_fixture(runner, mode="openai-only")
     assert proc.returncode == 5, proc.stdout + proc.stderr
-    assert proc.stderr.splitlines()[-1] == (
-        "Requested extractor setup incomplete (openai-only). " + EXTRACTOR_FAILURE
-    )
+    assert needs_you(proc.stdout) == ["The model that reads the notes (openai-only): " + EXTRACTOR_FAILURE]
     record = env_file.read_text(encoding="utf-8")
     assert "PSEUDOLIFE_INSTALL_EXTRACTOR_REQUESTED=openai-only\n" in record
     assert "PSEUDOLIFE_INSTALL_EXTRACTOR_REQUESTED=claude-only\n" not in record
@@ -594,16 +582,13 @@ def test_claude_hook_credentials_failure_at_completion(tmp_path, shell, requeste
         + "\n".join(_marker_block(source, "client token files")) + "\n"
         + continued + "\n".join(_marker_block(source, "client setup result")) + "\n"
     )
-    assert proc.returncode == (5 if requested else 0), proc.stdout + proc.stderr
+    assert proc.returncode == 5, proc.stdout + proc.stderr
     assert "REMAINING_STEPS_FINISHED" in proc.stdout
     assert "fixture settings write failed" in proc.stdout + proc.stderr
-    label = "Requested" if requested else "Detected"
-    assert proc.stderr.splitlines()[-1] == (
-        f"{label} client setup incomplete (Claude Code). Hook credentials were not written. "
+    assert needs_you(proc.stdout) == [
+        "Claude Code: Hook credentials were not written. "
         f"Set the daemon URL and token file in the env block of {settings_display} as shown above."
-    )
-    if not requested:
-        assert proc.stderr.splitlines()[-2] == "Warnings"
+    ]
 
 
 @pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)

@@ -2345,7 +2345,44 @@ async fn hooks_awaiting_approval_name_the_trust_flag() {
             recovery.contains("memory_message") && recovery.contains("/hooks"),
             "{trust}: {recovery}"
         );
+        // And says what it allows.
+        assert!(
+            recovery.contains("outside Codex's sandbox") && recovery.contains("The user decides"),
+            "{trust}: {recovery}"
+        );
     }
+}
+
+/// The installers end a run with what still needs the user. A no is no such
+/// thing, in the run that gave it and in every later one.
+#[test]
+fn hooks_that_the_user_declined_are_not_missing() {
+    use crate::setup::codex_hook_consent::write;
+    let world = World::new();
+    let home = world.home.clone();
+    let pending = || Report {
+        status: "pending".into(),
+        recovery: Some("PseudoLife hooks await approval.".into()),
+        ..Report::default()
+    };
+    let recovery = |report: &mut Report| {
+        as_chosen(&home, report);
+        report.recovery.clone().unwrap()
+    };
+    assert!(recovery(&mut pending()).starts_with("PseudoLife hooks await approval."));
+    write(&home, Consent::Yes).unwrap();
+    assert!(recovery(&mut pending()).starts_with("PseudoLife hooks await approval."));
+    write(&home, Consent::No).unwrap();
+    assert!(
+        recovery(&mut pending())
+            .starts_with("PseudoLife hooks stay off in Codex, as the user chose")
+    );
+    // A failure stays one.
+    let mut failed = Report {
+        status: "unavailable".into(),
+        ..pending()
+    };
+    assert!(recovery(&mut failed).starts_with("PseudoLife hooks await approval."));
 }
 
 /// A git runner answering by subcommand: `(code, output)` for `rev-parse`

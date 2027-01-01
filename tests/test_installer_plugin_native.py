@@ -21,7 +21,7 @@ import subprocess
 
 import pytest
 
-from tests.installer_fragments import _bash_fixture_path, _bash_variants, _between
+from tests.installer_fragments import _bash_fixture_path, _bash_variants, _between, needs_you
 from tests.test_installer_existing_upgrade_native import _fixture_env
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -376,15 +376,11 @@ def test_plugin_failure_is_reported_at_completion(variant, tmp_path, requested):
                    else _run_powershell(tmp_path, scenario))
     assert f"claude|plugin install --yes {PLUGIN_ID}" in calls
     assert "REMAINING_STEPS_FINISHED" in proc.stdout.decode()
-    assert proc.returncode == (5 if requested else 0), _all_output(proc)
-    lines = proc.stderr.decode().splitlines()
-    label = "Requested" if requested else "Detected"
-    assert lines[-1] == (
-        f"{label} client setup incomplete (Claude Code). Plugin was not installed. "
+    assert proc.returncode == 5, _all_output(proc)
+    assert needs_you(proc.stdout.decode()) == [
+        f"Claude Code: Plugin was not installed. "
         f"'claude plugin install {PLUGIN_ID}' failed. Fix the reported error and rerun the installer."
-    )
-    if not requested:
-        assert lines[-2] == "Warnings"
+    ]
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
@@ -424,10 +420,10 @@ def test_powershell_unreadable_plugin_registry_does_not_abort(tmp_path, clients,
     assert "REMAINING_STEPS_FINISHED" in proc.stdout.decode()
     assert calls == []
     if clients == "claude":
-        assert proc.stderr.decode().splitlines()[-1] == (
-            f"Requested client setup incomplete (Claude Code). Plugin was not installed. "
+        assert needs_you(proc.stdout.decode()) == [
+            f"Claude Code: Plugin was not installed. "
             f"Could not read the Claude Code plugin registry at {registry}. Fix its permissions and rerun the installer."
-        )
+        ]
     else:
         assert proc.stderr == b""
         assert "Could not read the Claude Code plugin registry" not in proc.stdout.decode()
@@ -443,17 +439,13 @@ def test_bash_unreadable_plugin_registry_does_not_abort(tmp_path, bash, requeste
                                  profile_var="CLAUDE_CODE_PLUGIN_CACHE_DIR",
                                  profile_dir=registry.parent.name))
     assert "REMAINING_STEPS_FINISHED" in proc.stdout.decode()
-    assert proc.returncode == (5 if requested else 0), _all_output(proc)
+    assert proc.returncode == 5, _all_output(proc)
     registry_path = _bash_fixture_path(bash, registry, _fixture_env(tmp_path / "bash-env"))
-    lines = proc.stderr.decode().splitlines()
-    label = "Requested" if requested else "Detected"
-    assert lines[-1] == (
-        f"{label} client setup incomplete (Claude Code). Plugin was not installed. "
+    assert needs_you(proc.stdout.decode()) == [
+        f"Claude Code: Plugin was not installed. "
         f"Could not read the Claude Code plugin registry at {registry_path}. "
         "Fix its permissions and rerun the installer."
-    )
-    if not requested:
-        assert lines[-2] == "Warnings"
+    ]
     assert calls == []
 
 

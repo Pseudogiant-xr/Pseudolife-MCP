@@ -139,7 +139,8 @@ def test_a_first_native_install_refuses_an_old_release_before_asking_anything(tm
     assert "predates this installer" in output, output[-3000:]
     asked = _asked_before_refusal(output)
     assert not asked, f"asked {asked} before the refusal:\n{output[-2000:]}"
-    assert code == 1
+    # install.ps1, not the script it runs, gives a refusal its own status.
+    assert code == (2 if shell == "sh" else 1)
     assert not (repo / "ops" / ".env").exists()
 
 

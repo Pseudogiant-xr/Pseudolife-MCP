@@ -18,7 +18,7 @@ import pytest
 
 from tests import installer_sandbox
 from tests import native_client_stub as native_stub
-from tests.installer_fragments import _bash_fixture_path, _bash_variants, _between, _marker_block
+from tests.installer_fragments import _bash_fixture_path, _bash_variants, _between, _marker_block, needs_you
 from tests.native_helper_standin import require_native_binary
 from tests.user_path_guard import _inside, _path_difference, user_path_unchanged
 
@@ -660,11 +660,9 @@ def test_an_entry_whose_launcher_is_gone_is_left_and_its_fix_is_the_last_word(
     proc, output, calls, settings = _run_existing(
         shell, tmp_path, client=client, config=config, manager_exit=0, migrate_exit=5,
         complete=True, bearer=True, gemini_flags=True, requested=requested)
-    assert proc.returncode == (5 if requested else 0), output
+    assert proc.returncode == 5, output
     label = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI"}[client]
-    which = "Requested" if requested else "Detected"
-    assert proc.stderr.decode().splitlines()[-1] == (
-        f"{which} client setup incomplete ({label}). correct the fixture entry"), output
+    assert needs_you(proc.stdout.decode()) == [f"{label}: correct the fixture entry"], output
     assert "STATE=failed\n" in output
     assert "custom registered command" not in output and "in place" not in output
     assert not [call for call in calls if " mcp add" in call.replace("|", " ") and "--help" not in call]
@@ -699,15 +697,15 @@ def test_a_gemini_settings_file_that_cannot_be_read_is_left_alone(
     assert proc.returncode == 5, output
     assert not [call for call in calls if call.startswith("gemini|mcp add")]
     assert settings.read_bytes() == config.encode()
-    last = proc.stderr.decode().splitlines()[-1]
-    assert last.startswith("Requested client setup incomplete (Gemini CLI). Gemini CLI's settings file ")
+    [last] = needs_you(proc.stdout.decode())
+    assert last.startswith("Gemini CLI: Gemini CLI's settings file ")
     assert reason in last and "left as it is" in last
     assert last.endswith("Correct it, then rerun the installer.")
 
 
 @pytest.mark.parametrize("guard_status, credential, inherited, exit_code", [
     ("enabled", "", False, 0),
-    ("not-verified", "", False, 0),
+    ("not-verified", "", False, 5),
     ("absent", "", False, 5),
     ("enabled", "missing", False, 5),
     ("enabled", "missing", True, 0),
@@ -731,10 +729,9 @@ def test_requested_gemini_rerun_checks_the_guard_and_the_credential(
     assert proc.returncode == exit_code, output
     assert ("was not verified" in output) == (guard_status == "not-verified")
     if guard_status == "not-verified":
-        assert "Warnings\n" in output.replace("\r\n", "\n")
-        assert "Check the pseudolife-memory entry in ~/.gemini/settings.json." in output
-    assert ("Requested client setup incomplete (Gemini CLI)" in output) == (exit_code == 5)
-    if exit_code == 5:
+        [named] = needs_you(proc.stdout.decode())
+        assert named.endswith("Check the pseudolife-memory entry in ~/.gemini/settings.json.")
+    elif exit_code == 5:
         if credential == "missing":
             reason = (
                 "The daemon requires a bearer token, and the existing Gemini CLI stdio entry has no credential in "
@@ -746,9 +743,9 @@ def test_requested_gemini_rerun_checks_the_guard_and_the_credential(
                 "The existing stdio registration has no verifiable no-spawn guard. "
                 "Set PSEUDOLIFE_MCP_NO_SPAWN=1 in the existing entry, then rerun."
             )
-        assert proc.stderr.decode().splitlines()[-1] == f"Requested client setup incomplete (Gemini CLI). {reason}"
-    else:
-        assert "STATE=present-current" in output
+        assert needs_you(proc.stdout.decode()) == [f"Gemini CLI: {reason}"]
+    if exit_code == 0:
+        assert needs_you(proc.stdout.decode()) == [] and "STATE=present-current" in output
     assert "synthetic-inherited" not in output
     calls = (tmp_path / "calls.txt").read_text(encoding="utf-8")
     assert "mcp add" not in calls

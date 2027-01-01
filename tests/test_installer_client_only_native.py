@@ -32,7 +32,7 @@ from tests import native_client_stub as native_stub
 
 from tests.client_credentials_fixture import read_token, write_token_file
 from tests.installer_fragments import (
-    _bash_fixture_path, _bash_variants, _between, _heredoc_payload, _marker_block,
+    _bash_fixture_path, _bash_variants, _between, _heredoc_payload, _marker_block, needs_you,
 )
 from tests.user_path_guard import user_path_unchanged
 from tests.test_installer_existing_upgrade_native import _fixture_env
@@ -1159,16 +1159,15 @@ COMPLETION_CASES = [
 
 
 @pytest.mark.parametrize("kwargs,reason", COMPLETION_CASES)
-@pytest.mark.parametrize("requested,status", [("codex gemini", 5), ("", 0)])
+@pytest.mark.parametrize("requested", ["codex gemini", ""], ids=["requested", "detected"])
 @BASH
-def test_incomplete_client_leaves_other_steps_running(bash, tmp_path, kwargs, reason, requested, status):
+def test_incomplete_client_leaves_other_steps_running(bash, tmp_path, kwargs, reason, requested):
     proc, _ = _codex_wiring(_Shell(bash, tmp_path), requested=requested, **kwargs)
-    assert proc.returncode == status, proc.stdout + proc.stderr
+    assert proc.returncode == 5, proc.stdout + proc.stderr
     other_state = "present" if kwargs.get("native_exit") else "shim-env"
     assert f"MCP_GEMINI={other_state}" in proc.stdout
     assert "REMAINING_STEPS_FINISHED" in proc.stdout
-    label = "Requested" if requested else "Detected"
-    assert proc.stderr.splitlines()[-1] == f"{label} client setup incomplete (Codex). {reason}"
+    assert needs_you(proc.stdout) == [f"Codex: {reason}"]
     assert FIXTURE_TOKEN not in proc.stdout + proc.stderr
 
 
@@ -1195,8 +1194,8 @@ def test_a_gemini_entry_that_cannot_be_used_reports_only_that_client(bash, tmp_p
     assert proc.returncode == 5, proc.stdout + proc.stderr
     assert "MCP_CODEX=shim-env" in proc.stdout
     assert "REMAINING_STEPS_FINISHED" in proc.stdout
-    assert proc.stderr.splitlines()[-1].startswith(
-        f"Requested client setup incomplete (Gemini CLI). {reason}")
+    [named] = needs_you(proc.stdout)
+    assert named.startswith(f"Gemini CLI: {reason}")
     assert (shell.home / ".gemini" / "settings.json").read_text(encoding="utf-8") == settings
     assert "fixture-other" not in proc.stdout + proc.stderr
 
@@ -1214,7 +1213,7 @@ def test_the_command_that_replaces_an_http_entry_is_ready_to_run(bash, tmp_path)
     folder.mkdir()
     shell = _Shell(bash, folder)
     proc, _ = _codex_wiring(shell, requested="codex gemini", gemini_settings=GEMINI_ELSEWHERE_HTTP)
-    program, *words, launcher = shlex.split(proc.stderr.splitlines()[-1].split(", run: ")[1])
+    program, *words, launcher = shlex.split(needs_you(proc.stdout)[0].split(", run: ")[1])
     assert [program, *words] == ["gemini", *gemini_swap(shell.path(folder / "keys" / "remote.token"))], proc.stderr
     assert Path(launcher).name == "pseudolife-mcp"
 
@@ -1224,7 +1223,7 @@ def test_the_advice_names_the_settings_file_that_gemini_reads(bash, tmp_path):
     shell = _Shell(bash, tmp_path)
     shell.env["GEMINI_CLI_HOME"] = str(shell.home)
     proc, _ = _codex_wiring(shell, requested="codex gemini", gemini_settings=GEMINI_ELSEWHERE)
-    assert f"in {shell.home}/.gemini/settings.json and set" in proc.stderr
+    assert f"in {shell.home}/.gemini/settings.json and set" in proc.stdout
 
 
 @pytest.mark.parametrize("transport,repair", [
@@ -1240,20 +1239,22 @@ def test_bearer_transport_failure_names_the_right_repair(bash, tmp_path, transpo
         + _block("client registration state") + _block("client registration helpers")
         + "check_client_http_auth claude\n" + _block("client setup result"))
     assert proc.returncode == 5, proc.stdout + proc.stderr
-    assert proc.stderr.splitlines()[-1] == f"Requested client setup incomplete (Claude Code). {repair}"
+    assert needs_you(proc.stdout) == [f"Claude Code: {repair}"]
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"runtime_failed": True},
                                     {"existing": "pseudolife-memory\ncommand: custom-shim\n{PSEUDOLIFE_MCP_NO_SPAWN=1}"}])
 @BASH
-def test_successful_client_setup_and_rerun_exit_zero(bash, tmp_path, kwargs):
+def test_client_setup_and_rerun_end_with_what_is_missing(bash, tmp_path, kwargs):
     proc, _ = _codex_wiring(_Shell(bash, tmp_path), requested="codex gemini", show_ladder=True, **kwargs)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    missing = needs_you(proc.stdout)
+    assert proc.returncode == (5 if missing else 0), proc.stdout + proc.stderr
+    assert len(missing) == (1 if kwargs.get("runtime_failed") else 0)
+    assert "Connected to the memory: Codex, Gemini CLI.\n" in proc.stdout
     assert "REMAINING_STEPS_FINISHED" in proc.stdout
-    assert proc.stdout.splitlines()[-1] == "Done. First session: tell your coding agent to remember something."
     codex_ladder = proc.stdout.split("  OpenAI Codex\n", 1)[1]
     if kwargs.get("runtime_failed"):
-        assert "Warnings\nCodex runtime defaults were not confirmed." in proc.stderr
+        assert missing[0].startswith("Codex runtime defaults were not confirmed.")
         assert codex_ladder.startswith("    [!] MCP transport        stdio shim")
         assert "    [!] Runtime defaults     not confirmed -" in codex_ladder
     elif kwargs.get("existing"):
@@ -1281,21 +1282,21 @@ def test_a_claude_hook_write_failure_is_reported_at_completion(bash, tmp_path, d
         + "\nprintf 'CLIENT_SETUP_CONTINUED\\n'\n" + _block("client setup result"),
         strict="set -eu",
     )
-    assert proc.returncode == (5 if requested else 0), proc.stdout + proc.stderr
+    assert proc.returncode == 5, proc.stdout + proc.stderr
     assert "CLIENT_SETUP_CONTINUED" in proc.stdout
-    lines = proc.stderr.splitlines()
-    label = "Requested" if requested else "Detected"
-    assert lines[-1] == (
-        f"{label} client setup incomplete (Claude Code). "
-        "Hooks were not installed. Fix the hook error above and rerun the installer."
-    )
-    if not requested:
-        assert lines[-2] == "Warnings"
+    assert needs_you(proc.stdout) == [
+        "Claude Code: Hooks were not installed. Fix the hook error above and rerun the installer."]
 
 
 CODEX_HOOK_APPROVAL = (
-    "Hooks await approval. Open /hooks in the Codex CLI or Settings > Hooks in the Codex app. "
-    "Review and trust the Pseudolife handlers, then start a new session."
+    "Hooks await approval, so Codex sessions start without a memory briefing. The user decides: open /hooks in the "
+    "Codex CLI or Settings > Hooks in the Codex app, review and trust the Pseudolife handlers, then start a new session."
+)
+CODEX_HOOKS_ASK = (
+    "Hooks are not installed, so Codex sessions start without a memory briefing. The user decides: rerun the installer "
+    "with --codex-hook-trust yes, which installs them, lets them run outside Codex's sandbox, now and after each "
+    "update, and lets Codex handle mail from other agents without asking; or with --codex-hooks skip, and Codex goes "
+    "without them."
 )
 CODEX_HOOK_REPORTS = [
     pytest.param("unavailable", "The fixture could not write hooks.",
@@ -1313,39 +1314,39 @@ CODEX_HOOK_REPORTS = [
 def test_codex_hook_failure_is_reported_at_completion(bash, tmp_path, hook_status, recovery, reason, requested):
     report = json.dumps(dict(status=hook_status, source="manual", instructions="present", recovery=recovery))
     proc, adds = _codex_wiring(_Shell(bash, tmp_path), requested=requested, hook_report=report)
-    assert proc.returncode == (5 if requested else 0), proc.stdout + proc.stderr
+    assert proc.returncode == 5, proc.stdout + proc.stderr
     assert adds and "MCP_GEMINI=shim-env" in proc.stdout
     assert "REMAINING_STEPS_FINISHED" in proc.stdout
     assert recovery in proc.stdout
-    label = "Requested" if requested else "Detected"
-    assert proc.stderr.splitlines()[-1] == f"{label} client setup incomplete (Codex). {reason}"
-    if not requested:
-        assert "Warnings" in proc.stderr.splitlines()
+    assert needs_you(proc.stdout) == [f"Codex: {reason}"]
 
 
 CODEX_PENDING_CASES = [
     pytest.param("ask", False, "No hooks are installed.", id="unattended"),
-    pytest.param("ask", True, "PseudoLife hooks await approval. Use Codex /hooks.", id="declined"),
-    pytest.param("no", False, "PseudoLife hooks await approval. Use Codex /hooks.", id="opt-out"),
+    pytest.param("ask", True, "PseudoLife hooks await approval. Use Codex /hooks.", id="awaiting"),
+    pytest.param("no", False, "PseudoLife hooks stay off in Codex, as the user chose, fixture.", id="opt-out"),
 ]
 
 
 @pytest.mark.parametrize("trust,interactive,recovery", CODEX_PENDING_CASES)
 @BASH
-def test_pending_codex_hooks_warn_without_failing(bash, tmp_path, trust, interactive, recovery):
+def test_pending_codex_hooks_are_named_unless_the_user_said_no(bash, tmp_path, trust, interactive, recovery):
     shell = _Shell(bash, tmp_path)
     report = json.dumps(dict(status="pending", source="manual", instructions="present", recovery=recovery))
     proc, adds = _codex_wiring(shell, requested="codex gemini", hook_report=report,
                                hook_trust=trust, hook_interactive=interactive)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    missing = needs_you(proc.stdout)
+    assert proc.returncode == (5 if missing else 0), proc.stdout + proc.stderr
     assert adds and "REMAINING_STEPS_FINISHED" in proc.stdout
     [hook_args] = [line for line in shell.logged() if line.startswith("hook-options|")]
     assert f" --trust {trust} " in hook_args
     assert ("--non-interactive" in hook_args) is not interactive
-    reason = CODEX_HOOK_APPROVAL if recovery.startswith("PseudoLife") else (
-        "Hooks are not installed. Rerun the installer with --codex-hook-trust yes."
-    )
-    assert proc.stderr.splitlines()[-2:] == ["Warnings", "Codex hook setup needs attention. " + reason]
+    if "the user chose" in recovery:
+        assert missing == []
+    elif "await approval" in recovery:
+        assert missing == ["Codex: " + CODEX_HOOK_APPROVAL]
+    else:
+        assert missing == ["Codex: " + CODEX_HOOKS_ASK]
 
 
 @BASH
@@ -1354,27 +1355,24 @@ def test_codex_hook_and_connection_failures_are_reported_separately(bash, tmp_pa
                              recovery="The fixture could not write hooks."))
     proc, _ = _codex_wiring(_Shell(bash, tmp_path), requested="codex gemini", hook_report=report, add_exit=17)
     assert proc.returncode == 5, proc.stdout + proc.stderr
-    assert proc.stderr.splitlines()[-2:] == [
-        "Requested client setup incomplete (Codex). Hooks could not be set up. "
-        "Fix the hook problem reported above and rerun the installer.",
-        "Requested client setup incomplete (Codex). MCP registration failed (exit 17). "
-        "Fix the CLI error above and rerun the installer.",
+    assert needs_you(proc.stdout) == [
+        "Codex: Hooks could not be set up. Fix the hook problem reported above and rerun the installer.",
+        "Codex: MCP registration failed (exit 17). Fix the CLI error above and rerun the installer.",
     ]
 
 
 @BASH
-def test_requested_codex_instruction_failure_is_a_warning(bash, tmp_path):
+def test_a_codex_instruction_failure_is_named_at_the_end(bash, tmp_path):
     report = json.dumps({
         "status": "ready", "source": "manual", "instructions": "skipped",
         "instructions_error": {"file": "fixture-AGENTS.md", "cause": "fixture write failed"},
         "recovery": "Standing instructions could not be written: fixture write failed",
     })
     proc, adds = _codex_wiring(_Shell(bash, tmp_path), requested="codex gemini", hook_report=report)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert proc.returncode == 5, proc.stdout + proc.stderr
     assert adds and "REMAINING_STEPS_FINISHED" in proc.stdout
-    assert proc.stdout.splitlines()[-1] == "Done. First session: tell your coding agent to remember something."
-    assert proc.stderr.splitlines()[-2:] == [
-        "Warnings", "Codex standing instructions could not be written. Check the Codex home and file permissions.",
+    assert needs_you(proc.stdout) == [
+        "Codex standing instructions could not be written. Check the Codex home and file permissions.",
     ]
 
 
@@ -1531,28 +1529,23 @@ def _whole_client_only_run(bash, tmp_path, board_server, *, connect_report: str 
 
 
 @BASH
-def test_unattended_detected_clients_keep_success_when_native_install_fails(bash, tmp_path, board_server):
+def test_unattended_detected_clients_are_named_when_the_native_install_fails(bash, tmp_path, board_server):
     _, proc, _, _, _, _ = _whole_client_only_run(
         bash, tmp_path, board_server, native_exit=7, requested=False)
     output = proc.stdout + proc.stderr
-    assert proc.returncode == 0, output
+    assert proc.returncode == 5, output
     assert "the native client could not be installed" in output
-    lines = proc.stderr.splitlines()
-    assert "Warnings" in lines
-    assert (
-        "Detected client setup incomplete (Claude Code). Hooks were not installed because the native client is "
-        "unavailable. Fix the native client install and rerun the installer."
-    ) in lines
-    assert (
-        "Detected client setup incomplete (Claude Code). the pseudolife-mcp shim is unavailable (see the message above), "
-        "and a remote daemon needs it: an HTTP registration cannot carry the token file. Fix that and re-run."
-    ) in lines
-    assert lines[-1] == (
-        "Detected client setup incomplete (Gemini CLI). shim unavailable for Gemini CLI (see warnings above), "
-        "and a remote daemon needs it: an HTTP registration cannot carry the token file. Fix that and re-run."
-    )
-    assert "Requested client setup incomplete" not in output
-    assert proc.stdout.splitlines()[-1] == "Done. First session: tell your coding agent to remember something."
+    # The fixture's codex is found too, and is not one that setup can talk to.
+    named = needs_you(proc.stdout)
+    assert [line for line in named if not line.startswith("Codex: ")] == [
+        "Claude Code: Hooks were not installed because the native client is "
+        "unavailable. Fix the native client install and rerun the installer.",
+        "Claude Code: the pseudolife-mcp shim is unavailable (see the message above), "
+        "and a remote daemon needs it: an HTTP registration cannot carry the token file. Fix that and re-run.",
+        "Gemini CLI: shim unavailable for Gemini CLI (see warnings above), "
+        "and a remote daemon needs it: an HTTP registration cannot carry the token file. Fix that and re-run.",
+    ]
+    assert "Connected to the memory" not in output
 
 
 @BASH
@@ -1712,10 +1705,10 @@ def test_client_only_connect_failure_keeps_the_native_client_and_reports_partial
     assert "could not check the existing registration" in output and "the fixture refuses" in output
     assert "Nothing was changed" not in output and "nothing was changed" not in output
     assert "stopped part way" not in output
-    assert proc.stderr.splitlines()[-1] == (
-        "Requested client setup incomplete (Claude Code). pseudolife-mcp connect could not check the existing "
-        "registration (exit 1: the fixture refuses). Fix the reported problem and rerun the installer."
-    )
+    assert needs_you(proc.stdout) == [
+        "Claude Code: pseudolife-mcp connect could not check the existing registration "
+        "(exit 1: the fixture refuses). Fix the reported problem and rerun the installer."
+    ]
     assert any(call.startswith("gemini|mcp add -s user") for call in shell.logged())
     assert (installed / "pseudolife-mcp").is_file()
     settings = json.loads((shell.home / ".claude" / "settings.json").read_text(encoding="utf-8"))
@@ -1730,7 +1723,7 @@ def test_client_only_current_registration_with_refused_token_is_incomplete(bash,
         bash, tmp_path, board_server, connect_report=plan, connect_exit=0, current_recovery=DENIED_CREDENTIAL)
     assert proc.returncode == 5, proc.stdout + proc.stderr
     assert proc.stdout.count("If the daemon is unreachable, this can take up to 180 seconds.") == 1
-    assert proc.stderr.splitlines()[-1] == "Requested client setup incomplete (Claude Code). " + DENIED_CREDENTIAL
+    assert needs_you(proc.stdout) == ["Claude Code: " + DENIED_CREDENTIAL]
     calls = shell.logged()
     assert len([call for call in calls if call.startswith("shim|installer credentials verify-token-file")]) == 1
     assert not any(call.startswith("shim|connect") and "--yes" in call for call in calls)
