@@ -21,7 +21,6 @@ mod unattended;
 mod windows_job;
 
 use super::lease::lock as os_lock;
-use super::restore_cli::{LOCK_HELD, lock_held};
 pub(crate) use clients::stale_hook_approval_notice;
 pub(crate) use options::Options;
 use seams::{Environment, compose_args, compose_environment, display, stamp, tree_state};
@@ -45,6 +44,7 @@ pub(crate) mod schedules {
         false
     }
 }
+use crate::cli::restore_cli::{LOCK_HELD, lock_held};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
