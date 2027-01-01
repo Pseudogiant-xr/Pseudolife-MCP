@@ -59,11 +59,6 @@ def test_static_contract_is_package_independent_and_detects_wrong_headers(blocke
         assert run.compare_case(c, None, wrong)["diffs"]
 
 
-def test_health_golden_host_adjustment_without_package(blocked):
-    run.load_golden("tokens")
-    run.load_golden("tokenless")
-
-
 def test_seed_paths_without_package_or_connections(blocked, monkeypatch):
     import principal_fixtures as fixtures
     from rust.harness_support import bank_fixture, database_guard, schema
@@ -77,8 +72,8 @@ def test_seed_paths_without_package_or_connections(blocked, monkeypatch):
     bank = run.pg.PREFIX + "fixture"
     monkeypatch.setattr(bank_fixture, "assert_disposable_database", lambda conn: bank)
     monkeypatch.setattr(database_guard, "assert_disposable_database", lambda conn: bank)
-    for name in ("tokens", "stamped", "json-float-shortest-ties", "null-embedding", "unconstrained-dims"):
-        run.SCENARIOS[name]().prepare_template("dbname=" + bank)
+    fixtures.prepare_bank("dbname=" + bank)
+    fixtures.seed_principal(conn, "fixture")
     assert conn.execute.called
 
 
@@ -148,28 +143,3 @@ def test_environment_vectors_and_wrong_parser_control(blocked):
         check(lambda env: ({}, None), environment_principal)
     with pytest.raises(AssertionError):
         check(env_auth, lambda *args: "default")
-
-
-def test_host_shape_and_malformed_controls(blocked, tmp_path):
-    from host_memory import memory_shape
-    proc, cg = tmp_path / "proc", tmp_path / "cgroup"
-    proc.mkdir()
-    cg.mkdir()
-    assert memory_shape(cg, proc) == {"source": "unavailable"}
-    (proc / "status").write_text("VmRSS: 12 kB\nVmHWM: 19 kB\n")
-    assert memory_shape(cg, proc) == {"source": "process", "near_limit": None,
-                                     "rss_bytes": "<free int>", "rss_peak_bytes": "<free int>"}
-    (cg / "memory.current").write_text("100")
-    (cg / "memory.max").write_text("1000")
-    (cg / "memory.stat").write_text("anon 40\nfile 60\ninactive_file 50\n")
-    (cg / "memory.events").write_text("max 2\noom 0\noom_kill 0\n")
-    good = {"source": "cgroup", "current_bytes": 100, "working_set_bytes": 50,
-            "limit_bytes": 1000, "used_fraction": 0.05, "near_limit": False,
-            "anon_bytes": 40, "file_bytes": 60, "rss_bytes": 12000,
-            "rss_peak_bytes": 19000, "events": {"max": 2, "oom": 0, "oom_kill": 0}}
-    assert run.normalize_memory(good) == memory_shape(cg, proc)
-    for key, value in (("source", "unavailable"), ("used_fraction", "<free float>"),
-                       ("current_bytes", "<free int>"), ("near_limit", "<free bool>"),
-                       ("events", {"oom": "<free int>"}), ("limit_bytes", True)):
-        wrong = {**good, key: value}
-        assert run.normalize_memory(wrong) != memory_shape(cg, proc)

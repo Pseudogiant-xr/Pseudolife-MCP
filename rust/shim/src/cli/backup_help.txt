@@ -2,6 +2,7 @@ usage: pseudolife-mcp backup [-h] [--data-dir DATA_DIR] [--out OUT]
                              [--keep-days KEEP_DAYS] [--container CONTAINER]
                              [--daemon-container DAEMON_CONTAINER] [--db DB]
                              [--user USER] [--db-port DB_PORT]
+                             [--schedule | --unschedule | --due]
 
 Back up the memory bank (pg_dump + state archive).
 
@@ -12,8 +13,9 @@ options:
   --out OUT             destination dir (default: <data-dir>/backups)
   --keep-days KEEP_DAYS
                         rotate this tool's own backups older than N days
-                        (default 7); 0 keeps only this run's files (Docker:
-                        the newest three pairs)
+                        (default 7; on Docker, without this option, also one
+                        for each of the 4 weeks and 6 months before); 0 keeps
+                        only this run's files (Docker: the newest three pairs)
   --container CONTAINER
                         Docker PostgreSQL container
   --daemon-container DAEMON_CONTAINER
@@ -22,3 +24,7 @@ options:
   --user USER           Docker database role (default: daemon configuration)
   --db-port DB_PORT     PostgreSQL port inside the Docker container (default:
                         daemon configuration)
+  --schedule            back up this computer's bank every day from now on
+  --unschedule          stop the daily backup; the backups stay
+  --due                 back up only when the last good backup is a day old
+                        (what the daily job runs)

@@ -34,18 +34,13 @@ answer for that path (unquoted, without the query). One scrub per path.
 
 ## Declarations
 
-Declared route cases and `/health` keys live one file each under
-`../declared/`, read by `run.py` at import:
+Declared `/health` keys live one file each under `../declared/`, read by
+`run.py` at import:
 
-- `declared/cases/<slug>.json`, `{"case": "<case name>", "declared":
-  "<owner: what>"}`: that case of `gate_cases`, `Tokens` or `Tokenless`
-  must answer `501 not_implemented` on the Rust side. The pull request that
-  serves the route deletes the file; a file naming a case no scenario has
-  stops `run.py` with the stale name.
 - `declared/health/<slug>.json`, `{"key": "<key>"}`: a `/health` key only
   Python emits. The pull request that adds the Rust producer deletes it.
 
 `<slug>` is the name lowercased with each run of other characters replaced
-by `-` (`maintainer known GET` is `maintainer-known-get.json`).
+by `-` (`migration_partial` is `migration-partial.json`).
 
 The `mcp-search-explain` oracle scenarios compare `structuredContent` and bank state, not the duplicate MCP text block. Python prints an unbounded trace half-life as `Infinity` in that text; Rust prints JSON `null`, and both structured results use `null`. This accepted presentation difference is recorded in `divergences/mcp-surface-w2-g/mcp-search-explain-text-nonfinite.md`.

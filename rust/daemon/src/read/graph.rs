@@ -102,6 +102,14 @@ pub(crate) async fn route(
             .map(Value::Object);
         }
         if path == "/api/dream/status" {
+            // `doctor`'s question alone: whether a dream could reach a model
+            // now. The endpoint is asked, the bank is not read.
+            if s(&q, "extractor") == Some("check") {
+                let dreaming = !ready.dream_run.flight.view().0.is_null();
+                let cfg = svc.runtime_config();
+                let found = crate::dream::extractor::check::check(&cfg.dream, dreaming).await;
+                return Ok(json!({"extractor_check": found}));
+            }
             return crate::dream::service::status(&ready, &svc.runtime_config()).await;
         }
         let mut v = {

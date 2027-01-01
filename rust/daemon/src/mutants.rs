@@ -15,7 +15,7 @@ pub fn active(_name: &str) -> bool {
     false
 }
 
-/// Let the trust-bind corpus exercise the configured host policy while
+/// Let a test exercise the configured host policy while
 /// its actual listener stays on loopback. Release builds never override it.
 pub fn loopback_bind_fixture() -> bool {
     supports_loopback_bind_fixture()

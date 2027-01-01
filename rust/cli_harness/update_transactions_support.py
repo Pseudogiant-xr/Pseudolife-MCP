@@ -47,6 +47,17 @@ DOCKER = r'''
 import gzip,io,json,os,pathlib,sys,tarfile,time
 p=pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"])
 s=json.loads(p.read_text());a=sys.argv[1:]
+# curl inside the server's container, asked on stdin (issue #2740): the
+# fixture's own server answers, and the state stays as it is.
+if a[:2]==["exec","-i"] and a[3:4]==["curl"]:
+ import re,urllib.request
+ if a[2]!=s["running"]["Id"]:sys.stderr.write("Error response from daemon: No such container: "+a[2]);sys.exit(1)
+ ask=dict(re.findall(r'^(url|header) = "(.*)"$',sys.stdin.read(),re.M))
+ url=ask["url"].replace(":8765",":"+s["config"]["services"]["pseudolife-daemon"]["ports"][0]["published"])
+ request=urllib.request.Request(url,headers=dict([ask["header"].split(": ",1)]) if "header" in ask else {})
+ try:reply=urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request,timeout=10);body=reply.read().decode()+"\n"+str(reply.status)
+ except urllib.error.HTTPError as error:body="\n"+str(error.code)
+ sys.stdout.write(body);sys.exit(0)
 def models_overlay(s,files):
  # The Rust overlay that carries the models volume at /models: the checkout
  # one always, the release one when the row models it (models_overlay).
@@ -76,14 +87,20 @@ elif a[:1]==["inspect"] and a[-1:]==[PG]:
  if pg is None:code=1;out="error: no such object: "+PG
  elif "-f" in a:
   f=a[a.index("-f")+1]
-  if "State.Status" in f:out=pg["Id"]+"|"+pg.get("status","running")+"|"+pg.get("health","healthy")
+  # Docker 29 leaves Health out where there is none, and a template that names it fails.
+  if "State.Status" in f:
+   status=pg.get("status","running");health=pg.get("health","healthy")
+   if not health and ".State.Health" in f:code=1;out='template parsing error: map has no entry for key "Health"'
+   else:out=pg["Id"]+"|"+status+"|"+(json.dumps({"Status":status,**({"Health":{"Status":health}} if health else {})}) if "json .State" in f else health)
   elif "Config.Env" in f:out=json.dumps(pg["Config"]["Env"])
   elif "Labels" in f:out=json.dumps(pg["Config"]["Labels"])
   else:out=pg["Id"]
  else:out=json.dumps([pg])
 elif a[:2]==["exec",PG] and pg is not None and "stat" in a:out=pg.get("owner","999")
 elif a[:2]==["exec",PG] and pg is not None and any("pg_controldata" in v for v in a):out=pg.get("identity","7300000000000000001")
-elif a[:1]==["pull"] and "/pseudolife-pg:" in a[-1]:code=int(bool(s.get("pg_pull_fails")))
+elif a[:1]==["pull"] and "/pseudolife-pg:" in a[-1]:
+ code=int(bool(s.get("pg_pull_fails")))
+ if code==0:s["images"].setdefault(a[-1],"sha256:release-pg")
 # The collation facts update compares before moving the bank (issue #2224):
 # the running server's and the release image's, the same libraries by
 # default; a row that sets pg_image_facts models a release built on others.
@@ -108,7 +125,28 @@ elif a[:1]==["compose"] and "up" in a and a[-1]=="pseudolife-pg":
   pg["Id"]="pg-new";pg["health"]=s.get("pg_comes") if s.get("pg_comes") in ("unhealthy","starting") else "healthy"
   # "starting" never turns healthy: the harness interrupts the wait.
   if pg["health"]=="starting":mark="pg-up-requested"
+  # The container carries its definition's hash also when it does not start.
+  if s.get("pg_hash_always"):pg["Config"]["Labels"]["com.docker.compose.config-hash"]=s["pg_release_hash"]
   if pg["health"]=="healthy":pg["Config"]["Labels"]["com.docker.compose.config-hash"]=s["pg_release_hash"]
+# Compose's temporary name for a replacement; this fixture recreates at once.
+elif a[:1]==["inspect"] and "_pseudolife-" in a[-1]:code=1;out="Error: No such container"
+# The container that keeps the bank's volumes, and the two it learns them from.
+elif a[:2]==["container","inspect"]:
+ known={PG:pg,"pseudolife-mcp-daemon":s["running"],**s.get("keepers",{})}.get(a[-1])
+ if known is None:code=1;out="Error: No such container: "+a[-1]
+ else:out=json.dumps([known])
+elif a[:1]==["create"] and "keep-volumes" in a[a.index("--name")+1]:
+ if s.get("keeper_fails"):code=1;sys.stderr.write("Error response from daemon: fixture refusal\n\nRun 'docker create --help' for more information\n")
+ else:
+  out=a[a.index("--name")+1]
+  mounts=[dict(q.split("=",1) for q in v.split(",") if "=" in q) for f,v in zip(a,a[1:]) if f=="--mount"]
+  s.setdefault("keepers",{})[out]={"Id":out,"Name":"/"+out,"Image":a[-2],"State":{"Running":False},
+   "Mounts":[{"Type":"volume","Name":m["src"],"Destination":m["dst"]} for m in mounts if "src" in m],
+   "HostConfig":{"RestartPolicy":{"Name":a[a.index("--restart")+1]}},
+   "Config":{"Labels":dict(v.split("=",1) for f,v in zip(a,a[1:]) if f=="--label")}}
+elif a[:1]==["start"] and "keep-volumes" in a[-1]:s["keepers"][a[-1]]["State"]["Running"]=True
+elif a[:2]==["rm","--force"] and "keep-volumes" in a[-1]:s.get("keepers",{}).pop(a[-1],None)
+elif a[:1]==["ps"] and "label=org.pseudolife.keeps-volumes" in a:out="\n".join(s.get("keepers",{}))
 elif a[:1]==["inspect"] and s.get("canonical_missing"):code=1;out="Error: No such container"
 elif a[:1]==["inspect"]:
  if "--format" in a: out=s["running"]["Image"]
@@ -130,6 +168,9 @@ elif a[:2]==["image","inspect"] and a[-1] in s.get("orphaned",[]):code=1;out="Er
 elif a[:1] in (["run"],["create"]) and any(v in s.get("orphaned",[]) for v in a):
  # The containerd image store: an ID no name refers to any more no longer resolves.
  code=1;out="Error response from daemon: No such image"
+elif a[:2]==["image","inspect"] and a[2:] in ([(pg or {}).get("Image")],[s["running"]["Image"]]):
+ # Whole, as the container that keeps the volumes asks for the stack's images.
+ out=json.dumps([{"Id":a[2],"Config":{"Labels":None}}])
 elif a[:2]==["image","inspect"]:
  if "Created" in " ".join(a): out="2026-01-01|"+s["images"].get(a[-1],s["running"]["Image"])
  elif a[-1] in s["images"]: out=s["images"][a[-1]]
@@ -140,6 +181,7 @@ elif a[:1]==["port"]:out="127.0.0.1:9876" if a[-1]=="8765/tcp" else "127.0.0.1:5
 elif a[:2]==["volume","inspect"]:
  if s.get("volume_inspect_failure"):code=1
  else:out=json.dumps(s.get("volume_inspections",{}).get(a[-1],[]))
+elif a[:1]==["ps"] and a[-1].startswith("ancestor="): out="other" if a[-1][9:] in s.get("used_images",[]) else ""
 elif a[:1]==["ps"]: out=s["running"]["Id"]
 elif a[:1]==["pull"]:
  rust="-rust:" in a[-1];archived="@sha256:" in a[-1]
@@ -177,6 +219,7 @@ elif a[:1]==["run"]:
  else:
   schema=s.get("target_schema",58) if "--schema-version" in a else s.get("archive_schema",59) if any("@sha256:" in v for v in a) else 58
   out=str(schema) if "--schema-version" in a else f"SCHEMA_META_VERSION = {schema}\n"
+elif a==["info","--format","{{.ID}}"]:out="ENGINE:FIXTURE"
 elif a[:1]==["tag"]:
  # The containerd image store: an ID no name refers to any more no longer resolves.
  if a[-2] in s.setdefault("orphaned",[]):code=1;out="Error response from daemon: No such image: "+a[-2]
@@ -244,6 +287,7 @@ elif a[:1]==["compose"]:
     mounts.append({"Type":"volume","Name":"fixture-project_pseudolife_rust_models","Destination":"/models","RW":True})
    s["running"]["Config"]["Env"]=env;s["running"]["Mounts"]=mounts
    s["running"]["Id"]=s.get("replacement_id",s["running"]["Id"])
+elif a[:1]==["exec"] and a[-1]=="/data/last-backup.json":out=s.get("last_backup","")
 elif a[:1]==["exec"]:
  if "df" in a: out="Filesystem 1024-blocks Used Available Capacity Mounted on\n"+("overlay 99999999 1 1 99% /" if s.get("low_disk") else "overlay 99999999 1 99999998 1% /")
  elif "--host-state" in a or "pseudolife_memory.maintainer_setup" in a:
@@ -280,8 +324,11 @@ raise SystemExit(code)
 
 
 BACKUP = r'''
-import gzip,io,json,os,pathlib,sys,tarfile
+import gzip,io,json,os,pathlib,sys,tarfile,time
 p=pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"]);s=json.loads(p.read_text());s["calls"].append(["fixture-backup",*sys.argv[1:]])
+# The script's record of the last backup, which it copies into the daemon.
+if s.get("script_records"):
+ s["last_backup"]=json.dumps({"dump":"x","created_at":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"rotation":"ok","tables":{}})
 p.write_text(json.dumps(s))
 if s["failure"]=="backup":raise SystemExit(1)
 a=sys.argv[1:];flag="-OutDir" if "-OutDir" in a else "--out-dir"
@@ -425,6 +472,9 @@ volumes:
                 name = self.path.rsplit("/", 1)[-1]
                 with (home / "native-requests.log").open("a", encoding="utf-8") as log:
                     log.write(name + "\n")
+                # A download the harness interrupts.
+                while json.loads(state_path.read_text() or "{}").get("native_hold"):
+                    time.sleep(0.05)
                 served = current.get("native", {}).get(name)
                 if served is None:
                     self.send_response(404)
@@ -466,7 +516,7 @@ volumes:
                 if deployed and not current.get("archived_python") and current.get("wait_for_rust"):
                     (home / "rust-health-requested").touch()
                 body = json.dumps({"status": "starting" if waiting else "error" if deployed and failure == "health" or not deployed and failure == "stopped" or not deployed and current.get("daemon_down") or not deployed and current.get("daemon_down_on_new_pg") and (current.get("postgres") or {}).get("Id") in ("pg-new", *(("pg-restored",) if current.get("daemon_down_after_put_back") else ())) else "ok",
-                                   "version": "wrong" if deployed and failure == "version" else "0.23.1" if current.get("archived_python") else current.get("target_version", "0.21.1") if deployed else current.get("running_version", "0.21.0"),
+                                   "version": "wrong" if deployed and failure == "version" else "0.23.1" if current.get("archived_python") else current.get("answers", {}).get(current["running"]["Id"]) or current.get("target_version", "0.21.1") if deployed else current.get("running_version", "0.21.0"),
                                    "schema": (59 if failure == "schema" or current.get("archived_python") else current.get("target_schema", 58)) if deployed else current.get("running_schema", 58),
                                    "auth": True, "persist_errors": 0,
                                    "updates": {"unattended_daemon": not current.get("unattended_daemon_off")}}).encode()
@@ -553,6 +603,10 @@ volumes:
                PSEUDOLIFE_NATIVE_ARCHIVE_URL=url + "/native",
                PSEUDOLIFE_SHIM_RUNTIMES=str(home / "runtimes"),
                PSEUDOLIFE_SHIM_LAUNCHER=str(home / ("launcher.exe" if os.name == "nt" else "launcher")),
+               # The container that keeps the volumes has its own test.
+               PSEUDOLIFE_KEEP_VOLUMES="off",
+               # A real scheduler is no part of the fixture.
+               PSEUDOLIFE_BACKUP_JOB="off",
                UPDATE_FIXTURE_STATE=str(state_path), UPDATE_FIXTURE_BACKUPS=str(repo / "data/backups"))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

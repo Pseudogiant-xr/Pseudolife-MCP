@@ -71,25 +71,11 @@ def test_explicit_fixture_artifacts_override_callers_real_model(monkeypatch):
     assert run.rust_env(fixture) == {**fixture, "PSEUDOLIFE_DAEMON_STATIC_DIR": str(run.REPO / "frontend/dist")}
 
 
-@pytest.mark.parametrize("name,status,body", [
-    ("coordination hub (authenticated)", 401, {"error": "agent_required"}),
-    ("api agents coordination view", 200, {"agents": []}),
-])
-def test_foundation_compares_implemented_board_routes(name, status, body):
-    import run as foundation
-
-    case = next(c for c in foundation.Tokens().cases() if c["name"] == name)
-    response = {"status": status, "headers": {}, "json": body}
-    result = foundation.compare_case(case, response, response)
-    assert not result["diffs"], result["diffs"]
-    assert result["declared"] is None
-
-
 @pytest.mark.parametrize("invalid", [False, True])
 def test_foundation_snapshot_clock_is_validated_per_request(invalid):
     import run as foundation
 
-    case = next(c for c in foundation.Tokens().cases() if c["name"] == "api agents coordination view")
+    case = foundation.case("coordination view", "GET", "/api/agents?view=coordination")
     py = {"status": 200, "headers": {}, "json": {"snapshot_at": 1000.2},
           "_clock_window": [1000.0, 1000.5]}
     rs = {"status": 200, "headers": {}, "json": {"snapshot_at": 2000.2},

@@ -853,6 +853,12 @@ docker compose --env-file .env -f docker-compose.stack.yml up -d --wait --wait-t
 curl --fail http://127.0.0.1:8765/health
 ```
 
+Once the `pseudolife-mcp` client is on the Docker host,
+`pseudolife-mcp installer keep-volumes on` starts a small container outside
+the stack that
+[keeps the bank's volumes safe from a Docker prune](configuration.md#the-bank-survives-a-clean-up-of-docker).
+`pseudolife-mcp update` on that host does the same.
+
 If the daemon's log shows `could not download` for its models (the stack's
 network has no internet access, or a proxy only the host knows), install
 them once into the models volume from the default network, then start the
@@ -1054,8 +1060,10 @@ disk/host. To replace a bank from that pair, run
 [Backup and restore](configuration.md#backups) explains
 the space checks, restore confirmation and safety backup. Checkout
 `ops/backup.*` / `ops/restore.*` remain available for mirrored backups and
-scratch restore rehearsals. An update's automatic backup
-is additional protection, not a backup schedule.
+scratch restore rehearsals. A stack that the installer did not set up has no
+daily backup until `pseudolife-mcp update` or
+`pseudolife-mcp backup --schedule` has run on its host
+([the daily backup](configuration.md#the-daily-backup)).
 
 The manager must preserve project `pseudolife-mcp`, service names
 `pseudolife-pg` / `pseudolife-daemon`, container names
@@ -1115,9 +1123,11 @@ docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{printl
 
 With `--keep-days 36500` the backup deletes no earlier one. Without it, a
 backup removes the backups that are older than seven days, apart from the
-newest three. Go on only when it has printed the paths of both files, the
-dump and the state archive. The backup needs 8 GiB of free disk, both where
-the backups go and in Docker's storage, and writes nothing when it refuses.
+newest eight, one for each of the four weeks before and one for each of the
+six months before those. Go on only when it has printed the paths of both
+files, the dump and the state archive. The backup needs 2 GiB of free disk plus
+one and a half times the size of the bank, both where the backups go and in
+Docker's storage, and writes nothing when it refuses.
 Without a backup, do step 9 only if you want the memory gone for good.
 
 The second command prints one line for each volume or folder: its type, its
@@ -1140,6 +1150,7 @@ Run the ones that apply to your install.
 ```bash
 pseudolife-mcp extractor-shim uninstall-autostart claude   # a claude-only or claude-fallback install
 pseudolife-mcp extractor-shim uninstall-autostart codex    # an openai-only or openai-fallback install
+pseudolife-mcp backup --unschedule                         # the daily backup; your backups stay
 pseudolife-mcp update --unschedule                         # a scheduled update, if you set one up
 pseudolife-mcp expose off                                  # a Tailscale forward, if you set one up
 tailscale serve --https=8443 off                           # the Console's tailnet address, if `maintainer setup` made one
@@ -1148,19 +1159,22 @@ tailscale serve --https=8443 off                           # the Console's tailn
 If you gave `maintainer setup` another port with `--https-port`, use that
 port in the last line.
 
-What the first three commands remove, in case the client is already gone:
+What the first four commands remove, in case the client is already gone:
 
 | | Linux (`systemctl --user`, files in `~/.config/systemd/user`) | Windows (Task Scheduler) |
 |---|---|---|
 | Extractor shim autostart | `pseudolife-sonnet-shim.service` (Claude), `pseudolife-codex-shim.service` | `Pseudolife Claude Shim`, `Pseudolife Codex Shim` |
+| Daily backup | `pseudolife-backup.timer`, with a `.service` of the same name | `Pseudolife Backup` |
 | Scheduled update | `pseudolife-update.timer`, `pseudolife-client-update.timer`, each with a `.service` of the same name | `Pseudolife Unattended Update`, `Pseudolife Client Update` |
 
 By hand on Linux: `systemctl --user disable --now <name>`, delete the
 files, then `systemctl --user daemon-reload`. On Windows, delete the tasks
 in Task Scheduler.
 
-On macOS Pseudolife registers neither: it has no autostart for the
-extractor shim and no `update --schedule`. Stop the shim if you started
+On macOS Pseudolife registers only the daily backup, as
+`~/Library/LaunchAgents/org.pseudolife.backup.plist`; by hand, run
+`launchctl bootout gui/$(id -u)/org.pseudolife.backup` and delete that file.
+It has no autostart for the extractor shim and no `update --schedule`. Stop the shim if you started
 one by hand, and remove any entry of your own scheduler that runs
 `pseudolife-mcp`.
 
@@ -1264,6 +1278,10 @@ docker compose -p pseudolife-mcp down
 ```
 
 It removes the containers and their network. It does not remove a volume.
+One small container stays, `pseudolife-mcp-keep-volumes` (after an update
+perhaps with a number behind the name): it keeps your memory safe from
+`docker volume prune -a`. Leave it while you keep the volumes; step 9 removes
+it.
 If you chose another project name, use it after `-p` (`docker compose ls -a`
 lists the names). If a stack manager deployed the bank, remove the stack
 there instead and keep its volumes.
@@ -1282,7 +1300,9 @@ In PowerShell:
 docker image ls --format '{{.Repository}}:{{.Tag}}' | Select-String '^(ghcr\.io/pseudogiant-xr/)?pseudolife-(pg|daemon|daemon-rust|extractor):'
 ```
 
-Then `docker image rm <name>` for each line. The list includes the copies
+Then `docker image rm <name>` for each line. Docker refuses the
+image that the container left in step 4 runs on (`pseudolife-pg`, or the
+daemon's); leave that one until step 9. The list includes the copies
 that an update or a rerun of the installer keeps for a rollback.
 
 The build also left a build cache, which Docker does not label by project.
@@ -1337,15 +1357,8 @@ update (`pseudolife-mcp update`) set up.
 
 ### 9. Only when you are sure: delete the memory
 
-```bash
-docker volume rm <bank volume from step 1> <state volume from step 1>
-docker volume rm <models volume from step 1>      # about 2.5 GB, can be downloaded again
-```
-
-Then delete `ops/.env` and the folder `~/.pseudolife-mcp/update-engine`:
-without the volumes they open nothing.
-
-Delete only volumes that step 1 named. Leave every volume in place if:
+Delete only volumes that step 1 named. Leave every volume in place, and the
+container that holds them, if:
 
 - step 1 showed an error, or no line for the bank or for the state;
 - step 1 showed a line for both bank paths;
@@ -1354,6 +1367,26 @@ Delete only volumes that step 1 named. Leave every volume in place if:
 
 If the containers were already gone, step 1 cannot name the volumes. Leave
 them in place: they cost only disk space.
+
+See which containers hold volumes of the bank, and which ones:
+
+```bash
+docker ps -a --no-trunc --filter label=org.pseudolife.keeps-volumes --format '{{.Names}}: {{.Mounts}}'
+```
+
+Usually that is one line, with the bank volume and the state volume from
+step 1. Leave a container that holds any other volume: that volume may be an
+earlier bank. Then keep `ops/.env` too, and leave a volume that Docker refuses
+to remove as in use.
+
+```bash
+docker rm -f <container from that list>
+docker volume rm <bank volume from step 1> <state volume from step 1>
+docker volume rm <models volume from step 1>      # about 2.5 GB, can be downloaded again
+```
+
+Then delete the image that step 5 left, and `ops/.env` and the folder
+`~/.pseudolife-mcp/update-engine`: without the volumes they open nothing.
 
 Backups also hold the memory: `~/.pseudolife-mcp/backups`, `data/backups`
 in a checkout, the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and any

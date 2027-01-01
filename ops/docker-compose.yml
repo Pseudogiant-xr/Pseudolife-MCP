@@ -30,7 +30,8 @@
 #     the bank).
 #     To rebuild images (e.g. CVE hardening) use `up -d
 #     --build` or `stop`/`start` — these keep both volumes. NEVER use `down -v`,
-#     `docker volume rm`, or `docker system prune --volumes`: they DELETE state.
+#     `docker volume rm`, `docker volume prune -a` or `docker system prune
+#     --volumes`: they DELETE state.
 #     (Both volumes are `external` below so `down -v` skips them, but the manual
 #     volume commands still bite — and always `ops/backup.ps1` before any
 #     teardown: it captures BOTH volumes — the pg_dump plus a state-volume tar.)

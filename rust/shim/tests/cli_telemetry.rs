@@ -158,9 +158,13 @@ fn an_existing_output_file_is_never_replaced_and_is_refused_first() {
 #[test]
 fn a_bank_less_shell_names_how_to_reach_one() {
     let home = Directory::new();
-    let output = run(
+    // Windows also finds a docker.exe in its system folder, without PATH, and
+    // one whose engine is stopped is another answer (`docker_silent.rs`).
+    let absent = home.0.join("no-programs/docker");
+    let output = run_with(
         &home.0,
         &["report", "--since", "1800000000", "--until", "1800086400"],
+        &[("PSEUDOLIFE_DOCKER", absent.as_os_str())],
     );
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());

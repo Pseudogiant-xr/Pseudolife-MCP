@@ -34,6 +34,105 @@ fn direct_client_failure_reports_daemon_success_only_after_a_deploy() {
 }
 
 #[test]
+fn an_update_protects_the_volumes_and_never_fails_for_it() {
+    use crate::cli::restore_cli::keeper::Done;
+    let run = |options: Options, handed: bool, keep_volumes: fn(bool) -> Option<Done>| {
+        let mut update = Update::new(Options {
+            as_json: true,
+            ..options
+        });
+        update.report.mode = "release".into();
+        update.report.target = Some("9.9.9".into());
+        update.clients_handed = handed;
+        update.keep_volumes = keep_volumes;
+        update.protect_volumes(true);
+        assert!(update.report.ok);
+        assert_eq!(update.report.exit_code, 0);
+        update.report.steps
+    };
+    let now: fn(bool) -> Option<Done> = |_| {
+        Some(Done {
+            changed: true,
+            ..Done::unchanged("now")
+        })
+    };
+    let already: fn(bool) -> Option<Done> = |_| Some(Done::unchanged("already"));
+    let failed: fn(bool) -> Option<Done> = |_| {
+        Some(Done {
+            failed: true,
+            ..Done::unchanged("NOT protected")
+        })
+    };
+    let plain = Options::default;
+    assert_eq!(run(plain(), false, now), ["now"]);
+    assert_eq!(run(plain(), false, already), ["already"]);
+    assert_eq!(run(plain(), false, failed), ["WARNING: NOT protected"]);
+    assert!(run(plain(), false, |_| None).is_empty());
+    // The release that ran the client steps has looked too: only news.
+    assert!(run(plain(), true, already).is_empty());
+    assert_eq!(run(plain(), true, now), ["now"]);
+    assert_eq!(run(plain(), true, failed), ["WARNING: NOT protected"]);
+    let clients_only = || Options {
+        clients_only: true,
+        ..Options::default()
+    };
+    assert!(run(clients_only(), false, now).is_empty());
+    // An older release's update hands its client steps to this one.
+    let mut child = clients_only();
+    child.handoff.from = Some("4711".into());
+    assert_eq!(run(child, false, now), ["now"]);
+}
+
+#[test]
+fn an_update_reports_the_daily_backup_and_never_fails_for_it() {
+    use crate::cli::backup::job::SetUp;
+    let run = |options: Options, handed: bool, set_up| {
+        let mut update = Update::new(Options {
+            as_json: true,
+            ..options
+        });
+        update.report.mode = "release".into();
+        update.report.target = Some("9.9.9".into());
+        update.clients_handed = handed;
+        update.backup_job.set_up = set_up;
+        update.daily_backup(None);
+        assert!(update.report.ok);
+        assert_eq!(update.report.exit_code, 0);
+        update.report.steps
+    };
+    let on: fn(Option<u64>) -> SetUp = |_| SetUp {
+        text: "on\nlinger".into(),
+        failed: false,
+    };
+    let already: fn(Option<u64>) -> SetUp = |_| SetUp {
+        text: "already on".into(),
+        failed: false,
+    };
+    let failed: fn(Option<u64>) -> SetUp = |_| SetUp {
+        text: "NOT set up".into(),
+        failed: true,
+    };
+    let plain = Options::default;
+    assert_eq!(run(plain(), false, on), ["on", "linger"]);
+    assert_eq!(run(plain(), false, already), ["already on"]);
+    assert_eq!(run(plain(), false, failed), ["WARNING: NOT set up"]);
+    // The release that ran the client steps did this one too.
+    assert!(run(plain(), true, on).is_empty());
+    let clients_only = || Options {
+        clients_only: true,
+        ..Options::default()
+    };
+    // After a --daemon-only update this is the command that brings a client
+    // that can run the job, so it sets the job up too.
+    assert_eq!(run(clients_only(), false, on), ["on", "linger"]);
+    assert!(run(clients_only(), true, on).is_empty());
+    // An older release's update hands its client steps to this one.
+    let mut child = clients_only();
+    child.handoff.from = Some("4711".into());
+    assert_eq!(run(child, false, on), ["on", "linger"]);
+}
+
+#[test]
 fn client_update_uses_the_private_saved_origin_without_a_local_daemon() {
     use crate::setup::codex;
     let home = seams::private_scratch("client-origin").unwrap();
@@ -2744,4 +2843,91 @@ signal.signal(signal.SIGHUP, signal.SIG_IGN)
         .status()
         .unwrap();
     assert!(status.success());
+}
+
+/// The steps of a client machine's run whose server answered at `url`, after
+/// Docker said `said` when the run asked it for the daemon container. Any
+/// later question finds the container.
+fn told_of_a_server_elsewhere(
+    url: &str,
+    said: &'static str,
+    set: impl FnOnce(&mut Update),
+) -> Vec<String> {
+    let mut update =
+        Update::new(Options::parse(vec![format!("--daemon-url={url}").into()]).unwrap());
+    update.o.as_json = true;
+    update.docker = "docker-fixture".into();
+    let asked = std::sync::atomic::AtomicBool::new(false);
+    update.command_script = Some(Box::new(move |args| {
+        assert_eq!(args[0], "inspect", "it only looks");
+        if asked.swap(true, std::sync::atomic::Ordering::Relaxed) || said.is_empty() {
+            return (0, "container".into());
+        }
+        (1, said.into())
+    }));
+    update.health_probe = Some(|| Some(json!({"status": "ok"})));
+    // The run goes on, whatever Docker said.
+    update.detect_tier().unwrap();
+    set(&mut update);
+    update.note_server_elsewhere();
+    assert!(update.report.ok);
+    assert_eq!(update.report.exit_code, 0);
+    update.report.steps
+}
+
+const NOT_IN_THIS_DOCKER: &str = "Error: No such object: pseudolife-mcp-daemon";
+
+#[test]
+fn a_server_at_loopback_that_docker_does_not_have_is_told_in_one_line() {
+    for url in [
+        "http://127.0.0.1:8765",
+        "http://localhost:9000",
+        "http://[::1]:8765",
+        // An address that holds a key.
+        "http://127.0.0.1:8765/secret?key=secret",
+    ] {
+        let steps = told_of_a_server_elsewhere(url, NOT_IN_THIS_DOCKER, |_| {});
+        assert_eq!(steps.len(), 1, "{url}: {steps:?}");
+        let line = &steps[0];
+        for words in [
+            "was not updated",
+            // Another Docker here, or a tunnel to another computer.
+            "docker context ls",
+            "another computer",
+        ] {
+            assert!(line.contains(words), "{words:?} in {line}");
+        }
+        // The address may carry a key, and the line goes to a log.
+        assert!(!line.contains("secret") && !line.contains("://"), "{line}");
+        assert!(!line.contains('\n'), "{line}");
+    }
+}
+
+#[test]
+fn a_computer_whose_bank_is_elsewhere_or_that_has_no_docker_hears_nothing() {
+    let local = "http://127.0.0.1:8765";
+    let quiet = |url: &str, said: &'static str, set: fn(&mut Update)| {
+        let steps = told_of_a_server_elsewhere(url, said, set);
+        assert!(steps.is_empty(), "{url} {said:?}: {steps:?}");
+    };
+    // The bank is at an address in the network or at a name, which may be
+    // another computer's.
+    for url in ["http://192.0.2.7:8765", "http://bank.example.com:8765"] {
+        quiet(url, NOT_IN_THIS_DOCKER, |_| {});
+    }
+    // The container is here.
+    quiet(local, "", |_| {});
+    // The program that PSEUDOLIFE_DOCKER names is not there.
+    quiet(local, seams::MISSING, |_| {});
+    // Docker does not answer; the run goes on where the server does.
+    quiet(
+        "http://[::1]:8765",
+        "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+        |_| {},
+    );
+    // The user asked for the apps alone, or a run that said it handed over.
+    quiet(local, NOT_IN_THIS_DOCKER, |u| u.o.clients_only = true);
+    quiet(local, NOT_IN_THIS_DOCKER, |u| {
+        u.o.handoff = clients::handoff::inherited(Some("42".into()), None, None);
+    });
 }

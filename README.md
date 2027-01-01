@@ -110,7 +110,11 @@ In every mode:
   turns it off.
 - **What an agent reads from memory becomes part of its conversation**, so
   it goes wherever that agent's conversations go.
-- **Updates, backups and restores each need 8 GiB of free disk.**
+- **The bank is backed up every day** to `~/.pseudolife-mcp/backups`, by a
+  job that the installer or the next update adds to your computer's scheduler
+  ([the daily backup](docs/guide/configuration.md#the-daily-backup)). Those
+  backups are on the same disk as the bank.
+- **Updates and restores each need 8 GiB of free disk.**
 
 ### What it needs
 
@@ -222,10 +226,13 @@ What an install leaves on a machine:
   in the checkout holds the bank's password: keep it while you keep the
   volumes.
 - **In Docker:** the containers, their images, and a volume with the search
-  models.
+  models. One of the containers, `pseudolife-mcp-keep-volumes`, only keeps
+  the bank's volumes safe from `docker volume prune -a`.
 - **In each connected agent:** its MCP registration, the Claude Code plugin
   or the Codex hooks, and, where the installer added one, a block of
   standing instructions.
+- **In your computer's scheduler:** the daily backup job, and a scheduled
+  update if you set one up.
 - **In your home folder:** the `pseudolife-mcp` client, and the folder
   `~/.pseudolife-mcp` with the login tokens.
 
@@ -254,7 +261,7 @@ order, with the exact command for each:
   ([the reference bank](docs/guide/memory-model.md#background-documents--the-reference-bank)).
 - **A second computer on the same memory**
   ([Sharing one bank across machines](docs/guide/remote-bank.md)).
-- **Backups and restore**, one command each
+- **A backup every day**, and restore with one command
   ([Backups](docs/guide/configuration.md#backups)).
 - **An agent board (experimental).** Sessions that work at the same time
   see each other and send each other messages. It does not lock files

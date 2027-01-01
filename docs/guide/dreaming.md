@@ -1319,6 +1319,14 @@ you work on.
     the times, the `cause` and a `line` without the URL, OS user, host,
     error or upstream text ("the machine running the CLI shim" for a shim
     elsewhere). `pseudolife-mcp doctor` prints that line.
+  - A stall opens only after dreams failed, so `doctor` also has the daemon
+    ask the extractor once (`GET /api/dream/status?extractor=check`, which
+    needs the login that `doctor` has). An extractor that cannot be reached
+    makes its report `"ok": false`; one whose health check gives an unclear
+    answer is only named, because some servers serve the model and refuse
+    the check. A stall stays on record until the next dream. If its cause was
+    that the extractor could not be reached or was signed out, and the
+    extractor answers again, `doctor` says so and the report is ok.
 - **Recovery.** The shim answers `/health` from its last check and starts a
   new check in the background: while that verdict is a sign-in failure, the
   first read 30 seconds or more after the check starts one (5 minutes for
