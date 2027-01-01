@@ -25,6 +25,8 @@ pub(super) struct Pair {
     /// `None` when the destination database did not exist.
     pub dump: Option<PathBuf>,
     pub state: PathBuf,
+    /// The rows of each table in the dump.
+    pub counts: std::collections::BTreeMap<String, i64>,
     /// tar's reason for each archive attempt retried before the one kept
     /// (a file in /data changed while it was read); empty when the first
     /// attempt was kept.
@@ -130,7 +132,7 @@ pub(super) fn sync_dir(directory: &Path) -> std::io::Result<()> {
 }
 
 /// The safety directory, private to this user when it is created here.
-fn create_dir(directory: &Path) -> std::io::Result<()> {
+pub(super) fn create_dir(directory: &Path) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -205,6 +207,7 @@ pub(super) fn backup<D: Docker>(bank: &mut Bank<'_, D>, plan: &Target, stamp: &s
     let state_path = directory.join(format!("{prefix}_state-{stamp}.tgz"));
     let (dump_part, state_part) = (part(&dump_path), part(&state_path));
     let result = (|| {
+        let mut counts = std::collections::BTreeMap::new();
         if plan.include_database {
             let port = plan.port.to_string();
             let target = conn::database_arg(&plan.db);
@@ -250,7 +253,9 @@ pub(super) fn backup<D: Docker>(bank: &mut Bank<'_, D>, plan: &Target, stamp: &s
                     1,
                 ));
             }
-            if dump::complete(&dump_part) != Verdict::Pass {
+            let (verdict, rows) = dump::complete_with_counts(&dump_part);
+            counts = rows;
+            if verdict != Verdict::Pass {
                 return Err(Stop(
                     format!(
                         "the {kind}dump of the current database is incomplete; check docker logs {} and the free space on {}, then retry",
@@ -388,6 +393,7 @@ pub(super) fn backup<D: Docker>(bank: &mut Bank<'_, D>, plan: &Target, stamp: &s
         Ok(Pair {
             dump: plan.include_database.then(|| dump_path.clone()),
             state: state_path.clone(),
+            counts,
             archive_retries: retries,
         })
     })();

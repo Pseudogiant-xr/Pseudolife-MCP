@@ -231,6 +231,18 @@ YAML
     check "definition changed: replaced" [ "$(pg_id)" != "$third" ]
     check "definition changed: bank kept" [ "$(row)" = 42 ]
 
+    # 9. An install that stopped after PostgreSQL's container was created and
+    #    before it was started (issue #2867): a rerun starts that container.
+    docker rm -f "$PG" >/dev/null
+    docker compose "${compose[@]}" create pseudolife-pg >/dev/null 2>&1
+    fourth=$(pg_id)
+    check "halted install: created, not started" [ "$(docker inspect -f '{{.State.Status}}' "$PG" 2>/dev/null)" = created ]
+    stage start; code=$?
+    check "halted install: a rerun exits 0" [ "$code" = 0 ]
+    check "halted install: PostgreSQL serves" healthy
+    check "halted install: the same container" [ "$(pg_id)" = "$fourth" ]
+    check "halted install: bank kept" [ "$(row)" = 42 ]
+
     unset DOCKER_HOST PSEUDOLIFE_MCP_DATA_DIR
     sudo docker rm -f -v "$name" >/dev/null && echo "removed the $store dind daemon"
     sudo rm -rf "$work"

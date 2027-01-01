@@ -54,6 +54,32 @@ pub fn record_path(home: &Path) -> PathBuf {
     home.join("pseudolife").join("hook-trust.json")
 }
 
+/// The note that the user set Codex up without hooks (`--codex-hooks skip`).
+/// Only `doctor` reads it. It is no answer about approval, so `update` still
+/// asks the user before it moves hooks that were approved some other way.
+pub fn skip_path(home: &Path) -> PathBuf {
+    home.join("pseudolife").join("hooks-skipped.json")
+}
+
+/// Leave the note, or take back an earlier one: it follows the latest setup.
+pub fn note_skip(home: &Path, skip: bool) -> Result<(), String> {
+    let path = skip_path(home);
+    if skip == skipped(home) {
+        return Ok(());
+    }
+    if skip {
+        return write_document(&path, &json!({"version": VERSION, "hooks": "skip"}), false)
+            .map(|_| ());
+    }
+    std::fs::remove_file(&path)
+        .map_err(|error| format!("{} could not be removed ({error})", path.display()))
+}
+
+/// Whether the note is there.
+pub fn skipped(home: &Path) -> bool {
+    matches!(read_document(&skip_path(home)), Ok(Some(note)) if note["hooks"] == "skip")
+}
+
 /// The retry entry's path for the Codex home `home`.
 pub fn pending_path(home: &Path) -> PathBuf {
     home.join("pseudolife").join("hook-reapproval-pending.json")

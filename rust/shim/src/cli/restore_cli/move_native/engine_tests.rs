@@ -100,6 +100,8 @@ struct Hostsides {
     aborted: Option<String>,
     received: Vec<String>,
     clients: String,
+    /// This host's scheduler backs the bank up every day.
+    backup_job: bool,
     /// What each restore's safety backup kept of the bank it replaced:
     /// never lost.
     kept: Vec<Bank>,
@@ -134,6 +136,7 @@ impl Hostsides {
             aborted: None,
             received: Vec::new(),
             clients: "http://127.0.0.1:8765".into(),
+            backup_job: true,
             kept: Vec::new(),
             give_back_mark: String::new(),
             forward_began: false,
@@ -800,6 +803,12 @@ impl Hosts for Model {
         }
         Some(json!({"status": "ok", "ready": true, "auth": true, "bank": BANK}))
     }
+    fn retire_backup(&mut self) -> Result<(), String> {
+        self.local("retire backup", |m| {
+            m.hosts.backup_job = false;
+            Ok(())
+        })
+    }
     fn repoint(&mut self, url: &str) -> Result<Vec<String>, Unfinished> {
         let url = url.to_owned();
         self.local("repoint", move |m| {
@@ -968,6 +977,7 @@ fn a_lost_exposure_reply_rolls_back_the_transfer_without_leaving_the_owned_forwa
     assert_eq!(result.code, engine::EXIT_OK, "{result:?}");
     assert!(success.hosts.exposure_owned);
     assert_eq!(success.hosts.clients, "http://100.64.0.7:8765");
+    assert!(!success.hosts.backup_job, "nothing is left here to back up");
     let call = success
         .log
         .iter()
@@ -2378,6 +2388,7 @@ fn a_move_killed_right_after_its_commit_names_what_it_left() {
         "systemctl --user enable --now pseudolife-update.timer",
         "docker update --restart=unless-stopped",
         "rm -f ~/.pseudolife-mcp/moves/claim.json",
+        "pseudolife-mcp backup --unschedule",
         "pseudolife-mcp connect",
     ] {
         assert!(
@@ -2411,6 +2422,18 @@ fn a_move_names_the_one_command_that_finishes_the_clients() {
         });
         assert_eq!(left, &[format!("{wanted}   # repoint failed")]);
     }
+}
+
+#[test]
+fn a_backup_job_that_stays_behind_is_named_with_its_command() {
+    let mut model = Model::new();
+    model.fault = Some((call_of("retire backup"), Fault::Refused));
+    let outcome = engine::execute(&mut model, &plan(), ID);
+    assert_eq!(outcome.code, 5, "{outcome:?}");
+    assert_eq!(
+        model.record.unwrap().follow_ups,
+        ["pseudolife-mcp backup --unschedule   # retire backup failed"]
+    );
 }
 
 /// The number of the first call named `what` after call `from`, in a move

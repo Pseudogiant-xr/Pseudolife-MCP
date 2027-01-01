@@ -36,7 +36,7 @@ PLATFORM = sys.platform
 SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
                      "service::shadow_refresh_tests::storable::db_", "service::shadow_refresh_tests::old_names::db_",
                      "service::shadow_refresh_tests::repeat::db_")
-SHADOW_DB_TESTS = 55
+SHADOW_DB_TESTS = 58
 # 2026-11-06, Windows workstation: the first twelve took about 6 s in a debug
 # build. Hosted Windows runners are several times slower and each test
 # opens its own session; 600 s bounds a hang while leaving the part-2
@@ -60,7 +60,8 @@ BANK_IDENTITY_CHECKS = (
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::a_refused_access_count_sync_is_retried_by_the_next_autosave",
-    # run.py's `reaper`, without its waits.
+    # Why a bank is refused, as /health and a search say it.
+    "health::refusal_tests::health_and_search_say_why_the_bank_is_refused",
     "service::tests::the_reaper_brings_the_bank_up_once_its_lease_is_free",
     "service::tests::board_contexts_publish_one_identity_to_health",
     "service::tests::memory_tools_work_while_bank_identity_is_blocked",
@@ -105,16 +106,22 @@ BANK_IDENTITY_CHECKS = (
     "routes::console::bank_tests::behaviour_tests::searches_still_answer_with_logging_and_facts_disabled",
     "routes::console::bank_tests::behaviour_tests::each_search_logs_one_event_on_either_side_of_the_confidence_floor",
     "routes::console::bank_tests::behaviour_tests::an_expired_pointer_yields_to_request_session_headers",
+    "routes::console::bank_tests::behaviour_tests::a_search_keeps_to_the_settings_and_the_board_wants_an_address",
+    "routes::console::bank_tests::behaviour_tests::stored_numbers_leave_a_search_as_python_wrote_them",
     "routes::signin::tests::a_browser_session_cannot_report_an_agent_wake",
     # A full band drops a note only with the commit that saves the next one.
     "store::save_tests::a_note_that_cannot_be_stored_is_refused_and_removes_nothing",
     "store::save_tests::a_save_that_fails_keeps_the_older_note",
     "store::save_tests::a_drop_that_was_committed_is_counted_once",
     "store::save_tests::an_older_note_stays_until_the_new_one_is_saved",
-    # commit_loss.py's calls that write in most places: committed, its answer lost.
+    # The calls that write in most places: committed, the answer lost.
+    "store::lost_answer_tests::a_correction_whose_answer_is_lost_is_whole",
     "store::lost_answer_tests::a_consolidation_whose_answer_is_lost_is_whole",
     "store::lost_answer_tests::a_reinstatement_whose_answer_is_lost_is_whole",
     "store::lost_answer_tests::a_forget_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_world_restore_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_restored_duplicate_whose_answer_is_lost_is_whole",
+    "store::lost_answer_tests::a_restored_duplicate_whose_session_ends_is_whole",
     "dream::stages::tests::inference_reads_outcomes_once_and_takes_the_oldest_eight_sessions",
     "dream::stages::tests::a_digest_that_cannot_be_saved_drops_no_older_note",
     # Issue #2559: a search after any change answers like a fresh bank.
@@ -138,6 +145,7 @@ BANK_IDENTITY_CHECKS = (
     "config_io::live_tests::keep_per_slot_lowered_by_a_live_patch_compacts_on_the_next_sweep",
     "config_io::live_tests::min_age_days_lowered_by_a_live_patch_compacts_on_the_next_sweep",
     "config_io::live_tests::runs_keep_and_retrieval_retention_follow_live_patches",
+    "config_io::live_tests::a_refused_prune_changes_nothing_and_the_next_sweep_does_it",
     "config_io::live_tests::the_surprise_threshold_follows_a_live_patch",
     "config_io::live_tests::signal_retention_follows_a_live_patch",
     # Issue #2550: a save beside a dream, a judge and a sweep tick, and the
@@ -173,7 +181,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::copies::correction_invalidates_the_date_and_blocks_late_events",
     "dream::run::preimage_tests::forget_sources::copies::forgetting_a_replacement_keeps_its_predecessor_retired_without_a_preview",
     "dream::run::preimage_tests::forget_sources::copies::a_refused_event_delete_leaves_the_note_and_event_together",
-    "dream::run::preimage_tests::forget_sources::copies::a_forget_between_event_and_journal_leaves_no_actor_or_description",
+    "dream::run::preimage_tests::forget_sources::copies::a_forget_after_the_event_commits_strips_its_journal_row",
     "dream::run::preimage_tests::forget_sources::copies::an_undo_waiting_on_a_forget_never_names_the_actor",
     "dream::run::preimage_tests::forget_sources::a_member_two_notes_supplied_outlives_forgetting_one",
     "dream::run::preimage_tests::forget_sources::both_halves_retire_the_same_records_and_survive_a_save_and_a_hydration",
@@ -217,6 +225,21 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_leaves_a_list_the_user_emptied_alone",
     "dream::run::preimage_tests::rollback_recorded::later::undo_does_not_mistake_an_undone_replacement_for_a_later_edit",
     "dream::run::preimage_tests::rollback_recorded::later::an_undone_list_conversion_does_not_block_an_older_undo",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_saves_a_pending_hand_edit_before_its_audit_survives_restart",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_stops_if_a_pending_hand_edit_still_cannot_be_saved_at_restart",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_waits_for_an_earlier_hand_edit_before_reading_notes",
+    "dream::run::preimage_tests::rollback_recorded::later::an_undo_waits_for_an_earlier_hand_edit_at_restart",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_never_saves_an_older_history_over_an_unanswered_commit",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_never_saves_an_older_slot_over_an_unanswered_commit",
+    "dream::run::preimage_tests::rollback_recorded::later::a_named_empty_failure_is_the_only_run_undone",
+    "dream::run::preimage_tests::rollback_recorded::later::an_event_only_pass_never_undoes_the_previous_dream",
+    "dream::run::preimage_tests::rollback_recorded::later::an_orphan_with_work_is_undoable_past_atomic_empty_runs",
+    "dream::run::preimage_tests::rollback_recorded::later::an_empty_legacy_failure_warns_and_never_undoes_another_run",
+    "dream::run::preimage_tests::rollback_recorded::later::a_legacy_undo_never_guesses_a_value_after_compaction",
+    "dream::run::preimage_tests::rollback_recorded::later::a_hand_add_just_after_the_dreams_add_is_later_than_its_journal_row",
+    "dream::run::preimage_tests::rollback_recorded::later::a_refused_journal_row_leaves_the_next_dream_the_original_value",
+    "dream::run::preimage_tests::rollback_recorded::later::a_refused_journal_row_saves_neither_member_changes_nor_events",
+    "dream::run::preimage_tests::rollback_recorded::later::a_failed_dream_can_be_undone_to_finish_an_older_undo",
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_value_corrected_after_the_dream_filled_the_slot",
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_never_overrules_a_correction_of_the_dreams_value",
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_keeps_a_correction_of_a_value_promoted_onto_an_empty_slot",
@@ -287,7 +310,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::a_promotion_from_a_forgotten_note_resolves_nothing",
     "dream::run::preimage_tests::forget_sources::a_compaction_before_a_forget_keeps_what_a_rollback_restores_from",
     "dream::run::preimage_tests::forget_sources::a_compaction_after_a_forget_keeps_what_a_rollback_restores_from",
-    "dream::run::preimage_tests::forget_sources::compaction_keeps_no_history_for_runs_a_failed_run_put_out_of_reach",
+    "dream::run::preimage_tests::forget_sources::compaction_preserves_history_across_failures",
     "dream::run::preimage_tests::forget_sources::a_rollback_under_way_keeps_its_history_through_a_compaction",
     "dream::run::preimage_tests::forget_sources::with_traces_off_a_claim_whose_note_was_forgotten_mid_pass_writes_nothing",
     "dream::run::preimage_tests::forget_sources::a_quarantine_promotion_from_a_note_forgotten_mid_pass_promotes_nothing",
@@ -334,6 +357,10 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::accepts::a_forget_after_a_merge_does_what_it_would_have_done_before_it",
     # Issue #2607: a removed twin cannot erase an explicit statement.
     "dream::judge::merge_queue_tests::accepts::a_removed_twin_yields_only_to_a_stated_link_in_either_direction",
+    # Issue #2609: preserve independent support alongside recorded notes.
+    "dream::judge::merge_queue_tests::accepts::forgetting_a_note_keeps_independent_link_support",
+    "dream::judge::merge_queue_tests::accepts::merged_link_keeps_support_when_forgetting_either_name",
+    "dream::judge::merge_queue_tests::accepts::a_revived_link_starts_with_its_own_support",
     # What the deep dream merges on its own, what it queues instead, and what
     # its junk delete leaves alone.
     "dream::judge::merge_queue_tests::names::names_that_differ_stay_two_entities_and_are_queued_once",
@@ -380,6 +407,15 @@ BANK_IDENTITY_CHECKS = (
     "episodes::save_tests::a_shadow_reloads_what_a_save_wrote",
     "episodes::save_tests::a_dropped_write_is_made_again_even_when_the_change_was_undone",
     "episodes::save_tests::any_sequence_leaves_the_bank_as_rewriting_every_row_did",
+    # A merge, rename or prune that PostgreSQL refuses fails and changes
+    # nothing, and the same call again does its work.
+    "episodes::save_tests::refused::a_refused_episode_call_changes_nothing_and_its_repeat_does_the_work",
+    "episodes::save_tests::refused::an_episode_call_during_a_lost_commit_answer_never_works_from_old_memory",
+    "episodes::save_tests::refused::another_episode_call_during_a_lost_commit_answer_never_works_from_old_memory",
+    "episodes::save_tests::refused::an_episode_call_with_nothing_to_do_fails_on_a_lost_connection",
+    "episodes::save_tests::refused::a_merge_into_an_episode_below_a_source_takes_the_place_of_the_source",
+    "episodes::save_tests::refused::renaming_again_repairs_the_titles_left_on_notes",
+    "episodes::save_tests::refused::a_close_whose_title_was_not_confirmed_leaves_one_title",
     # Text PostgreSQL cannot store: what the routes answer and a dream counts.
     "episodes::save_tests::storable::a_session_text_that_cannot_be_stored_is_refused_with_its_field",
     "episodes::save_tests::storable::a_fact_over_rest_is_stored_or_refused_with_its_field",

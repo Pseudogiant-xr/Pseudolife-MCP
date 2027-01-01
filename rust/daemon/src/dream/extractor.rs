@@ -27,6 +27,7 @@ use super::members_hint::{HintSlot, members_hint};
 use super::prompts;
 use super::served::{self, Answered, Served};
 use crate::config::DreamConfig;
+use crate::http_client::loopback_host;
 use crate::pyjson;
 
 /// `_EXTRACTOR_MODES` (`memory/dream.py:1996`).
@@ -1290,14 +1291,15 @@ impl reqwest::dns::Resolve for GaiResolver {
 }
 
 /// The client every extractor call uses: `no_redirect.urlopen` for the
-/// credentialed chat calls (`follow` false), plain `urlopen` for probes.
+/// credentialed chat calls (`follow` false), plain `urlopen` for probes. The
+/// proxy rules are those of [`crate::http_client`].
 fn http_client(timeout: Duration, follow: bool) -> Result<reqwest::Client, Raised> {
     let policy = if follow {
         reqwest::redirect::Policy::limited(10)
     } else {
         reqwest::redirect::Policy::none()
     };
-    reqwest::Client::builder()
+    crate::http_client::builder()
         .redirect(policy)
         .timeout(timeout)
         .dns_resolver(GaiResolver)
@@ -3170,21 +3172,6 @@ pub struct PrimaryProbe {
     pub shim_host: Option<String>,
 }
 
-/// `loopback_host` (`memory/dream.py`): `localhost` or a loopback IP
-/// literal, IPv4-mapped included.
-fn loopback_host(host: &str) -> bool {
-    if host == "localhost" {
-        return true;
-    }
-    match host.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback(),
-        Ok(std::net::IpAddr::V6(ip)) => {
-            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
-        }
-        Err(_) => false,
-    }
-}
-
 /// `_shim_host` (`memory/dream.py`): the primary shim's host when it runs
 /// on another machine than the daemon's; `host.docker.internal` and
 /// loopback are the daemon's own machine.
@@ -3550,7 +3537,8 @@ pub async fn url_resolves(url: &str) -> bool {
     let Some(host) = url_host(url) else {
         return true;
     };
-    if proxied(url, &process_env) {
+    // The proxy looks the name up, not this daemon.
+    if crate::http_client::proxied(url) {
         return true;
     }
     if let Some((ok, at)) = resolves_cache().lock().expect("resolves cache").get(&host)
@@ -3603,19 +3591,6 @@ fn url_host(url: &str) -> Option<String> {
         .trim_start_matches('[')
         .trim_end_matches(']');
     Some(host.to_lowercase()).filter(|h| !h.is_empty())
-}
-
-/// `_proxied` (`memory/dream.py`): a `<scheme>_proxy` or `all_proxy`
-/// variable, either case, non-empty.
-fn proxied(url: &str, env: &dyn Fn(&str) -> Option<String>) -> bool {
-    let scheme = url.split_once("://").map(|(s, _)| s.to_lowercase());
-    let mut names = Vec::new();
-    if let Some(s) = scheme.filter(|s| !s.is_empty()) {
-        names.push(format!("{s}_proxy"));
-    }
-    names.push("all_proxy".into());
-    let set = |n: &str| env(n).is_some_and(|v| !v.is_empty());
-    names.iter().any(|n| set(n) || set(&n.to_uppercase()))
 }
 
 /// `FALLBACK_UNRESOLVED_DIALLED` (`memory/dream.py`).
@@ -3781,6 +3756,9 @@ async fn status_extractor_fields_with(
     m.insert("last_dream_extractor".into(), json!(last_dream_extractor));
     m
 }
+
+#[path = "extractor_check.rs"]
+pub mod check;
 
 #[cfg(test)]
 #[path = "older_shim_tests.rs"]
@@ -4513,7 +4491,7 @@ mod tests {
         assert_eq!(shim_host(None), None);
     }
 
-    /// `_url_host`, `_proxied` and the warning wording
+    /// `_url_host` and the warning wording
     /// (`tests/test_extractor_fallback.py`'s review-fix cases).
     #[test]
     fn fallback_resolution_helpers_match_python() {
@@ -4535,14 +4513,6 @@ mod tests {
         ] {
             assert_eq!(url_host(url).as_deref(), host, "{url}");
         }
-        let env_with = |var: &'static str| {
-            move |n: &str| (n == var).then(|| "http://proxy.example:3128".to_string())
-        };
-        for var in ["HTTP_PROXY", "http_proxy", "ALL_PROXY"] {
-            assert!(proxied("http://f:1/v1", &env_with(var)), "{var}");
-        }
-        assert!(!proxied("http://f:1/v1", &env_with("HTTPS_PROXY")));
-        assert!(!proxied("http://f:1/v1", &|_: &str| Some(String::new())));
         assert_eq!(fallback_warning_text("auto", true), FALLBACK_UNRESOLVED);
         assert_eq!(
             fallback_warning_text("auto", false),

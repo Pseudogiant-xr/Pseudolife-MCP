@@ -78,6 +78,7 @@ fn window(from: f64) -> Window {
     Window {
         started_at: from,
         finished_at: Some(from + 2.0),
+        legacy: false,
     }
 }
 

@@ -1127,10 +1127,7 @@ async fn a_dream_promotes_the_parked_value_nobody_changed_meanwhile() {
     assert!(parked.is_empty(), "{parked:?}");
 }
 
-/// `dream-rollback-refused`: a newer failed or running run refuses the
-/// rollback of the latest committed one, naming them; a `run_id` that is
-/// not the latest committed run is stale, naming the latest; nothing is
-/// rolled back.
+/// A named older dream must wait for newer failures and interruptions.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_rollback_is_refused_behind_a_newer_failed_or_running_run() {
@@ -1147,14 +1144,17 @@ async fn a_rollback_is_refused_behind_a_newer_failed_or_running_run() {
     })
     .await
     .unwrap();
-    let blocked = json!({"error": "newer_unjournaled_runs",
-                         "runs": [{"id": 6, "status": "failed"}, {"id": 7, "status": "running"}]});
-    assert_eq!(rollback(&app, None).await, blocked);
-    assert_eq!(
-        rollback(&app, Some(json!(6))).await,
-        json!({"error": "stale_run_id", "latest": 5})
-    );
-    assert_eq!(rollback(&app, Some(json!(5))).await, blocked);
+    for latest in [7, 6] {
+        assert_eq!(
+            rollback(&app, Some(json!(5))).await,
+            json!({"error": "stale_run_id", "latest": latest})
+        );
+        assert_eq!(rollback(&app, Some(json!(latest))).await["run_id"], latest);
+        assert_eq!(
+            run_status(&ready, latest).await,
+            ("rolled_back".into(), true)
+        );
+    }
     assert_eq!(run_status(&ready, 5).await, ("committed".into(), false));
 }
 

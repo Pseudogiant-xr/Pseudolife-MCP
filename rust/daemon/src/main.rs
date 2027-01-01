@@ -8,6 +8,7 @@
 mod auth;
 mod background;
 mod background_sessions;
+mod backup_notice;
 mod bank;
 #[cfg(test)]
 #[path = "../../shared/bank_for_tests.rs"]
@@ -56,6 +57,7 @@ mod health;
 mod heap_trim;
 mod hlc;
 mod http;
+mod http_client;
 mod junk_names;
 mod labels;
 mod lesson_tools;

@@ -6886,6 +6886,9 @@ def merge_from_the_batch(world, monkeypatch):
     """Run `merge` as the conductor does, on the batch checkout: the script
     and the files beside it are then the batch's own."""
     def run() -> int:
+        # Loaded here because it loads once per process, from beside the
+        # script, and only a real batch checkout has it there.
+        integrate._early_reader()
         with monkeypatch.context() as there:
             there.setattr(integrate, "__file__", str(world.work / "ops" / "integrate.py"))
             integrate._test_code.cache_clear()

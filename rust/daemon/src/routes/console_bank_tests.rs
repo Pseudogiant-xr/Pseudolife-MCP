@@ -329,6 +329,10 @@ fn console_reads_take_their_parameters_through_the_route() {
 }
 
 async fn console_reads() {
+    // An extractor address nothing listens on.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let nowhere = format!("http://{}/v1", closed.local_addr().unwrap());
+    drop(closed);
     let (svc, ready) = bank(|c| {
         c.memory.recall.default_hops = 2;
         c.memory.recall.default_top_k = 1;
@@ -337,9 +341,24 @@ async fn console_reads() {
         c.memory.recall.time_budget_seconds = 0.0;
         // Every note is a search hit, so the width alone sets the count.
         c.memory.search.min_score = 0.0;
+        // No pass runs here; only doctor's question below dials it.
+        c.dream.extractor_base_url = Some(nowhere);
+        c.dream.extractor_model = Some("extractor".into());
+        c.dream.extractor_mode = "primary".into();
     })
     .await;
     let open = app(&svc, None);
+    // `extractor=check` answers that alone; the plain status is as it was.
+    let (status, body) = get(&open, "/api/dream/status?extractor=check").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body.as_object().unwrap().len(), 1, "{body}");
+    assert_eq!(body["extractor_check"]["state"], "unreachable", "{body}");
+    let line = body["extractor_check"]["line"].as_str().unwrap();
+    assert!(line.contains("refused the connection"), "{line}");
+    let (status, body) = get(&open, "/api/dream/status").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.get("extractor_check").is_none(), "{body}");
+    assert!(body.as_object().unwrap().len() > 1, "{body}");
     let notes = [
         "The web app runs on host-1 in the main rack.",
         "The web app keeps its sessions in Postgres.",

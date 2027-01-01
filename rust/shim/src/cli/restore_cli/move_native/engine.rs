@@ -116,6 +116,9 @@ pub(super) trait Hosts {
     /// (`connect <url> --yes`, with the bank's old address): the entries it
     /// left alone, one line each.
     fn repoint(&mut self, url: &str) -> Result<Vec<String>, Unfinished>;
+    /// Take this host's daily backup out of its scheduler, when it has one:
+    /// the bank it backs up is no longer here.
+    fn retire_backup(&mut self) -> Result<(), String>;
     /// Write the record whole.
     fn save(&mut self, record: &Record) -> Result<(), String>;
     /// Whether the user asked the move to stop.
@@ -701,6 +704,11 @@ impl<H: Hosts> Run<'_, H> {
             self.record
                 .follow_ups
                 .push(format!("ssh {to} rm -f {}", claim_path()));
+        }
+        if let Err(why) = self.hosts.retire_backup() {
+            self.record
+                .follow_ups
+                .push(format!("pseudolife-mcp backup --unschedule   # {why}"));
         }
         match self.hosts.repoint(&self.record.target_url) {
             Ok(alone) => {
@@ -2047,6 +2055,10 @@ fn planned_follow_ups(record: &Record) -> Vec<String> {
         ));
     }
     steps.push(format!("ssh {to} rm -f {}", claim_path()));
+    steps.push(
+        "pseudolife-mcp backup --unschedule   # this machine's daily backup, if it has one"
+            .to_owned(),
+    );
     steps
 }
 

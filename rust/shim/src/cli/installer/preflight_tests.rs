@@ -3,6 +3,7 @@
 //! run against the native check with the same fake Docker those tests use,
 //! then the native pieces, the #1905 port cases among them.
 use super::*;
+use crate::cli::restore_cli::keeper;
 use serde_json::json;
 use std::cell::RefCell;
 
@@ -432,6 +433,19 @@ fn recorded_volume_attached_to_a_foreign_container_is_not_ours() {
     c["Name"] = json!("/user-bank");
     fake.containers.push(c);
     assert!(fake.refused().contains("attached to another stack"));
+}
+
+#[test]
+fn the_container_that_keeps_the_volumes_is_no_other_stack() {
+    let mut fake = Fake::new();
+    fake.write_env("PSEUDOLIFE_BANK_VOLUME=custom-bank\n");
+    fake.volumes.push("custom-bank".into());
+    let mut c = container("keeper", "", true, "custom-bank", "fixture-password");
+    c["Name"] = json!(format!("/{}", keeper::NAME));
+    // Released installers have this same check and cannot be changed.
+    c["Config"]["Labels"]["com.docker.compose.project"] = json!(keeper::PROJECT);
+    fake.containers.push(c);
+    fake.check().unwrap();
 }
 
 #[test]

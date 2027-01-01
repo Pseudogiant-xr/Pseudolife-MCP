@@ -326,7 +326,7 @@ fn processes_network_and_writes_stay_in_their_modules() {
             continue;
         }
         let file = path.file_name().unwrap().to_str().unwrap();
-        if file == "execute_tests.rs" {
+        if ["execute_tests.rs", "keeper_tests.rs", "retention_tests.rs"].contains(&file) {
             continue;
         }
         let text = fs::read_to_string(&path).unwrap();
@@ -336,13 +336,18 @@ fn processes_network_and_writes_stay_in_their_modules() {
         // mod.rs holds the update lock and asks the daemon's /health;
         // safety.rs writes the safety backup; execute.rs the note and the
         // journal; docker_backup.rs removes the old backups its rotation
-        // names. No module reaches into the updater.
+        // names and writes what it copies into the daemon; retention.rs the
+        // note beside each backup and this computer's mark; keeper.rs makes and
+        // removes the file that says the user switched it off. No module
+        // reaches into the updater.
         let allowed: &[&str] = match file {
             "docker.rs" => &["std::process", "Command", "OpenOptions"],
             "mod.rs" => &["fs::write", "remove_file", "std::net", "TcpStream"],
             "safety.rs" => &["OpenOptions", "remove_file", "create_dir", "fs::rename"],
             "execute.rs" => &["fs::write", "remove_file", "fs::rename"],
-            "docker_backup.rs" => &["remove_file"],
+            "docker_backup.rs" => &["fs::write", "remove_file"],
+            "retention.rs" => &["remove_file", "fs::rename"],
+            "keeper.rs" => &["remove_file"],
             _ => &[],
         };
         for name in [

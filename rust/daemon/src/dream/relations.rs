@@ -334,7 +334,7 @@ pub(super) async fn extract_relations(
 }
 
 /// `_link_dream_relations` (`service_dream.py:367-449`).
-async fn link_relations(
+pub(super) async fn link_relations(
     svc: &Service,
     cfg: &DreamConfig,
     client: &Client,

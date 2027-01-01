@@ -17,7 +17,7 @@ use cases::{CLOSED, CLOSED_ENV, Case, OPEN, OPEN_ENV};
 
 /// The `App` `main` serves for this environment, with an unreachable bank
 /// (as the harness scenarios run: the principal store never loads).
-fn daemon_app(vars: &[(&str, &str)]) -> Arc<App> {
+pub(super) fn daemon_app(vars: &[(&str, &str)]) -> Arc<App> {
     let lookup = |name: &str| {
         vars.iter()
             .find(|(n, _)| *n == name)

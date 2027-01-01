@@ -449,7 +449,7 @@ if [ -n "$native_probe_setting" ]; then
         *) echo "PSEUDOLIFE_NATIVE_PROBE_SECONDS='$native_probe_setting' is not a whole number of seconds from 1 to 99999; the probe waits 30 s." >&2 ;;
     esac
 fi
-NATIVE_INSTALLER_PROTOCOL=10
+NATIVE_INSTALLER_PROTOCOL=11
 NATIVE_VERSION=""
 NATIVE_TARGET=""
 NATIVE_ARCHIVE=""
@@ -1963,7 +1963,8 @@ retired_bank_check() {  # a bank volume no daemon runs: refused, unless it is th
 }
 retired_has_container() {  # status 0 when the daemon container exists, 1 when docker says there is none
     retired_inspect="$(docker container inspect --format '{{.Name}}' pseudolife-mcp-daemon 2>&1)" && return 0
-    case "$retired_inspect" in *"No such"*|*"no such"*) return 1 ;; esac
+    # Not any "no such": of a missing socket Docker says "no such file".
+    case "$retired_inspect" in *"o such container"*|*"o such object"*) return 1 ;; esac
     echo "Cannot inspect the existing daemon container; check docker info and rerun. Nothing was started." >&2
     exit 1
 }
@@ -2093,7 +2094,13 @@ endpoint_preflight() {
     command -v curl >/dev/null 2>&1 || {
         echo "curl is needed to check the extractor endpoint; install it, then re-run." >&2
         exit 1; }
-    endpoint_code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$EXTRACTOR_URL/models" 2>/dev/null)" || true
+    # A server on this computer is asked as the daemon asks it: without the
+    # proxy that the environment names, which cannot reach it.
+    curl_direct=""
+    if is_loopback_url "$EXTRACTOR_URL" || [ "$(daemon_url_host "$EXTRACTOR_URL")" = host.docker.internal ]; then
+        curl_direct="*"
+    fi
+    endpoint_code="$(curl ${curl_direct:+--noproxy "$curl_direct"} -sS -o /dev/null -w '%{http_code}' --max-time 10 "$EXTRACTOR_URL/models" 2>/dev/null)" || true
     case "$endpoint_code" in
         2??) step "Extractor endpoint answered at $EXTRACTOR_URL/models." ;;
         401|403)
@@ -2462,6 +2469,9 @@ if [ -z "$CLIENT_ONLY" ]; then
     for volume in "$bank_vol" "$state_vol"; do
         if ! printf '%s\n' "$existing_volumes" | grep -Fxq -- "$volume"; then
             NATIVE_HOST_CHANGING=1
+            # Noted first, so that a new bank gets its daily backup also when
+            # this run stops half-way and the next one finds the volume.
+            if [ "$volume" = "$bank_vol" ]; then native_helper backup-job new-bank || true; fi
             docker volume create --label org.pseudolife.created-by=installer "$volume" >/dev/null
             volumes_changed=1
         fi
@@ -4357,7 +4367,8 @@ try:
 except urllib.error.HTTPError:
     pass' "$1" >/dev/null 2>&1 ;;
         # The Rust image has curl and no Python; without -f any HTTP status is 0.
-        *) docker exec pseudolife-mcp-daemon curl -s -o /dev/null --max-time 10 "$1/models" >/dev/null 2>&1 ;;
+        # No proxy: the daemon asks host.docker.internal without one too.
+        *) docker exec pseudolife-mcp-daemon curl --noproxy '*' -s -o /dev/null --max-time 10 "$1/models" >/dev/null 2>&1 ;;
     esac
 }
 endpoint_container_probe() {
@@ -4462,7 +4473,7 @@ shim_container_probe() {
     bridge="$(docker_bridge_address)"; bridge="${bridge:-172.17.0.1}"
     # Any HTTP answer counts, without -f: a shim whose CLI is signed out
     # serves /health as 503 but is up, and the firewall is still the cause.
-    if ! curl -sS --max-time 5 -o /dev/null "http://$bridge:$SHIM_PORT/health" >/dev/null 2>&1; then
+    if ! curl --noproxy '*' -sS --max-time 5 -o /dev/null "http://$bridge:$SHIM_PORT/health" >/dev/null 2>&1; then
         echo "WARNING: the $shim_name is not answering at $bridge:$SHIM_PORT, so the daemon's container cannot reach it either. Check it: systemctl --user status $shim_unit (log: journalctl --user -u $shim_unit). The daemon retries every sweep, and until then $shim_until." >&2
         return 0
     fi
@@ -4638,6 +4649,25 @@ if [ -z "$CLIENT_ONLY" ]; then
         setup_test_login
     fi
 fi
+
+# >>> bank volumes >>>
+# A small container of its own keeps the bank's two volumes in use, so that
+# `docker volume prune -a` cannot delete them while the stack is down. A
+# failure says why and never fails the install.
+if [ -z "$CLIENT_ONLY" ]; then
+    native_helper keep-volumes ensure | while IFS= read -r volume_line; do step "$volume_line"; done || true
+fi
+# <<< bank volumes <<<
+
+# >>> daily backup >>>
+# This computer runs the bank, so its scheduler backs it up every day, through
+# the installed client. A bank that something already backs up gets no second
+# job. A failure says why and never fails the install.
+if [ -z "$CLIENT_ONLY" ]; then
+    ensure_shim
+    native_helper backup-job ensure | while IFS= read -r backup_line; do step "$backup_line"; done || true
+fi
+# <<< daily backup <<<
 
 # >>> app logins >>>
 # Every app's login lies in the folder of its bank, whichever bank that is.

@@ -364,7 +364,7 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
     return [pscustomobject]@{ TimedOut = $false; Code = $process.ExitCode; Out = $out.Result; Err = $err.Result }
 }
 # The installer-protocol level the staged release must answer (Initialize-NativeClient).
-$NativeInstallerProtocol = 10
+$NativeInstallerProtocol = 11
 # The client side (the stdio MCP shim every agent registers, and the
 # pseudolife-mcp CLI) is the native binary published with this checkout's
 # release, so no Python is looked for or installed (docs/dev/native-runtimes.md,
@@ -1810,7 +1810,8 @@ function Test-RetiredContainer {
     $ErrorActionPreference = 'Continue'
     $said = docker container inspect --format '{{.Name}}' pseudolife-mcp-daemon 2>&1
     if ($LASTEXITCODE -eq 0) { return $true }
-    if ("$said" -match '(?i)no such') { return $false }
+    # Not any "no such": of a missing socket or pipe Docker says "no such file".
+    if ("$said" -match '(?i)no such (container|object)') { return $false }
     [Console]::Error.WriteLine("Cannot inspect the existing daemon container; check docker info and rerun. Nothing was started.")
     exit 1
 }
@@ -1946,8 +1947,12 @@ function Invoke-EndpointPreflight {
     # answered: -ErrorAction SilentlyContinue returns the 3xx response, and a
     # build that throws anyway is read by its error id.
     $code = 0
+    # A server on this computer is asked as the daemon asks it: without the
+    # proxy that the environment names, which cannot reach it.
+    $onThisComputer = (Test-LoopbackUrl $ExtractorUrl) -or ((Get-DaemonUrlHost $ExtractorUrl) -eq "host.docker.internal")
+    $here = if ($onThisComputer) { @{ NoProxy = $true } } else { @{} }
     try {
-        $answer = Invoke-WebRequest -Uri "$ExtractorUrl/models" -TimeoutSec 10 -MaximumRedirection 0 -SkipHttpErrorCheck -ErrorAction SilentlyContinue
+        $answer = Invoke-WebRequest -Uri "$ExtractorUrl/models" -TimeoutSec 10 -MaximumRedirection 0 -SkipHttpErrorCheck -ErrorAction SilentlyContinue @here
         if ($answer) { $code = [int]$answer.StatusCode }
     } catch {
         if ("$($_.FullyQualifiedErrorId)" -like "MaximumRedirectExceeded*") { $code = 300 }
@@ -2302,6 +2307,11 @@ if (-not $ClientOnly) {
     foreach ($volume in @($bankVol, $stateVol)) {
         if ($existingVolumes -notcontains $volume) {
             $script:nativeHostChanging = $true
+            # Noted first, so that a new bank gets its daily backup also when
+            # this run stops half-way and the next one finds the volume.
+            if ($volume -eq $bankVol) {
+                & { $PSNativeCommandUseErrorActionPreference = $false; Invoke-NativeHelper backup-job new-bank }
+            }
             docker volume create --label org.pseudolife.created-by=installer $volume | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "Could not create volume $volume; fix Docker access and rerun." }
             $volumesChanged = $true
@@ -4238,7 +4248,8 @@ function Invoke-EndpointContainerProbe {
     try {
         if ($composeEngine -and $composeEngine -ne 'python') {
             # The Rust image has curl and no Python; without -f any HTTP status is 0.
-            docker exec pseudolife-mcp-daemon curl -s -o /dev/null --max-time 10 "$probeUrl/models" 2>&1 | Out-Null
+            # No proxy: the daemon asks host.docker.internal without one too.
+            docker exec pseudolife-mcp-daemon curl --noproxy '*' -s -o /dev/null --max-time 10 "$probeUrl/models" 2>&1 | Out-Null
         } else {
             docker exec pseudolife-mcp-daemon python -c $probe $probeUrl 2>&1 | Out-Null
         }
@@ -4419,6 +4430,31 @@ if (-not $ClientOnly) {
     Invoke-EndpointContainerProbe
     if ($TestLogin) { Invoke-TestLoginSetup }
 }
+
+# >>> bank volumes >>>
+# A small container of its own keeps the bank's two volumes in use, so that
+# `docker volume prune -a` cannot delete them while the stack is down. A
+# failure says why and never fails the install.
+if (-not $ClientOnly) {
+    & {
+        $PSNativeCommandUseErrorActionPreference = $false
+        foreach ($volumeLine in @(Invoke-NativeHelper keep-volumes ensure)) { if ($volumeLine) { Step $volumeLine } }
+    }
+}
+# <<< bank volumes <<<
+
+# >>> daily backup >>>
+# This computer runs the bank, so its scheduler backs it up every day, through
+# the installed client. A bank that something already backs up gets no second
+# job. A failure says why and never fails the install.
+if (-not $ClientOnly) {
+    $null = Install-ShimOnce
+    & {
+        $PSNativeCommandUseErrorActionPreference = $false
+        foreach ($backupLine in @(Invoke-NativeHelper backup-job ensure)) { if ($backupLine) { Step $backupLine } }
+    }
+}
+# <<< daily backup <<<
 
 # >>> app logins >>>
 # Every app's login lies in the folder of its bank, whichever bank that is.

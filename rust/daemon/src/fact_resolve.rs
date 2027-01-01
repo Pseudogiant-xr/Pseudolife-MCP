@@ -7,14 +7,13 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
+use crate::dream::run::journal::Journal;
 use crate::episodes;
-use crate::fact_set::{BeforeWrite, internal, not_saved};
+use crate::fact_set::{internal, save_copy};
 use crate::labels::py_repr;
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::read::cortex_search::record_to_dict;
 use crate::service::{Ready, Service};
-use crate::stores::cortex::SlotKey;
-use crate::stores::cortex_rollback::SlotCopy;
 
 /// The tier `cortex_resolve` stamps on an accepted contender: its
 /// `support="user"` default, which the MCP tool never overrides.
@@ -39,7 +38,7 @@ pub(crate) struct ResolveArgs {
     /// in its place, also of the same value in other capitals, is not
     /// accepted.
     pub expect_parked_at: Option<f64>,
-    pub before_write: Option<BeforeWrite>,
+    pub journal: Option<Journal>,
     /// Whose accept this is (#2377): `Hand` only from the MCP, REST and
     /// Console bindings, the claim's entry for the quarantine's promotion,
     /// none for a rollback.
@@ -58,7 +57,7 @@ impl ResolveArgs {
             dream: false,
             expect_value: None,
             expect_parked_at: None,
-            before_write: None,
+            journal: None,
             source: Default::default(),
         }
     }
@@ -170,13 +169,11 @@ pub(crate) async fn cortex_resolve(
     // transaction, and published only then: a call whose save was refused
     // changed nothing and can be repeated (#2486).
     let key = crate::stores::cortex::slot_key(&a.entity, &a.attribute);
-    let mut copy = {
-        let resident = ready.cortex.snapshot();
-        if let Some(look) = &a.before_write {
-            look(&resident);
-        }
-        resident.slot_copy(&key)
-    };
+    let mut copy = ready.cortex.snapshot().slot_copy(&key);
+    let mut journal = a.journal.clone();
+    if let Some(j) = &mut journal {
+        j.capture(&copy.store)?;
+    }
     let parked = copy.store.contenders_for(&a.entity, &a.attribute);
     let another = |at: f64| parked.first().is_some_and(|c| c.asserted_at != at);
     if a.accept && a.expect_parked_at.is_some_and(another) {
@@ -208,9 +205,8 @@ pub(crate) async fn cortex_resolve(
     // The audit log is saved whole, so what other calls left waiting goes
     // first: alone, the log would name a change whose value a stop loses.
     crate::fact_set::save_cortex(svc, ready).await?;
-    save_copy(ready, &key, &mut copy)
-        .await
-        .map_err(|e| not_saved(svc, e))?;
+    let row = journal.map(|j| j.written("quarantine_promoted", now));
+    save_copy(svc, ready, &mut copy, row).await?;
     let policy = &svc.config.memory.search.stale_policy;
     let now = episodes::now();
     let current = copy
@@ -226,30 +222,6 @@ pub(crate) async fn cortex_resolve(
         json!({"resolved": true, "accepted": a.accept, "action": res.action,
               "current": current, "record": record}),
     )
-}
-
-/// Saves a changed copy of one slot and the audit log with its rows, one
-/// transaction, and gives the copy its new row ids.
-async fn save_copy(ready: &Ready, key: &SlotKey, copy: &mut SlotCopy) -> anyhow::Result<()> {
-    use crate::stores::cortex_sync::{linked_rows, replace_slot_rows, save_log};
-    let db = ready.storage.client();
-    let slots = std::collections::BTreeSet::from([key.clone()]);
-    let linked = linked_rows(db, &copy.store, &slots).await?;
-    let log = ready.cortex.snapshot().log_with(&copy.store);
-    let ids = crate::txn::run(db, |c| {
-        let (slots, linked, log) = (&slots, &linked, &log);
-        async move {
-            let ids = replace_slot_rows(c, slots, linked).await?;
-            save_log(c, log).await?;
-            Ok::<_, anyhow::Error>(ids)
-        }
-    })
-    .await?;
-    drop(linked);
-    for (i, id) in ids {
-        copy.store.records[i].id = id;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

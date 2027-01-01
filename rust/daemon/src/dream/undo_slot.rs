@@ -111,6 +111,7 @@ pub(super) enum Contender {
 pub(super) struct Window {
     pub started_at: f64,
     pub finished_at: Option<f64>,
+    pub legacy: bool,
 }
 
 /// What a restored value keeps of the record it stands for, beside its
@@ -881,6 +882,20 @@ impl<'a> SlotUndo<'a> {
     /// One journal row's reversal.
     pub fn reverse(&mut self, row: &Slot) -> (String, Contender) {
         let scalar = row.kind == "scalar";
+        // Compaction used to discard the history of runs behind a failed
+        // dream. The journal alone cannot tell whether a forget took the
+        // previous value's only source. Check before changing the slot.
+        if self.window.legacy
+            && row.prev_value.is_some()
+            && (matches!(
+                row.action.as_str(),
+                "superseded" | "quarantine_promoted" | "member_removed"
+            ) || (row.action == "member_added" && row.prev_kind.as_deref() == Some("scalar")))
+            && self.displaced(row).is_none()
+            && !self.deleted_since(row)
+        {
+            return ("skipped:history_gone".into(), Contender::None);
+        }
         let (outcome, settles) = match row.action.as_str() {
             "contested" => (self.unpark(row), false),
             "confirmed" | "member_confirmed" => (self.restore_confirmed_tiers(row), false),

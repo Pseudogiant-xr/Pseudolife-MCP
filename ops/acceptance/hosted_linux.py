@@ -24,14 +24,16 @@ from . import hosted, matrix
 from .hosted import (
     CLIENT, DAEMON_URL, DAEMONS, LEGACY_ENGINE, REDACTOR, STOCK_CODEX_NOTE, TOKEN_FILE, Failed, Peer, Profile,
     Receipt, Result, Unavailable, client_engine, codex_probe, command, engine_env, explain, get, installer,
-    native_path, prepare_codex, published_release, read_tail, registered_session, require, session, sha256,
-    write_json,
+    native_path, only_the_dreamer_is_missing, prepare_codex, published_release, read_tail, registered_session,
+    require, session, sha256, write_json,
 )
 
 
 LOOPBACK = "http://127.0.0.1:8765"
 DAEMON = "pseudolife-mcp-daemon"
 POSTGRES = "pseudolife-mcp-postgres"
+# Runs on the PostgreSQL image and only keeps the bank's volumes in use.
+KEEPER = "pseudolife-mcp-keep-volumes"
 DOCKER_FLAGS = ["--yes", "--client", "codex", "--extractor", "openai-only", "--firewall-rule", "no"]
 CLIENT_FLAGS = ["--yes", "--client-only", "--client", "codex", "--claude-plugin", "skip",
                 "--codex-hooks", "manual", "--codex-hook-trust", "yes", "--client-update-schedule", "no"]
@@ -276,6 +278,8 @@ def image_observation(container_id, existing_images):
     labels = image["Config"].get("Labels") or {}
     reference = container["Config"]["Image"]
     role = container["Name"].lstrip("/")
+    if role.startswith(f"{KEEPER}-"):
+        role = KEEPER  # one that took over from another has a number
     source = labels.get("pseudolife.build.source")
     entrypoint = (image["Config"].get("Entrypoint") or [""])[0]
     architecture = image.get("Architecture")
@@ -287,7 +291,7 @@ def image_observation(container_id, existing_images):
         elif entrypoint.endswith("/provision-daemon-models"):
             engine = "rust"
     return {
-        "container": role if role in (DAEMON, POSTGRES, "pseudolife-mcp-extractor") else "<unrecognized container>",
+        "container": role if role in (DAEMON, POSTGRES, KEEPER, "pseudolife-mcp-extractor") else "<unrecognized container>",
         "image": reference if OFFICIAL_IMAGE.fullmatch(reference) else "<unrecognized image reference>",
         "architecture": architecture if architecture in ("arm64", "amd64") else None,
         "os": operating_system if operating_system in ("linux", "windows") else None,
@@ -392,7 +396,7 @@ def baseline(release, path, scratch, output):
 
 def native_images(images):
     return (
-        {image["container"] for image in images} == {DAEMON, POSTGRES}
+        {image["container"] for image in images} - {KEEPER} == {DAEMON, POSTGRES}
         and all(image["architecture"] == "arm64" and image["os"] == "linux" and
                 not image["has_repository_digest"] for image in images)
         and any(image["container"] == DAEMON and image["build_source"] == "checkout" for image in images)
@@ -401,12 +405,11 @@ def native_images(images):
 
 def stock_images(images, release, *, updated):
     """The installer builds PostgreSQL locally. Only update pulls its release image."""
-    if len(images) != 2 or not all(
-        image and image["architecture"] == "arm64" and image["os"] == "linux" for image in images
-    ):
+    if not all(image and image["architecture"] == "arm64" and image["os"] == "linux" for image in images):
         return False
+    images = [image for image in images if image["container"] != KEEPER]
     services = {image["container"]: image for image in images}
-    if services.keys() != {DAEMON, POSTGRES}:
+    if len(images) != 2 or services.keys() != {DAEMON, POSTGRES}:
         return False
     daemon, pg = services[DAEMON], services[POSTGRES]
     daemon_ref = f"ghcr.io/pseudogiant-xr/pseudolife-daemon-rust@{release.daemon_digest}"
@@ -877,10 +880,11 @@ def ordinary(receipt, release, repo, profile, peer, scratch):
             for key, value in fields.items():
                 if isinstance(value, str) and re.search(r"(?i)code|url|link|token|secret", key):
                     REDACTOR.secret(value)
+        accepted = result.code in allowed or (name == "doctor" and only_the_dreamer_is_missing(result))
         label = f"{CLIENT} {name} <fixture-options>"
-        receipt.observe(label, result, result.code in allowed, description,
+        receipt.observe(label, result, accepted, description,
                         template=label if label in templates else None, required=False)
-        if result.code not in allowed:
+        if not accepted:
             failures.append(name)
             if b"docker is installed but did not answer" in result.output:
                 # The updater's own Docker question, asked the same way, so the

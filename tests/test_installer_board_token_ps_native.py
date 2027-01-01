@@ -214,6 +214,68 @@ def test_the_logins_step_prints_one_line_for_each_app(tmp_path, transport, answe
     assert lines == [*shown, "NEXT"]
 
 
+@pytest.mark.parametrize("client_only,answer,shown", [
+    ("$false", "'One.'", ["STEP One."]),
+    ("$false", "", []),
+    # A Docker that refuses never fails the install, and the user is told.
+    ("$false", "if ($PSNativeCommandUseErrorActionPreference) { throw 'promoted' }; "
+               "'Bank volumes: NOT protected'; $global:LASTEXITCODE = 1",
+     ["STEP Bank volumes: NOT protected"]),
+    ("$true", "'never'", []),
+], ids=["line", "nothing", "failure", "client only"])
+def test_the_volumes_step_runs_where_the_bank_is(tmp_path, client_only, answer, shown):
+    ps = _PowerShell(tmp_path)
+    proc = ps.run(
+        f"$ClientOnly = {client_only}\n"
+        "$PSNativeCommandUseErrorActionPreference = $true\n"
+        "function Step($text) { Write-Output \"STEP $text\" }\n"
+        "function Invoke-NativeHelper { if (\"$args\" -ne 'keep-volumes ensure') { throw 'step' }; "
+        + answer + " }\n" + _block("bank volumes") + "Write-Output 'NEXT'\n")
+    assert proc.returncode == 0, _output(proc)
+    lines = [line for line in proc.stdout.splitlines() if line]
+    assert lines == [*shown, "NEXT"]
+
+
+@pytest.mark.parametrize("client_only,answer,shown", [
+    ("$false", "'One.'; 'Two.'", ["SHIM", "STEP One.", "STEP Two."]),
+    # A computer whose scheduler refuses still gets its install, and is told.
+    ("$false", "if ($PSNativeCommandUseErrorActionPreference) { throw 'promoted' }; "
+               "'Daily backup: NOT set up'; $global:LASTEXITCODE = 1",
+     ["SHIM", "STEP Daily backup: NOT set up"]),
+    ("$true", "'never'", []),
+], ids=["lines", "failure", "client only"])
+def test_the_daily_backup_step_runs_where_the_bank_is(tmp_path, client_only, answer, shown):
+    ps = _PowerShell(tmp_path)
+    proc = ps.run(
+        f"$ClientOnly = {client_only}\n"
+        "$PSNativeCommandUseErrorActionPreference = $true\n"
+        "function Step($text) { Write-Output \"STEP $text\" }\n"
+        "function Install-ShimOnce { Write-Host 'SHIM'; return $true }\n"
+        "function Invoke-NativeHelper { if (\"$args\" -ne 'backup-job ensure') { throw 'step' }; "
+        + answer + " }\n" + _block("daily backup") + "Write-Output 'NEXT'\n")
+    assert proc.returncode == 0, _output(proc)
+    lines = [line for line in proc.stdout.splitlines() if line]
+    assert lines == [*shown, "NEXT"]
+
+
+@pytest.mark.parametrize("existing,noted", [("", ["new-bank"]), ("fixture-bank", [])],
+                         ids=["first install", "existing bank"])
+def test_a_new_bank_is_noted_for_its_daily_backup_before_its_volume_is_made(tmp_path, existing, noted):
+    ps = _PowerShell(tmp_path)
+    proc = ps.run(
+        "$ClientOnly = $false; $bankVol = 'fixture-bank'; $stateVol = 'fixture-state'\n"
+        f"$existingVolumes = @('{existing}'); $volumesChanged = $false\n"
+        "$PSNativeCommandUseErrorActionPreference = $true\n"
+        "function Step($text) { }\n"
+        "function docker { Write-Host \"DOCKER $($args[4])\"; $global:LASTEXITCODE = 0 }\n"
+        "function Invoke-NativeHelper { Write-Host \"HELPER $args\"; $global:LASTEXITCODE = 1 }\n"
+        + _block("create volumes"))
+    assert proc.returncode == 0, _output(proc)
+    lines = [line for line in proc.stdout.splitlines() if line]
+    made = [f"DOCKER {name}" for name in ("fixture-bank", "fixture-state") if name != existing]
+    assert lines == [f"HELPER backup-job {step}" for step in noted] + made
+
+
 def test_token_map_entry_wins_for_its_principal(tmp_path):
     ps = _PowerShell(tmp_path)
     env_file = tmp_path / ".env"

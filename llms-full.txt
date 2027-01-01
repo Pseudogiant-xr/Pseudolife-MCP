@@ -859,6 +859,12 @@ docker compose --env-file .env -f docker-compose.stack.yml up -d --wait --wait-t
 curl --fail http://127.0.0.1:8765/health
 ```
 
+Once the `pseudolife-mcp` client is on the Docker host,
+`pseudolife-mcp installer keep-volumes on` starts a small container outside
+the stack that
+[keeps the bank's volumes safe from a Docker prune](configuration.md#the-bank-survives-a-clean-up-of-docker).
+`pseudolife-mcp update` on that host does the same.
+
 If the daemon's log shows `could not download` for its models (the stack's
 network has no internet access, or a proxy only the host knows), install
 them once into the models volume from the default network, then start the
@@ -1060,8 +1066,10 @@ disk/host. To replace a bank from that pair, run
 [Backup and restore](configuration.md#backups) explains
 the space checks, restore confirmation and safety backup. Checkout
 `ops/backup.*` / `ops/restore.*` remain available for mirrored backups and
-scratch restore rehearsals. An update's automatic backup
-is additional protection, not a backup schedule.
+scratch restore rehearsals. A stack that the installer did not set up has no
+daily backup until `pseudolife-mcp update` or
+`pseudolife-mcp backup --schedule` has run on its host
+([the daily backup](configuration.md#the-daily-backup)).
 
 The manager must preserve project `pseudolife-mcp`, service names
 `pseudolife-pg` / `pseudolife-daemon`, container names
@@ -1121,9 +1129,11 @@ docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{printl
 
 With `--keep-days 36500` the backup deletes no earlier one. Without it, a
 backup removes the backups that are older than seven days, apart from the
-newest three. Go on only when it has printed the paths of both files, the
-dump and the state archive. The backup needs 8 GiB of free disk, both where
-the backups go and in Docker's storage, and writes nothing when it refuses.
+newest eight, one for each of the four weeks before and one for each of the
+six months before those. Go on only when it has printed the paths of both
+files, the dump and the state archive. The backup needs 2 GiB of free disk plus
+one and a half times the size of the bank, both where the backups go and in
+Docker's storage, and writes nothing when it refuses.
 Without a backup, do step 9 only if you want the memory gone for good.
 
 The second command prints one line for each volume or folder: its type, its
@@ -1146,6 +1156,7 @@ Run the ones that apply to your install.
 ```bash
 pseudolife-mcp extractor-shim uninstall-autostart claude   # a claude-only or claude-fallback install
 pseudolife-mcp extractor-shim uninstall-autostart codex    # an openai-only or openai-fallback install
+pseudolife-mcp backup --unschedule                         # the daily backup; your backups stay
 pseudolife-mcp update --unschedule                         # a scheduled update, if you set one up
 pseudolife-mcp expose off                                  # a Tailscale forward, if you set one up
 tailscale serve --https=8443 off                           # the Console's tailnet address, if `maintainer setup` made one
@@ -1154,19 +1165,22 @@ tailscale serve --https=8443 off                           # the Console's tailn
 If you gave `maintainer setup` another port with `--https-port`, use that
 port in the last line.
 
-What the first three commands remove, in case the client is already gone:
+What the first four commands remove, in case the client is already gone:
 
 | | Linux (`systemctl --user`, files in `~/.config/systemd/user`) | Windows (Task Scheduler) |
 |---|---|---|
 | Extractor shim autostart | `pseudolife-sonnet-shim.service` (Claude), `pseudolife-codex-shim.service` | `Pseudolife Claude Shim`, `Pseudolife Codex Shim` |
+| Daily backup | `pseudolife-backup.timer`, with a `.service` of the same name | `Pseudolife Backup` |
 | Scheduled update | `pseudolife-update.timer`, `pseudolife-client-update.timer`, each with a `.service` of the same name | `Pseudolife Unattended Update`, `Pseudolife Client Update` |
 
 By hand on Linux: `systemctl --user disable --now <name>`, delete the
 files, then `systemctl --user daemon-reload`. On Windows, delete the tasks
 in Task Scheduler.
 
-On macOS Pseudolife registers neither: it has no autostart for the
-extractor shim and no `update --schedule`. Stop the shim if you started
+On macOS Pseudolife registers only the daily backup, as
+`~/Library/LaunchAgents/org.pseudolife.backup.plist`; by hand, run
+`launchctl bootout gui/$(id -u)/org.pseudolife.backup` and delete that file.
+It has no autostart for the extractor shim and no `update --schedule`. Stop the shim if you started
 one by hand, and remove any entry of your own scheduler that runs
 `pseudolife-mcp`.
 
@@ -1270,6 +1284,10 @@ docker compose -p pseudolife-mcp down
 ```
 
 It removes the containers and their network. It does not remove a volume.
+One small container stays, `pseudolife-mcp-keep-volumes` (after an update
+perhaps with a number behind the name): it keeps your memory safe from
+`docker volume prune -a`. Leave it while you keep the volumes; step 9 removes
+it.
 If you chose another project name, use it after `-p` (`docker compose ls -a`
 lists the names). If a stack manager deployed the bank, remove the stack
 there instead and keep its volumes.
@@ -1288,7 +1306,9 @@ In PowerShell:
 docker image ls --format '{{.Repository}}:{{.Tag}}' | Select-String '^(ghcr\.io/pseudogiant-xr/)?pseudolife-(pg|daemon|daemon-rust|extractor):'
 ```
 
-Then `docker image rm <name>` for each line. The list includes the copies
+Then `docker image rm <name>` for each line. Docker refuses the
+image that the container left in step 4 runs on (`pseudolife-pg`, or the
+daemon's); leave that one until step 9. The list includes the copies
 that an update or a rerun of the installer keeps for a rollback.
 
 The build also left a build cache, which Docker does not label by project.
@@ -1343,15 +1363,8 @@ update (`pseudolife-mcp update`) set up.
 
 ### 9. Only when you are sure: delete the memory
 
-```bash
-docker volume rm <bank volume from step 1> <state volume from step 1>
-docker volume rm <models volume from step 1>      # about 2.5 GB, can be downloaded again
-```
-
-Then delete `ops/.env` and the folder `~/.pseudolife-mcp/update-engine`:
-without the volumes they open nothing.
-
-Delete only volumes that step 1 named. Leave every volume in place if:
+Delete only volumes that step 1 named. Leave every volume in place, and the
+container that holds them, if:
 
 - step 1 showed an error, or no line for the bank or for the state;
 - step 1 showed a line for both bank paths;
@@ -1360,6 +1373,26 @@ Delete only volumes that step 1 named. Leave every volume in place if:
 
 If the containers were already gone, step 1 cannot name the volumes. Leave
 them in place: they cost only disk space.
+
+See which containers hold volumes of the bank, and which ones:
+
+```bash
+docker ps -a --no-trunc --filter label=org.pseudolife.keeps-volumes --format '{{.Names}}: {{.Mounts}}'
+```
+
+Usually that is one line, with the bank volume and the state volume from
+step 1. Leave a container that holds any other volume: that volume may be an
+earlier bank. Then keep `ops/.env` too, and leave a volume that Docker refuses
+to remove as in use.
+
+```bash
+docker rm -f <container from that list>
+docker volume rm <bank volume from step 1> <state volume from step 1>
+docker volume rm <models volume from step 1>      # about 2.5 GB, can be downloaded again
+```
+
+Then delete the image that step 5 left, and `ops/.env` and the folder
+`~/.pseudolife-mcp/update-engine`: without the volumes they open nothing.
 
 Backups also hold the memory: `~/.pseudolife-mcp/backups`, `data/backups`
 in a checkout, the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and any
@@ -1490,7 +1523,11 @@ In every mode:
   turns it off.
 - **What an agent reads from memory becomes part of its conversation**, so
   it goes wherever that agent's conversations go.
-- **Updates, backups and restores each need 8 GiB of free disk.**
+- **The bank is backed up every day** to `~/.pseudolife-mcp/backups`, by a
+  job that the installer or the next update adds to your computer's scheduler
+  ([the daily backup](docs/guide/configuration.md#the-daily-backup)). Those
+  backups are on the same disk as the bank.
+- **Updates and restores each need 8 GiB of free disk.**
 
 ### What it needs
 
@@ -1602,10 +1639,13 @@ What an install leaves on a machine:
   in the checkout holds the bank's password: keep it while you keep the
   volumes.
 - **In Docker:** the containers, their images, and a volume with the search
-  models.
+  models. One of the containers, `pseudolife-mcp-keep-volumes`, only keeps
+  the bank's volumes safe from `docker volume prune -a`.
 - **In each connected agent:** its MCP registration, the Claude Code plugin
   or the Codex hooks, and, where the installer added one, a block of
   standing instructions.
+- **In your computer's scheduler:** the daily backup job, and a scheduled
+  update if you set one up.
 - **In your home folder:** the `pseudolife-mcp` client, and the folder
   `~/.pseudolife-mcp` with the login tokens.
 
@@ -1634,7 +1674,7 @@ order, with the exact command for each:
   ([the reference bank](docs/guide/memory-model.md#background-documents--the-reference-bank)).
 - **A second computer on the same memory**
   ([Sharing one bank across machines](docs/guide/remote-bank.md)).
-- **Backups and restore**, one command each
+- **A backup every day**, and restore with one command
   ([Backups](docs/guide/configuration.md#backups)).
 - **An agent board (experimental).** Sessions that work at the same time
   see each other and send each other messages. It does not lock files
@@ -1949,7 +1989,7 @@ Five rows above are summaries. The rest of what those tools do follows.
   refused (`legacy_cursor_unsupported`).
 - `run` uses the server-side extractor.
 - `runs` is the audit trail of recent passes.
-- `rollback` reverts the latest committed pass from its pre-image journal.
+- `rollback` reverts the newest remaining pass, including a failed or interrupted one.
   What you or an agent wrote after that pass stays, and the answer names it
   ([details](dreaming.md#dream-runs--audit-and-rollback-schema-v27)).
 - `deep` is the full-corpus graph consolidation. It is a dry run unless
@@ -2040,8 +2080,8 @@ when it hides any.
   - A match over `memory.delete_confirm_threshold` entries — default 20,
     `0` disables — is refused with `would_delete` until the call repeats
     with `confirm_bulk=true`.
-  - Forgetting an entry also retires the dream edges and lessons it was
-    the last surviving source of, and each current or contested fact whose
+  - Forgetting an entry also retires dream links and lessons that depended
+    on it alone, and each current or contested fact whose
     every supplying note is forgotten or no longer current and nobody wrote
     or confirmed by hand
     (`memory_fact_set`, `memory_set_add`, `memory_fact_resolve`, the
@@ -2049,6 +2089,16 @@ when it hides any.
     `facts_retired` (the first 20) with `facts_retired_count`; it retires
     the affected session digests and queues a new one for each session
     that still has notes.
+  - A link can also have support without a recorded note. For example, if
+    you use `memory_graph_review(action="relate")` and a dream later finds
+    the same link in a note, forgetting the note leaves the link in place.
+    This also works in the other order and across a merge.
+  - If a dream repeats a link without recording a source note, the link
+    stays even after you forget all its recorded notes. This can happen
+    when the dream spells a name differently from the note. To remove
+    the link itself, use `memory_graph_unrelate(src, relation, dst)`.
+    On upgrade to v63, links that already have recorded notes keep the
+    old rule. The bank cannot reconstruct other support they may have had.
   - Forgetting a note deletes the dated events that name it as their
     source. Forgetting a replacement clears its preview on older notes
     once no other note holds the same text. Those older notes stay
@@ -2112,7 +2162,7 @@ episodes, and full-table views all live there. Going deeper:
 | Consolidation | `memory_consolidation_candidates` + `memory_consolidate` |
 | Optional components | Cross-encoder reranker (`rerank=True`): the Rust daemon provisions its one pinned reranker with its models, and a configured reranker model other than that default makes a Python-daemon host's move to Rust refuse before the backup, naming the setting |
 | Web console | Cortex Console at `/ui/` — health/stats, fact review + history, 3D graph and review queue, search/trace, coordination board, config editor (read-mostly, token-gated like `/mcp`) |
-| Schema version | v62 (Postgres meta version). Migrations run on daemon start and need no step from you, **except v25**: the `vector(384)`→`vector(1024)` move is not additive, so the daemon refuses to start against an older-dimensioned bank until you re-embed it with the v0.23.1 release ([runbook](../runbooks/embedding-v25-migration.md)); [full version history](configuration.md#schema-version-history) |
+| Schema version | v63 (Postgres meta version). Migrations run on daemon start and need no step from you, **except v25**: the `vector(384)`→`vector(1024)` move is not additive, so the daemon refuses to start against an older-dimensioned bank until you re-embed it with the v0.23.1 release ([runbook](../runbooks/embedding-v25-migration.md)); [full version history](configuration.md#schema-version-history) |
 
 ---
 
@@ -5157,8 +5207,11 @@ stall record and reports it:
   dream runs on the primary, and `last_error` ends `fallback does not
   resolve`. With no usable primary, or in `fallback` mode, it is still
   dialled, so the dream fails and holds its batch. A temporary DNS failure,
-  or a fallback reached through a proxy (`http_proxy`, `https_proxy`,
-  `all_proxy`), is never judged. `memory_dream(action="status")` carries
+  or a fallback that the daemon asks through a proxy (`http_proxy`,
+  `https_proxy`, `all_proxy`, unless `no_proxy` excludes it), is never judged.
+  The daemon uses no proxy for a model server on its own computer:
+  `127.0.0.1`, `localhost`, `host.docker.internal` and the stack's own
+  `pseudolife-extractor`. `memory_dream(action="status")` carries
   it as `fallback_warning`, saying what the mode does with it and the fix:
   remove the fallback, or start the extractor it names. The daemon also
   logs it once, the first time a dream skips it.
@@ -5235,6 +5288,14 @@ you work on.
     the times, the `cause` and a `line` without the URL, OS user, host,
     error or upstream text ("the machine running the CLI shim" for a shim
     elsewhere). `pseudolife-mcp doctor` prints that line.
+  - A stall opens only after dreams failed, so `doctor` also has the daemon
+    ask the extractor once (`GET /api/dream/status?extractor=check`, which
+    needs the login that `doctor` has). An extractor that cannot be reached
+    makes its report `"ok": false`; one whose health check gives an unclear
+    answer is only named, because some servers serve the model and refuse
+    the check. A stall stays on record until the next dream. If its cause was
+    that the extractor could not be reached or was signed out, and the
+    extractor answers again, `doctor` says so and the report is ok.
 - **Recovery.** The shim answers `/health` from its last check and starts a
   new check in the background: while that verdict is a sign-in failure, the
   first read 30 seconds or more after the check starts one (5 minutes for
@@ -5269,12 +5330,18 @@ engine; it was deleted on 29 November 2026 with the other frozen Python evals.
 
 ## Dream runs — audit and rollback (schema v27)
 
-Every dream pass that produces claims records a **run row** and a per-claim
-**pre-image journal** — what each touched slot held before the write. The
-journal lives outside the facts supersession chain on purpose: superseded-row
-compaction purges that chain in steady state, so it was never durable enough
-to revert from. Passes that write nothing (outages, zero-claim batches)
-leave no row.
+Before it reads any notes, a dream saves the fact edits that the database
+refused earlier and that still wait in memory. If the database refuses them
+again, the dream does not start: it answers `pending_save_failed` with the
+database's own words and reads no note. Run it again once the database
+accepts writes. If the answer is `earlier_save_unconfirmed`, run the dream again
+at once: the daemon first reads what was saved.
+
+A dream opens a **run row** when it has claims or events to process.
+It saves each fact change together with a **journal** entry recording
+what was there before. A new chronicle event and its journal entry also
+commit together. If the database refuses the journal entry, the change
+does not go through. An outage before extraction can leave no run row.
 
 - `memory_dream(action="runs")` lists recent passes: id, cursor movement,
   tallies (including the literal-gate counters and, since 0.30.0,
@@ -5284,10 +5351,23 @@ leave no row.
   claim write or acknowledgement failed — partial claim writes are
   journaled. A lost acknowledgement response may require a retry to discover
   whether the database committed it.
-- `memory_dream(action="rollback")` reverts the **latest committed** pass by
-  replaying its journal in reverse: the value a dream replaced is current
-  again (history preserved, nothing deleted), a dream-inserted slot is
-  retired, member adds/removes are mirrored.
+- `memory_dream(action="rollback")` undoes the **newest remaining run**,
+  including a failed run or one interrupted by a restart. It restores replaced
+  values, retires inserted facts, reverses list changes and removes events the
+  run inserted. The journal and fact history remain.
+  Use `run_id` to name the run you intend to undo. If you get `stale_run_id`,
+  check `latest` and undo that run first. A failed or interrupted run proven
+  to have saved nothing is listed in `empty_runs` and skipped in the same call.
+  Naming that empty run explicitly ends the call there.
+  If a retry only confirmed or skipped a value saved before a failure,
+  the first undo leaves it in place. Check `memory_dream(action="runs")`
+  for earlier failed or interrupted runs. Increase `limit` to see older runs.
+  **Older banks.** A failed or interrupted run from before these writes were
+  saved together may have one unrecorded change. Rollback warns you even
+  when the journal is empty and stops at that run. It cannot identify the
+  missing change. Check `memory_history` for any fact that looks wrong.
+  If compaction removed the record needed to check the previous value's
+  sources, rollback leaves that slot alone (`skipped:history_gone`).
   **What came after the dream stays.** A slot the user or an agent has
   written since is left alone, and the answer's `details` name it with a
   `why`: `skipped:superseded_by_later` (another value is there now),
@@ -5299,13 +5379,12 @@ leave no row.
   the same value from a dream's confirm of it, the value stays too.
   **A slot is undone whole or not at all.** If the database fails part way,
   the answer has `finished: false`, a `next` sentence and
-  `outcome: "partial:..."` for what is still to do; the pass stays
-  `committed`, is kept from the retention prune, and running the rollback
-  again with its `run_id` does the rest. If only the answer to its last step
-  was lost, that call says `already_undone`, or `run_not_on_record` once the
-  retention prune has taken the run. If a later dream fails first, the
-  rollback is refused (`newer_unjournaled_runs`) and cannot be finished while
-  that failed run is on record; no command clears it.
+  `outcome: "partial:..."` for what is still to do. The run keeps its
+  original status and is protected from pruning. Repeat the rollback with
+  its `run_id` to finish. An earlier edit that the database refused is saved
+  first here too; while that fails, the slot is not undone. If only the answer to its last step was lost, that
+  call says `already_undone`, or `run_not_on_record` after pruning.
+  Undo newer runs first, even if they failed.
   **One at a time.** A rollback is refused with
   `{"error": "dream_in_progress"}` while a dream runs and with
   `{"error": "undo_in_progress"}` while another rollback does; ordinary
@@ -5318,23 +5397,21 @@ leave no row.
   wrote over it is still retired. A value another remaining note supplies,
   a direct write backs, or a daemon before 0.30.0 recorded, is restored as
   before.
-  Rollback covers fact writes only (not relations/lessons/graph), keeps the
-  source traces, and does not reset input acknowledgement or the display
-  cursor. It refuses when a newer
-  run is `failed`/`running` (unjournaled uncertainty) and on double
-  rollback. Both actions are full-tier tools — expand with
+  Rollback leaves relations, lessons, the graph and source traces alone.
+  It keeps the display cursor and input acknowledgement where they are.
+  The next dream may read unacknowledged notes again. Both actions are
+  full-tier tools. Expand with
   `memory_toolset(action="expand")` from a core-tier session.
 - `memory_history(entity, attribute, as_of=...)` answers "what did this slot
   say on date X?" from the version chain (ISO or epoch). Compaction keeps
   only the newest few non-live versions past ~30 days, so a very old
   `as_of` may return an incomplete chain. Since 0.30.0 it also keeps
   every version a rollback could still restore (one replaced during a run
-  that is running, committed after the last failed run, or whose rollback
-  is unfinished), because only that version records which notes supplied it.
+  that is running, committed or failed), because only that version records which notes supplied it.
 
 Retention: the newest `memory.dream.runs_keep` (default 50) runs survive;
-older rows and their journals are pruned on the sweep tick beside
-superseded-row compaction. Design doc:
+the sweep prunes older rows and their journals beside superseded-row
+compaction. It spares runs still in progress and unfinished rollbacks. Design doc:
 `docs/superpowers/specs/2026-08-01-dream-run-journal-design.md`.
 
 ## Consolidation quarantine — the two-man rule (opt-in)
@@ -6612,10 +6689,11 @@ backups. Part of the [user guide](../../README.md#documentation).
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v62). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
+| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v63). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
 | `PSEUDOLIFE_MCP_STORAGE` | _(retired)_ | Chose file mode or the lite tier's embedded Postgres; both are retired and the daemon ignores it. |
 | `PSEUDOLIFE_MCP_DAEMON_URL` | `http://127.0.0.1:8765` | Daemon the shim connects to. Docker installs wait for the container. Native host-process autostart requires `PSEUDOLIFE_MCP_SERVE_COMMAND`. Use an HTTP(S) origin with a scheme, host and optional port. Leave out the path, user information, query and fragment. |
 | `PSEUDOLIFE_MCP_NO_SPAWN` | _(unset)_ | Set `1` on the **shim** to disable its spawn-a-daemon fallback: when nothing answers at `PSEUDOLIFE_MCP_DAEMON_URL` it waits up to 5 s for an external daemon instead, then starts the session without it (the last handshake it cached for that URL, retried until the daemon answers; see [the remote bank guide](remote-bank.md#when-the-daemon-is-unreachable)). The installers set this on every shim registration: the native shim starts a daemon only when `PSEUDOLIFE_MCP_SERVE_COMMAND` names one, and this setting rules that out too, so after a reboot the shim waits for Docker instead of racing it for the port. |
+| `PSEUDOLIFE_BACKUP_JOB` | _(unset)_ | Set `off` for the installer or `pseudolife-mcp update` to leave [the daily backup](#the-daily-backup) job alone, without a line about it. To switch the job off for good, use `pseudolife-mcp backup --unschedule`. |
 | `PSEUDOLIFE_MCP_HOST` / `_PORT` | `127.0.0.1` / `8765` | Daemon bind address. |
 | `PSEUDOLIFE_MCP_TOKEN` | _(unset)_ | Bearer token; **required** to bind a non-loopback host (a `PSEUDOLIFE_MCP_TOKENS` map also satisfies this). Maps to the reserved principal `default`, which keeps the `X-PL-Writer`/`PSEUDOLIFE_WRITER_ID` writer path. |
 | `PSEUDOLIFE_MCP_TOKEN_FILE` | _(unset)_ | Client-side private file containing the bearer token. The shim reloads it for each operation, so replacing its contents does not require a client restart. An explicitly configured file takes precedence over a literal token; an unavailable, unsafe or malformed file fails closed, and the error names the fix ([When the shim refuses its token file](#when-the-shim-refuses-its-token-file)). The daemon continues to use its own token configuration. |
@@ -7246,8 +7324,11 @@ configured.
 Run `pseudolife-mcp doctor --host codex` (or `--host claude-code`) from the
 registered command's environment. The `coordination` snapshot separates
 daemon reachability, bearer admission, saved-instance registration, advertised
-tools and configured wake. `ok` remains the runtime/MCP check; selecting
-`--agent-state` additionally requires successful registration verification.
+tools and configured wake. `ok` covers the runtime and MCP check, an extractor
+that dreams can reach, and hooks that you allowed or installed
+([Troubleshooting](troubleshooting.md#start-here) says when a machine without
+them stays ok); selecting `--agent-state` additionally requires successful
+registration verification.
 `generic` reports unsupported idle wake and next-turn pull; `claude-desktop`
 reports no per-conversation mailbox. A healthy endpoint or configured doorbell
 does not establish enqueue, host wake, receive or ack.
@@ -11895,6 +11976,49 @@ volume) and one-time legacy-import staging, *not* the live bank.
 > `pseudolife-mcp backup` first.** `stop` / `start` and `up -d --build`
 > keep both volumes.
 
+#### The bank survives a clean-up of Docker
+
+`docker compose down` removes the bank's containers, and
+`docker volume prune -a` then deletes every volume that no container uses.
+So the installer and `pseudolife-mcp update` start a small container beside
+the stack, `pseudolife-mcp-keep-volumes`, that does nothing but keep the
+bank's two volumes in use. It mounts them read-only, has no network, and
+starts again with Docker. After a change of a volume or of the PostgreSQL image
+a new one takes over before the old one goes, and has a number behind the name
+if the old one had none. While it runs, `docker compose down` followed by
+`docker system prune -a --volumes` and `docker volume prune -a` leaves the
+bank in place, and the next `docker compose up -d` starts with it. The search
+models, which such a prune takes, are downloaded again.
+
+These still delete the bank:
+
+- `docker volume prune -a` while the stack is down and that container is gone.
+  A stopped one still protects the volumes, but `docker container prune` and
+  `docker system prune` remove it;
+- `docker volume rm` once no container uses the volume;
+- deleting the whole `pseudolife-mcp` group in Docker Desktop, if you then
+  prune: the group can include that container;
+- a reset of Docker itself: "Clean / Purge data" or "Factory reset" in Docker
+  Desktop, or `wsl --unregister` of its distribution.
+
+So it does not replace a backup.
+
+```bash
+pseudolife-mcp installer keep-volumes off   # remove the container; updates leave it off
+pseudolife-mcp installer keep-volumes on    # start it again, while the stack is up
+```
+
+After a plain `docker rm`, the next update starts it again. A bank that keeps
+its files in folders of the computer needs no such container and gets none.
+The container holds the volumes that the bank's two containers mount now,
+whatever `ops/.env` names. No update moves PostgreSQL to another volume, so a
+copy of the bank in a new volume has no protection until the stack runs on it.
+After such a move, see with `docker inspect` that both containers mount the
+new volumes, then run `pseudolife-mcp installer keep-volumes on`; the
+installer and the next update do the same. For an image build or a test,
+`PSEUDOLIFE_KEEP_VOLUMES=off` in the environment stops the installer and
+`update` from starting it.
+
 **File mode is retired:** the daemon needs `PSEUDOLIFE_MCP_DATABASE_URL`
 and refuses to start without it, so a `data/` directory is never the bank.
 Files a pre-v57 install left in the state volume (a ChromaDB document store,
@@ -12042,6 +12166,104 @@ pseudolife-mcp-daemon` re-establishes it.
 
 ## Backups
 
+### The daily backup
+
+**The bank is backed up every day.** The installer, and on an existing install
+the next `pseudolife-mcp update`, sets up a job in the computer's own
+scheduler: a systemd user timer on Linux
+(`pseudolife-backup.timer`), a scheduled task on Windows
+(`Pseudolife Backup`), a LaunchAgent on macOS (`org.pseudolife.backup`).
+The job needs no checkout. Installer and update print one line about it, and
+change nothing when it is in place. Once switched off, it stays off through
+later updates, also when you disabled it in the scheduler itself. After an
+update with `--daemon-only`, a client that is too old for the job says so;
+`pseudolife-mcp update --clients-only` then updates it and sets the job up.
+
+```bash
+pseudolife-mcp backup --schedule      # set it up again
+pseudolife-mcp backup --unschedule    # stop it; the backups stay
+```
+
+- **When it runs.** The job looks every hour whether the last good backup is
+  a day old, and backs up if so. A run missed because the computer was off,
+  asleep or without Docker is therefore made up within about an hour. A
+  backup that you make by hand counts too. After a failure it waits six hours
+  before it tries again, but only one hour if another command held the update
+  lock or a container of the bank was not there.
+- **Where they go.** `~/.pseudolife-mcp/backups`, outside every Docker
+  volume. On Linux and macOS only your user can read them; on Windows they
+  have the permissions of your user folder.
+- **What is kept.** Every backup of the last seven days, before those one a
+  week for four weeks, before those one every four weeks for about six months,
+  and always the newest eight, also after days without a backup. That is about
+  17 backups; one takes about 55 to
+  70% of the size of the bank. Only their age decides, never what the bank
+  holds.
+- **Whose backup it is.** Each backup has a small file beside it that says
+  which computer and which bank it is of
+  (`pseudolife_backup-<timestamp>.json`), so several banks can share a folder.
+  A run removes only backups of its own bank.
+- **Backups from before this job stay** until you delete them, because they do
+  not say whose they are. Each run tells you how many there are. The copy that
+  `update` makes in the same folder before it deploys is another matter: as
+  before, the next updates remove such copies after seven days, except the
+  newest three.
+- **To keep every backup,** make them in a folder of their own, for example
+  `pseudolife-mcp backup --out <folder> --keep-days 36500`. In
+  `~/.pseudolife-mcp/backups` the job also thins out the ones you make by hand.
+- **Something else already does it.** Installer and update add nothing when
+  they find a cron entry, a timer, a LaunchAgent or a scheduled task of yours
+  that runs `pseudolife-mcp backup` or a checkout's `ops/backup` script, and
+  say which. They cannot look into another user's crontab. So on an existing
+  bank they also add nothing when a checkout's script backed it up within the
+  last 26 hours, and name the command for the case that this was not a daily
+  job. A backup that `update` made with that script does not count, also when
+  that update was cut short after it. An entry of yours that has the job's own name is never replaced or
+  removed either; give it another name if you want the job beside it.
+- **While you are logged out (Linux).** A user's timers stop at logout unless
+  `loginctl enable-linger` is on for that user. The installer switches it on
+  and says so, or names the command when the system does not allow it.
+  `--unschedule` switches it off again only if the job had switched it on and
+  no other Pseudolife job needs it. On Windows and macOS the job runs while
+  you are logged in.
+- **For an image build or a test,** `PSEUDOLIFE_BACKUP_JOB=off` in the
+  environment keeps installer and update away from the scheduler.
+- **A machine without a bank** (a client-only install) gets no job. When
+  `move` takes the bank to another machine, the old machine's job goes.
+
+**What the daily backup does not save.** Look at these before you rely on it:
+
+- **A loss noticed late can cost the notes between two kept backups.** Notice
+  within a week (seven new backups) that notes are gone, and yesterday's or an earlier day's backup
+  has them. After that, the newest backup from before the loss can be up to a
+  week older than the loss, and after about four weeks up to four weeks older;
+  notes written in between are gone. After a little under six months there can
+  be no backup from before the loss. To keep one for good, copy both of its files out of
+  the folder.
+- **A full disk stops new backups.** A run needs 2 GiB of free disk plus one and
+  a half times the size of the bank (8 GiB instead of 2 while the daemon is
+  stopped, because part of the bank cannot be measured then). With less it
+  fails, removes nothing and says how much the backups there take.
+
+**When the bank has shrunk, you are told.** If the notes, facts or lessons in a
+new backup are fewer by more than a quarter (and by at least ten), or gone,
+against the fullest backup of the last seven days, new sessions and
+`pseudolife-mcp doctor` say so with the numbers, for up to a week. It is
+information only: no backup is kept or removed because of it. If you did not
+delete the notes, [restore](#docker-banks-without-a-checkout) a backup from
+before.
+
+**When backups stop, you are told.** After 48 hours without a good backup, new
+sessions start with a line that says since when, and why the last try failed
+(for example, a full disk). `pseudolife-mcp doctor` shows the same and whether
+the job still stands in the scheduler. After a few days with the computer off,
+the line can show once, until the job has caught up within the hour. New
+sessions say nothing after `--unschedule`.
+
+These backups are on the same disk as the bank. For a broken disk or a lost
+computer, copy the folder elsewhere too; the checkout scripts below can keep a
+mirror.
+
 ### Docker banks without a checkout
 
 Run on the Docker host with the installed CLI and existing bank containers;
@@ -12059,10 +12281,14 @@ pair together and copy it off-disk.
 
 Options:
 
-- `--keep-days` defaults to 7. Docker rotation keeps or removes a dump and
-  its state archive together and always keeps the newest three pairs, so 0
-  leaves those three. 0 does not mean "never delete": to keep every backup,
-  pass a large number such as `36500`.
+- `--keep-days` defaults to 7. Without it, one pair for each of the four weeks
+  and the six months before stays too
+  ([what is kept](#the-daily-backup)); with it, only the days you name count.
+  Docker rotation keeps or removes a dump and
+  its state archive together and always keeps the newest eight pairs without
+  the option and the newest three with it, so 0 leaves those three. 0 does not mean "never delete": to keep every backup,
+  pass a large number such as `36500` and a folder of their own with `--out`,
+  because the daily job thins out the default one.
 - For nonstandard names, pass `--container <postgres>` and
   `--daemon-container <daemon>`.
 - `--db`, `--user` and `--db-port` override the database identity
@@ -12114,18 +12340,19 @@ again, the message names it instead of saying nothing was written.
 `pseudolife_state-…tgz`) and groups them by that timestamp:
 
 - A dump and an archive with one timestamp are a pair, kept or removed
-  together. The newest three pairs stay, and an older pair goes once both
-  of its files are older than `--keep-days`.
-- A file whose partner is missing is never removed: backup lists it as
-  `kept unpaired:` so you can delete it yourself. That covers one half
-  deleted by hand, a backup killed between its two renames, and the
-  state-only safety archive the Python restore writes when the database
-  did not exist.
+  together. The newest pairs stay (eight, or three with `--keep-days`), and
+  an older pair goes once both of its files are older than `--keep-days`.
+- A file whose partner is missing is never removed. If its small file still
+  says that it is of this bank, as after one half was deleted by hand, backup
+  lists it as `kept unpaired:` so you can delete it yourself. Other halves
+  stay without a line: one left by a backup killed between its two renames,
+  one from before this job, and the state-only safety archive the Python
+  restore writes when the database did not exist.
 - Rotation never touches restore's safety pairs or a file a restore
   journal names. A safety pair an earlier native restore wrote under the
   backup names is kept by the `pseudolife_restore-<timestamp>.txt` note
-  beside it. One the Python restore wrote has no note and the same names
-  as a backup, so it rotates like one, as it did under the Python backup.
+  beside it. One the Python restore wrote has no note, but it does not say
+  which bank it is of either, so it stays until you delete it.
 - If the data directory cannot be listed or a restore journal in it cannot
   be read, rotation is skipped for that run with a warning that says why,
   and the new backup still succeeds.
@@ -12269,8 +12496,10 @@ sees it:
 Rerunning either command after an interruption at any step is safe. Safety
 backups are never rotated.
 
-**Free space:** Docker update, backup and restore check for at least
+**Free space:** Docker update and restore check for at least
 **8 GiB free** in Docker storage and the host filesystems used for backups.
+A backup alone needs 2 GiB plus one and a half times the size of the database
+and `/data` together (8 GiB when their size cannot be read).
 
 - The `backup` and `restore` commands stage the tar stream they copy out
   of each container on the selected backup destination's filesystem (the
@@ -12416,11 +12645,26 @@ per-table row counts, read from the dump itself. The manifests drive a
   passes.
 
 The manifest is also copied into the daemon, and `/health` reports it as
-`last_backup` (`at`, `age_hours`, `rotation`). The key is absent until a
-backup script has run; `pseudolife-mcp backup` does not record one yet.
+`last_backup` (`at`, `age_hours`, `rotation`), as it does for
+`pseudolife-mcp backup`. The key is absent until the first backup.
 
-Deploys back up first, but nothing else backs up on a schedule. On
-Windows, register a daily run once:
+[The daily backup](#the-daily-backup) needs no checkout and is the simpler
+choice. It does not have the row check above: its old backups go by age alone.
+To have the checkout's script run every day instead, for example for its
+mirror, change over in this order, so that there is always one job and not two
+for good:
+
+1. Register the script's job, as below for your system.
+2. Run it once, and see that new files are in `data/backups/` (and on the
+   mirror).
+3. Switch the built-in job off: `pseudolife-mcp backup --unschedule`. Its
+   backups stay in `~/.pseudolife-mcp/backups`. New sessions no longer tell you
+   when backups stop; `pseudolife-mcp doctor` still shows the age of the last
+   one.
+
+To go back, remove the script's job first, then run
+`pseudolife-mcp backup --schedule`. On Windows the script's job is registered
+with:
 
 ```powershell
 ops\install-backup-task.ps1              # daily 03:00
@@ -12807,6 +13051,12 @@ pseudolife-mcp update --daemon-url https://bank.example.com
 - A local daemon container, even a stopped one, keeps the Docker update path.
   Docker with only other containers does not. If Docker is installed but
   unavailable, only a remote connection can take the client path.
+- A server that answers at a loopback address such as `127.0.0.1` while the
+  Docker in use has no container of it is in another Docker, or on another
+  computer behind a tunnel. The update then updates the apps and says in one
+  line that it did not update that server, and how to do so. If your apps reach
+  your own server by this computer's network address instead, the update does
+  not say it.
 
 **An older client may need one of these once**, after the bank has the new
 release:
@@ -12925,6 +13175,39 @@ its own repository (`pseudolife-daemon-rust` on a Rust host,
 `docker compose … up -d --no-deps pseudolife-daemon` command that
 redeploys it. A daemon that comes back healthy at a version other than the
 one pulled fails the update with that rollback and moves no client.
+PostgreSQL's image gets such a tag when the update recreates its container.
+Of both, the newest `--keep-rollbacks` (default 2) stay
+([what is removed](../runbooks/docker-disk-retention.md)).
+
+**An interrupted update.** If a release update is cut short (Ctrl+C, a
+closed window, a power cut), or its new server fails the health check, run
+`pseudolife-mcp update` again. Before it replaces a container, the update
+writes a note to `~/.pseudolife-mcp/update-engine/`, and the next run reads
+that note first:
+
+- the previous server was not replaced yet: it runs again, and the update
+  starts over with a fresh backup;
+- the new server is in place: the run starts it if it is down, checks it as
+  the interrupted run would have, and finishes the update;
+- only this computer's apps were left, or their step failed: it updates them;
+- the new server stays unhealthy: the run stops and prints the commands that
+  bring the previous one back. The note stays, so a later run checks again.
+
+Once the update is finished, that run also sets up [the daily
+backup](#the-daily-backup).
+
+This never touches the bank's volumes or the backup, and it leaves a server
+alone that you rolled back by hand or that the installer replaced meanwhile.
+It asks the server inside its own container, so it works with a server behind
+a proxy and with a Docker on another computer. A scheduled run does this repair
+only as far as no running server has to be stopped for it: it starts one that
+is down and goes on from there, and otherwise it leaves the repair to
+`pseudolife-mcp update` and says so on the board and in its log.
+`pseudolife-mcp update --check` and
+`pseudolife-mcp doctor` say when an unfinished update waits. If you switched
+Docker to another context since, switch it back first: the note belongs to the
+Docker engine the update ran on. A Docker that does not say which engine it is
+(a proxy that refuses `docker info`) gets no note, and the update says so.
 
 **Other details:**
 
@@ -12972,10 +13255,18 @@ On a Docker host, an attended `pseudolife-mcp update`:
    you had approved and that the release did not change; for a new or
    changed hook, and without your yes, it prints the step: approve them
    in Codex's `/hooks`
-   ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes)).
+   ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes));
+9. starts [the container that keeps the bank's volumes](#the-bank-survives-a-clean-up-of-docker),
+   if it is not there;
+10. sets up [the daily backup](#the-daily-backup) when this bank has none, in
+    one line that names the command to switch it off. Where it is in place, or
+    something else already does it, or you switched it off, the update changes
+    nothing and says so. If it cannot be set up, the update still succeeds and
+    names the command to try again.
 
-Update, backup and restore each need at least 8 GiB free on the filesystems
-their preflight checks; a refusal for low space leaves the bank unchanged.
+Update and restore each need at least 8 GiB free on the filesystems
+their preflight checks (a backup alone needs
+[less](#docker-banks-without-a-checkout)); a refusal for low space leaves the bank unchanged.
 
 A host whose daemon was last deployed from a checkout keeps updating from
 that checkout: plain `pseudolife-mcp update` redeploys the checkout, and
@@ -13010,7 +13301,8 @@ deploy; [Docker disk retention](../runbooks/docker-disk-retention.md) has
 the weekly scheduled task and the manual `.vhdx` compact.
 
 > [!CAUTION]
-> Never run `docker system prune --volumes`, which deletes volumes.
+> Never run `docker system prune --volumes` or `docker volume prune -a`,
+> which delete volumes that no container uses.
 
 **A committed tree.** The image records the commit it was built from, and
 `/health` reports it as `build` (`git_sha`, `dirty`, `built_at`, and
@@ -13498,7 +13790,8 @@ unattended run hold an exclusive OS lock on `~/.pseudolife-mcp/update.lock`
 (under `PSEUDOLIFE_MCP_DATA_DIR` when that is set) until they exit; the OS
 drops it if the process dies, and the holder's pid sits beside it in
 `update.lock.pid`. An attended run that finds it held exits 2 with
-"another pseudolife-mcp update is running (pid N)" and changes nothing; the
+"another pseudolife-mcp update, restore, backup or move is running (pid N)"
+and changes nothing (all of these, the daily backup too, hold that lock); the
 unattended run treats it as a hold-off (exit 4, with a notice), never a
 failure. The unattended run reads the daemon's version again after taking
 the lock and before the backup and the rollback tag, so a release an
@@ -13793,8 +14086,8 @@ next session's note points at them.
 
 ## Schema version history
 
-The current Postgres meta version is **v62**; migrations are additive
-`ADD COLUMN IF NOT EXISTS` on daemon start.
+The current Postgres meta version is **v63**. The daemon applies additive
+migrations at startup.
 
 - **The one exception is v25 itself.** A vector *dimension* change on an
   existing column is not additive, so `ensure_schema` refuses to start
@@ -13882,6 +14175,7 @@ The milestones:
 | v60 | The host a board session runs in (2026-12-10). `coordination_agents` gains `host_kind` (`t3` for a session T3 Code runs, otherwise NULL), `host_thread_id` and `host_env` (the T3 thread and environment ids of the route the row was admitted to, never shown to another principal), `host_generation` (`BIGINT NOT NULL DEFAULT 0`: raised each time the row is admitted to a different route, never lowered) and `host_refused` (why a T3 row holds no route, shown only to the row's own principal), filled when the shim attaches a session and cleared when it attaches without a host. Existing rows read as no host, so nothing changes for them until their shim is updated. Additive/idempotent: guarded `ADD COLUMN`. |
 | v61 | T3 rings (2026-12-10). `coordination_agents` gains `ring_mode` (`TEXT NOT NULL DEFAULT 'listener'`; `t3` once a T3 Code session confirms the board may ring it through T3, back to `listener` on a withdrawal), `executor_env` and `executor_suspended` (the T3 environment a session may run `t3 thread send` in, and whether its claims are suspended after a fault), and the turn-order columns `t3_stand_down`, `t3_reported`, `t3_failed_attachment`, `t3_attachment`, `t3_attach_gen`, `t3_opened_at`, `t3_turn`, `t3_end_turn`, `t3_end_gen` and `t3_end_at`. `coordination_wakes` gains the T3 ring columns: `route` (`t3` for a ring carried by `t3 thread send`, otherwise NULL or `listener`), `host_state`, `origin_agent_id`, the claim (`claimed_by`, `claim_token`, `claimed_at`, `claim_until`, `claim_generation`), the retry clock (`host_attempts`, `retry_at`, `server_backoff`), the fence (`spawned_at`, `fence_attachment`, `fence_generation`, `fence_attached`, `fence_turn`, `fence_running`), the hourly send cap (`cap_env`, `cap_thread`, `cap_reserved`, `cap_charged`) and the outcome (`sent_at`, `host_run_id`, `host_error`, `unattended_at`), with the partial index `coordination_wakes_t3_idx` on T3 rings. Existing rows read as listener rows and listener rings, so nothing changes for them until their shim is updated. Additive/idempotent: guarded `ADD COLUMN` and `CREATE INDEX IF NOT EXISTS`. |
 | v62 | The project a session belongs to (2026-12-11). `client_sessions` gains `project`: the project name the session-start hook sent, case-folded and never a path, kept from the session's first registration that sent one, with the partial index `client_sessions_project_idx` on rows that have one. The briefing shows a lesson in that project's later sessions when the lesson's `episode:` provenance reaches one of the session's episodes, whatever its score against the project name. Existing rows read as no project until their session registers again, so their lessons keep the score rule. A lesson a dream learned from a batch of outcomes counts as a project's only when every outcome in the batch named its episode and the whole batch was the project's, so batch lessons learned before v62 never do. Additive/idempotent: guarded `ADD COLUMN` and `CREATE INDEX IF NOT EXISTS`. |
+| v63 | Independent link support (2026-12-31). `edges.has_unrecorded_support` records whether a link also came from an assertion without a recorded note. Adding the column leaves older rows NULL. A repeat or merge checks the existing sources before adding new ones. A link with no recorded notes keeps its independent support. An older link with recorded notes keeps the previous forgetting rule because the bank cannot tell whether it once had other support. |
 
 Later additions that write into these tables without new DDL are listed
 with the feature that added them rather than as schema milestones:
@@ -15546,7 +15840,24 @@ curl http://127.0.0.1:8765/health
 
 `doctor` checks the client, the daemon it reaches and each agent's
 registration, and prints a report that contains `"ok": true` when all is
-well. `/health` needs no login. It reports the daemon's `version`, the
+well. `ok` is `false`, and `recovery` says what to do, also when:
+
+- no dream can reach an extractor (`dreams`): notes are kept, but no facts
+  are drawn from them;
+- Codex has neither the plugin nor the folder of the installed hooks
+  (`pseudolife/hooks` in the Codex home), although you allowed them or its
+  configuration still names files in that folder (`codex_hooks`);
+- the folder of Claude Code's plugin is gone (`claude_code_hooks`).
+
+Without its hooks, an agent's sessions start without a memory briefing.
+
+A machine that you set up without an extractor or without hooks stays
+`"ok": true`, and the line says so. If an agent has no hooks and `doctor`
+cannot tell whether you wanted them, `ok` also stays `true`, and the line
+gives both ways on. For Codex you can record the choice: run the installer
+with `--codex-hooks skip` (`-CodexHooks skip` on Windows).
+
+`/health` needs no login. It reports the daemon's `version`, the
 schema version, the storage backend, whether a token is required, and
 `persist_errors`: the number of saves that failed to reach PostgreSQL. If
 that is not zero, read `docker logs pseudolife-mcp-daemon`.
@@ -15598,6 +15909,11 @@ An installer that stops names what it found and the fix:
   does a `curl` that you run yourself. A daemon at any other address is asked
   by the proxy settings of your environment, `NO_PROXY` included, and `doctor`
   says whether the proxy is used.
+  The daemon follows the same rule when it asks a model for a dream: a server
+  at `127.0.0.1`, `localhost` or `host.docker.internal`, or the stack's own
+  `pseudolife-extractor`, is asked directly, and any other by the proxy
+  settings of the daemon's environment. Up to 0.35.0 the daemon asked all of
+  them by those settings, so dreams failed until `NO_PROXY` named the server.
 - **The installer or the client refuses a lite bank.** The lite tier is
   retired. Move the bank with
   [Move a lite bank to Docker](configuration.md#move-a-lite-bank-to-docker).
@@ -17006,7 +17322,7 @@ mitigation that is off by default is a mitigation you have not got yet.
 | **Human-reviewed merge queue** | Entity-level poisoning: folding a hostile entity into a trusted one would inherit its facts. Merges of near-duplicates are **proposals** carrying their evidence; without a verdict the deep dream merges only two spellings of one name (`auto_apply_safe`, on by default), never a pair somebody dismissed; **merge vetoes** block bad **fold directions** at filing; accept/reject writes an audit-stamped `merge_decisions` row (`decided_by=agent` over MCP, `human` via the Console). By default (`judge_mode: shadow`) a background judge's verdict is a lead, never a decision; the opt-in `judge_mode: auto` folds a pair only when two accepts from DIFFERENT models agree on a non-low-differential row — measured 6/6 on one distinct-model pairing of the 2026-09-02 panel (n=6; not itself a recommendation to flip the default) | On (a near-duplicate needs a review by default; `auto` is opt-in) |
 | **Review-queue judges** (links, junk, lesson/world duplicates, deep-dream link candidates) | Same class of risk, scoped narrower: `link_judge_mode`'s `auto` accepts/rejects edge proposals (reversible via `memory_graph_unrelate`/supersede); `junk_judge_mode`'s `auto` deletes only under a structural evidence bar (degree <= 2, at most one fact slot, no alias); `curation_judge_mode`'s `auto-distinct` is a reversible dismissal, its `auto` retires (not deletes) the losing lesson/world slot; `candidate_judge_mode` turns deep-dream link candidates into filed proposals or dismissed pairs | `shadow` for links/junk/curation (verdict recorded, nothing applied); `candidate_judge_mode` off |
 | **Unreachable-orphan sweep** (`orphan_sweep`) | Deletes entities carrying no evidence at all (no edge, fact, lesson, alias, scope or proposal) once older than `orphan_min_age_days`, capped per pass — the one review-queue mechanism that is a plain delete, not a judged accept/reject | Off — the one destructive default that would fire unattended on the first apply after an upgrade |
-| **Dream rollback journal** (schema v27) | Blast radius of one bad consolidation pass. Every dream records a run row plus a per-claim pre-image of what each slot held before the write; `memory_dream(action="rollback")` replays it to revert the latest committed pass | On |
+| **Dream rollback journal** (schema v27) | Blast radius of one bad consolidation pass. Every dream records a run row plus a per-claim pre-image of what each slot held before the write; `memory_dream(action="rollback")` replays it to revert the newest remaining pass, including a failed or interrupted one | On |
 | **Engram cross-index** (`memory.traces.enabled`) | Attribution and cleanup: a fact the dream writes from a note links back to that note, so a bad fact is traceable to the entry that fed it and the rest of that entry's output can be found. A fact written directly, or by the dream with tracing off, has no such link | On |
 | **Supersession history** (**HLC**-ordered) | Audit. Nothing is silently overwritten, so "when did this value change, and which writer changed it" is answerable after the fact via `memory_history` | On |
 | **Writer keying / per-principal tokens** | Narrows the blast radius of a leaked credential: a matched per-principal token *becomes* its caller's writer id, where the singular shared token's holder may assert any writer via `X-PL-Writer` | Single token / open loopback |

@@ -156,18 +156,22 @@ pub(super) async fn tier(selected: Option<&str>) -> Result<Tier> {
         }
         return Ok(Tier::Docker(docker, container.into()));
     }
-    if selected.is_some() {
-        return Err(scoped_refusal());
+    if crate::pg::resolution::says_no_container(&output.err) {
+        return if selected.is_some() {
+            Err(scoped_refusal())
+        } else {
+            Ok(Tier::Local)
+        };
     }
-    if format!("{}{}", output.out, output.err)
-        .to_lowercase()
-        .contains("no such")
-    {
-        return Ok(Tier::Local);
-    }
-    Err(Error::refused(format!(
-        "docker did not answer ({}), so whether the daemon is the {CONTAINER} container cannot be told: start Docker (or run this as a user who can use it) and run this again",
-        output.detail()
+    // `run`'s own words for its time limit, or Docker's.
+    let said = if output.code == 124 && output.err == "timed out after 60s" {
+        output.err
+    } else {
+        crate::pg::resolution::plain_words(&output.err)
+            .unwrap_or_else(|| format!("exit {}", output.code))
+    };
+    Err(Error::refused(crate::pg::resolution::silent(
+        &said, container,
     )))
 }
 fn scoped_inspect(docker: &std::ffi::OsStr, container: &str, engine: bool) -> Vec<OsString> {

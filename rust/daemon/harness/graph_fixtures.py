@@ -86,8 +86,8 @@ the committed golden. The separate bank never consumes candidate output.
                                request.get("inverse_of"), now))
             return {"value": None}
         if request["op"] == "upsert_edge":
-            row = self.conn.execute("INSERT INTO edges (src_id, relation, dst_id, confidence, origin, asserted_at) "
-                                    "VALUES (%s,%s,%s,%s,%s,%s) RETURNING id, confidence",
+            row = self.conn.execute("INSERT INTO edges (src_id, relation, dst_id, confidence, origin, asserted_at, "
+                                    "has_unrecorded_support) VALUES (%s,%s,%s,%s,%s,%s,TRUE) RETURNING id, confidence",
                                     (request["src_id"], request["relation"], request["dst_id"],
                                      request.get("confidence", 0.8), request.get("origin"), now)).fetchone()
             return {"value": {"id": row[0], "confidence": row[1]}}
