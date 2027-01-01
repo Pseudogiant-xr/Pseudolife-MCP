@@ -102,6 +102,8 @@ pub(crate) struct CortexWriteArgs {
     pub authority: LabelArg,
     pub distortion_tolerance: LabelArg,
     pub dream: bool,
+    /// `FactWrite::said_at`: the dream's note's time.
+    pub said_at: Option<f64>,
     /// `FactWrite::deliberate`: true only from the MCP and REST bindings.
     pub deliberate: bool,
     pub journal: Option<Journal>,
@@ -128,6 +130,7 @@ impl CortexWriteArgs {
             authority: LabelArg::auto(),
             distortion_tolerance: LabelArg::auto(),
             dream: false,
+            said_at: None,
             deliberate: false,
             journal: None,
         }
@@ -478,6 +481,7 @@ pub(crate) async fn cortex_write(
         stance: a.stance.clone(),
         force_contend: a.force_contend,
         dream: a.dream,
+        said_at: a.said_at,
         deliberate: a.deliberate,
     };
     let (outcome, pending) = Pending::apply(ready, a.journal.as_ref(), |s| s.write_fact(&w))?;

@@ -142,6 +142,8 @@ pub(crate) struct SetAddArgs {
     pub origin: Option<String>,
     pub confidence: f64,
     pub dream: bool,
+    /// `MemberWrite::said_at`.
+    pub said_at: Option<f64>,
     /// `MemberWrite::deliberate`: true only from `memory_set_add`.
     pub deliberate: bool,
     /// Confirm an existing current member or write nothing, decided under
@@ -168,6 +170,7 @@ impl SetAddArgs {
             origin: None,
             confidence: SET_ADD_CONFIDENCE,
             dream: false,
+            said_at: None,
             deliberate: false,
             confirm_only: false,
             handle: None,
@@ -185,6 +188,8 @@ pub(crate) struct SetRemoveArgs {
     pub member: String,
     pub origin: Option<String>,
     pub dream: bool,
+    /// When the dream retraction's note was saved.
+    pub said_at: Option<f64>,
     pub journal: Option<Journal>,
     /// The dream retraction's note (#2377): settled under the write lock,
     /// so a retraction whose note was forgotten mid-pass removes nothing.
@@ -200,6 +205,7 @@ impl SetRemoveArgs {
             member: member.into(),
             origin: None,
             dream: false,
+            said_at: None,
             journal: None,
             source: crate::stores::sources::Source::None,
         }
@@ -296,6 +302,7 @@ pub(crate) async fn set_add(
         provenance: a.provenance.clone(),
         source,
         dream: a.dream,
+        said_at: a.said_at,
         deliberate: a.deliberate,
         confirm_only: a.confirm_only,
     };
@@ -410,6 +417,12 @@ pub(crate) async fn set_remove(
     }
     let now = episodes::now();
     let (outcome, pending) = Pending::apply(ready, a.journal.as_ref(), |s| {
+        if a.dream
+            && let Some(ignored) =
+                s.older_removal(&a.entity, &a.attribute, &a.member, now, a.said_at)
+        {
+            return ignored;
+        }
         let removed = s.remove_member(
             &a.entity,
             &a.attribute,

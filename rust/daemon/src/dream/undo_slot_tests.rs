@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::*;
+use crate::read::history::{history, written_at};
 use crate::stores::cortex_members::MemberOutcome;
 use crate::stores::cortex_write::WriteOutcome;
 
@@ -49,6 +50,7 @@ fn write_at(store: &mut CortexStore, value: &str, now: f64, by: By, sure: f64) -
         stance: None,
         force_contend: false,
         dream: by == By::Dream,
+        said_at: None,
         deliberate: by == By::Hand,
     });
     written.unwrap()
@@ -201,7 +203,7 @@ fn a_value_put_back_keeps_who_said_it_without_its_history() {
         assert_eq!((live.asserted_at, live.last_confirmed), (40.0, 40.0));
         assert_eq!(since(live), if by.is_some() { 20.0 } else { 10.0 });
 
-        store.compact(0, 0.0, 45.0, &[(9.0, 12.0)]);
+        store.compact(0, 0.0, 45.0, &[(9.0, 12.0)], None);
         assert_eq!(store.records.len(), 1);
         let rows = [row("inserted", None, "payments", 10.0)];
         let (got, store) = undo(store, &rows, window(9.0), 50.0);
@@ -308,6 +310,7 @@ fn add(store: &mut CortexStore, member: &str, now: f64, by: By) -> MemberOutcome
             _ => Source::Unknown,
         },
         dream: by == By::Dream,
+        said_at: None,
         deliberate: by == By::Hand,
         confirm_only: false,
     })
@@ -405,4 +408,85 @@ fn a_parked_value_spelled_anew_stays_when_the_dream_is_undone() {
     let (got, store) = undo(store, &rows, window(9.0), 20.0);
     assert_eq!(got, [WRITTEN_ELSEWHERE]);
     assert_eq!(parked(&store), ["Payments"]);
+}
+
+/// Whether a dream over a note saved at `said_at` is held off the slot.
+fn older(store: &CortexStore, said_at: f64) -> bool {
+    let key = slot_key("Dana", "team");
+    store
+        .outdated_by(&key, "sales", Some(said_at), false)
+        .is_some()
+}
+
+/// The undo is nobody's word on the value. What it leaves or puts back counts
+/// from when somebody said it last (#2842).
+#[test]
+fn an_undo_does_not_date_the_value_it_leaves() {
+    // The agent put the old value back at 20, before the undo.
+    let mut store = CortexStore::default();
+    write(&mut store, "billing", 1.0, By::Hand);
+    write(&mut store, "payments", 10.0, By::Dream);
+    let rows = [row("superseded", Some("billing"), "payments", 10.0)];
+    write(&mut store, "billing", 20.0, By::Hand);
+    let (got, store) = undo(store, &rows, window(9.0), 40.0);
+    assert_eq!(
+        (got, current(&store)),
+        (vec![REVERTED.to_string()], Some("billing"))
+    );
+    assert!(older(&store, 15.0) && !older(&store, 30.0));
+    let live = store.lookup("Dana", "team").expect("the value");
+    assert_eq!((live.last_confirmed, written_at(live)), (40.0, 20.0));
+
+    // Another dream did, and the agent's word is from 5.
+    let mut store = CortexStore::default();
+    write(&mut store, "billing", 1.0, By::Hand);
+    write(&mut store, "billing", 5.0, By::Hand);
+    write_at(&mut store, "payments", 10.0, By::Dream, 0.95);
+    write_at(&mut store, "billing", 20.0, By::Dream, 0.95);
+    let (got, store) = undo(store, &rows, window(9.0), 40.0);
+    assert_eq!(
+        (got, current(&store)),
+        (vec![REVERTED.to_string()], Some("billing"))
+    );
+    assert!(older(&store, 3.0) && !older(&store, 8.0));
+
+    // A dream had made the agent's parked value current, and the next one
+    // replaced it.
+    let (mut store, _) = taken_over();
+    write_at(&mut store, "ledger", 20.0, By::Dream, 0.95);
+    let rows = [row("superseded", Some("payments"), "ledger", 20.0)];
+    let (got, store) = undo(store, &rows, window(19.0), 40.0);
+    assert_eq!(
+        (got, current(&store)),
+        (vec![REVERTED.to_string()], Some("payments"))
+    );
+    assert!(older(&store, 1.0) && !older(&store, 8.0));
+}
+
+/// The history of a list says when somebody added an entry again, not when the
+/// dream that had taken it was undone.
+#[test]
+fn an_undo_leaves_when_an_entry_was_added_again() {
+    let mut store = CortexStore::default();
+    add(&mut store, "Robin", 1.0, By::Hand);
+    let taken = store.remove_member("Dana", "team", "Robin", 10.0, Some("agent"), true);
+    assert_eq!(taken.action, "member_removed");
+    add(&mut store, "Robin", 20.0, By::Hand);
+    let rows = [Slot {
+        kind: "member".into(),
+        prev_kind: Some("set".into()),
+        ..row("member_removed", Some("Robin"), "Robin", 10.0)
+    }];
+    let (got, store) = undo(store, &rows, window(9.0), 40.0);
+    assert_eq!(got, [REVERTED]);
+    let told = history(&store, "Dana", "team", None, false, 50.0);
+    let told = told["versions"].as_array().expect("versions").iter();
+    let told: Vec<_> = told
+        .map(|v| (v["event"].as_str(), v["at"].as_f64()))
+        .collect();
+    let at = |event, at| (Some(event), Some(at));
+    assert_eq!(
+        told,
+        [at("added", 1.0), at("removed", 10.0), at("added", 20.0)]
+    );
 }

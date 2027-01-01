@@ -161,6 +161,7 @@ async fn pass_over(
                 episode_id: e.episode_id.clone(),
                 authority: e.authority.clone(),
                 distortion: e.distortion.clone(),
+                saved_at: e.saved_at,
             }
         })
         .collect();
@@ -1355,3 +1356,6 @@ mod later;
 
 #[path = "random_bank_tests.rs"]
 mod random_bank;
+
+#[path = "older_note_tests.rs"]
+mod older_note;

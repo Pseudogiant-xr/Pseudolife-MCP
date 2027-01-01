@@ -1425,7 +1425,8 @@ does not go through. An outage before extraction can leave no run row.
 - `memory_dream(action="runs")` lists recent passes: id, cursor movement,
   tallies (including the literal-gate counters and, since 0.30.0,
   `source_forgotten` for a claim whose note was forgotten while the pass
-  ran, which writes nothing), and lifecycle status
+  ran, and `older_note` for one whose note is older than somebody's correction;
+  both write nothing), and lifecycle status
   (`running | committed | failed | rolled_back`). A `failed` run means a
   claim write or acknowledgement failed — partial claim writes are
   journaled. A lost acknowledgement response may require a retry to discover
@@ -1487,6 +1488,9 @@ does not go through. An outage before extraction can leave no run row.
   `as_of` may return an incomplete chain. Since 0.30.0 it also keeps
   every version a rollback could still restore (one replaced during a run
   that is running, committed or failed), because only that version records which notes supplied it.
+  While a note waits for a dream, it also keeps the last removal by hand of
+  each list entry since that note was saved, so the note cannot put the
+  entry back.
 
 Retention: the newest `memory.dream.runs_keep` (default 50) runs survive;
 the sweep prunes older rows and their journals beside superseded-row

@@ -18,8 +18,9 @@ use serde_json::{Value, json};
 
 use super::cortex::{CortexRecord, CortexStore, SlotKey, py_isspace, slot_key};
 use super::cortex_write::{
-    FactWrite, LogAnchor, LogRow, add_unique, clean_prov, direct_backed, mark_new_record,
-    mark_tier, norm_support, norm_value, py_max, py_min, rank, union_prov,
+    FactWrite, LogAnchor, LogRow, OLDER_NOTE, add_unique, by_hand, clean_prov, confirmed_at,
+    direct_backed, mark_new_record, mark_tier, norm_support, norm_value, py_max, py_min, rank,
+    said_after, union_prov,
 };
 use crate::labels::Resolved;
 
@@ -86,6 +87,8 @@ pub struct MemberWrite<'a> {
     pub source: super::sources::Source,
     /// A dream member op.
     pub dream: bool,
+    /// As for [`FactWrite::said_at`].
+    pub said_at: Option<f64>,
     /// `memory_set_add`'s own add, as for [`FactWrite::deliberate`]: the same
     /// member in other capitals takes the new spelling.
     pub deliberate: bool,
@@ -128,6 +131,7 @@ impl MemberWrite<'_> {
             stance: None,
             force_contend: false,
             dream: self.dream,
+            said_at: self.said_at,
             deliberate: self.deliberate,
         }
     }
@@ -311,6 +315,10 @@ impl CortexStore {
         // Since when the value holds, which a dream's undo reads: on one an
         // undo put back it is older than `asserted_at` (#2721).
         rec.valid_time = cur.valid_time.or(rec.valid_time);
+        if by_hand(&cur) {
+            // When somebody last said it, for a dream that reads an older note.
+            rec.last_confirmed = cur.last_confirmed;
+        }
         self.push_member(rec);
     }
 
@@ -320,7 +328,7 @@ impl CortexStore {
     fn confirm_scalar_by_member(&mut self, idx: usize, w: &MemberWrite<'_>) -> MemberOutcome {
         let conf = self.confirmed_confidence(self.records[idx].confidence, w.confidence);
         let cur = &mut self.records[idx];
-        cur.last_confirmed = w.now;
+        cur.last_confirmed = confirmed_at(cur, w.now, w.dream, w.said_at);
         union_prov(cur, &w.provenance);
         super::sources::merge(&mut cur.provenance, &w.source);
         if let Some(sup) = w.sup() {
@@ -337,7 +345,7 @@ impl CortexStore {
         self.dirty_slots.insert(key.clone());
         let sup = w.sup();
         let m = &mut self.records[i];
-        m.last_confirmed = w.now;
+        m.last_confirmed = confirmed_at(m, w.now, w.dream, w.said_at);
         union_prov(m, &w.provenance);
         super::sources::merge(&mut m.provenance, &w.source);
         // The confirming tier accumulates; an assistant corroboration
@@ -419,6 +427,22 @@ impl CortexStore {
                 Some(i) => self.confirm_member(&key, i, w),
                 None => outcome(CONFIRM_MISSED, None),
             };
+        }
+        if w.dream
+            && let Some(i) = self.outdated_by(&key, w.member, w.said_at, false)
+        {
+            let ignored = self.older_note(i, &w.as_fact(None));
+            return outcome(ignored.action, Some(i));
+        }
+        if w.dream
+            && let Some(idx) = self.current.get(&key).copied()
+            && norm_value(&self.records[idx].value) == nv
+            && w.said_at
+                .is_some_and(|note| said_after(&self.records[idx], note))
+        {
+            // An older note says the value too: no reason to make a list.
+            self.dirty_slots.insert(key.clone());
+            return self.confirm_scalar_by_member(idx, w);
         }
         let sup = w.sup();
         if let Some(idx) = self.current.get(&key).copied() {
@@ -645,12 +669,39 @@ impl CortexStore {
         );
         outcome("member_removed", Some(i))
     }
+
+    /// The answer to a dream's removal whose note, saved at `said_at`, is
+    /// older than somebody's word on the member ([`OLDER_NOTE`]): one line in
+    /// the change log and nothing else. None where the note is the newer word.
+    pub fn older_removal(
+        &mut self,
+        entity: &str,
+        attribute: &str,
+        member: &str,
+        now: f64,
+        said_at: Option<f64>,
+    ) -> Option<MemberOutcome> {
+        let i = self.outdated_by(&slot_key(entity, attribute), member, said_at, true)?;
+        let anchor = LogAnchor::of(&self.records[i]);
+        let row = LogRow {
+            new_value: json!(member),
+            new_conf: anchor.confidence,
+            t: now,
+            decision: OLDER_NOTE,
+            reason: "said_before_the_correction",
+            writer_id: None,
+            session_id: None,
+        };
+        self.log_row(&anchor, &row);
+        Some(outcome(OLDER_NOTE, Some(i)))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::stores::cortex::tests::{rec, store};
+    use crate::stores::sources::Source;
 
     fn add<'a>(e: &'a str, a: &'a str, m: &'a str, emb: Vec<f32>, t: f64) -> MemberWrite<'a> {
         MemberWrite {
@@ -667,6 +718,7 @@ mod tests {
             provenance: Vec::new(),
             source: Default::default(),
             dream: false,
+            said_at: None,
             deliberate: false,
             confirm_only: false,
         }
@@ -1519,5 +1571,57 @@ mod tests {
         quiet(&mut s, &scalar);
         assert!(s.lookup("user", "favourite console").is_some());
         assert!(s.members("user", "favourite console").is_empty());
+    }
+
+    /// An agent's `memory_fact_set`.
+    fn single(s: &mut CortexStore, value: &str, now: f64) {
+        let w = MemberWrite {
+            source: Source::Hand,
+            deliberate: true,
+            ..add("Team", "guests", value, vec![1.0], now)
+        };
+        s.write_fact(&w.as_fact(None)).unwrap();
+    }
+
+    /// The add of a dream over a note saved at `said_at`.
+    fn dreamed(member: &str, now: f64, said_at: f64) -> MemberWrite<'_> {
+        MemberWrite {
+            dream: true,
+            said_at: Some(said_at),
+            source: Source::Entry(1),
+            ..add("Team", "guests", member, vec![1.0], now)
+        }
+    }
+
+    /// An add that names the value somebody set makes a list of it only when
+    /// its note is the newer word.
+    #[test]
+    fn an_older_add_of_the_same_value_makes_no_list() {
+        for (said_at, action, entries) in [(5.0, "confirmed", 0), (15.0, "member_confirmed", 1)] {
+            let mut s = CortexStore::default();
+            single(&mut s, "Robin", 10.0);
+            let got = s.add_member(&dreamed("Robin", 30.0, said_at));
+            assert_eq!(got.action, action);
+            assert_eq!(s.members("Team", "guests").len(), entries);
+            assert_eq!(s.lookup("Team", "guests").is_some(), entries == 0);
+        }
+    }
+
+    /// A value that becomes the first entry of a list keeps when somebody
+    /// last said it.
+    #[test]
+    fn a_value_made_a_list_keeps_its_last_word() {
+        let mut s = CortexStore::default();
+        single(&mut s, "Kim", 10.0);
+        single(&mut s, "Kim", 40.0);
+        let alex = MemberWrite {
+            source: Source::Hand,
+            deliberate: true,
+            ..add("Team", "guests", "Alex", vec![0.5], 50.0)
+        };
+        assert_eq!(s.add_member(&alex).action, "member_added");
+        let mut out = |said_at| s.older_removal("Team", "guests", "Kim", 60.0, Some(said_at));
+        assert_eq!(out(20.0).map(|o| o.action), Some(OLDER_NOTE));
+        assert_eq!(out(45.0), None);
     }
 }

@@ -32,6 +32,7 @@ fn fw<'a>(v: &'a str, sup: &'static str, conf: f64, t: f64, source: Source) -> F
         stance: None,
         force_contend: false,
         dream: matches!(source, Source::Entry(_)),
+        said_at: None,
         deliberate: false,
     }
 }
@@ -50,6 +51,7 @@ fn mw<'a>(m: &'a str, t: f64, source: Source) -> MemberWrite<'a> {
         support: Some("user".into()),
         provenance: Vec::new(),
         dream: matches!(source, Source::Entry(_)),
+        said_at: None,
         deliberate: false,
         source,
         confirm_only: false,
