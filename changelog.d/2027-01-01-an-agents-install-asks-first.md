@@ -6,7 +6,7 @@
   exits with status 2. `--yes` (`-Yes`), an `--extractor` (`-Extractor`),
   `PSEUDOLIFE_UNATTENDED=1`, a client-only install and a rerun go through as
   before.
-- The installer ends with one list: the connected apps, then "Done." or what
+- The installer ends with one list: the apps that are set up, then "Done." or what
   still needs you. It used to print "Done." after warnings on another stream,
   also when Codex had no hooks or the daemon could not reach the chosen model.
   Where Codex hooks are missing, the line says what `--codex-hook-trust yes`

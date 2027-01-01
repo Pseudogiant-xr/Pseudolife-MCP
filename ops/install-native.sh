@@ -1073,7 +1073,7 @@ questions_for_the_user() {
         if command -v "$agent" >/dev/null 2>&1; then found="${found:+$found,}$agent"; fi
     done
     if [ -d "$HOME/.gemini/config" ] && [ "${TRANSPORT:-shim}" = shim ]; then found="${found:+$found,}antigravity"; fi
-    echo "Nothing was changed: there is no terminal to ask on, and no choice on the command line."
+    echo "Nothing was changed: there is no terminal to ask on, and neither --yes nor --extractor was given."
     echo "If you are a coding agent, put these questions to the user, then run the installer with the answers."
     echo ""
     echo "  1. Where does the memory bank live?"
@@ -5063,6 +5063,8 @@ client_update_schedule_step() {
             echo "Automatic client updates: not offered from Git Bash; ops\\install.ps1 offers them on Windows, or $sched_cmd sets them up."
             return 0 ;;
         *)
+            # No scheduler that the client knows, a Mac's case: nothing the user could finish.
+            CLIENT_SCHEDULE_STATE=unavailable
             if [ "$sched_mode" != ask ]; then
                 echo "Automatic client updates: --client-update-schedule $sched_mode does nothing here, since the daily job needs systemd (Linux) or Task Scheduler (Windows); run $upd_cmd update --clients-only after the daemon upgrades." >&2
             fi
@@ -5145,7 +5147,7 @@ client_update_schedule_step() {
 offer_client_update_schedule() {
     client_update_schedule_step
     # Asked for on the command line, it is an open point when it did not happen.
-    case "$sched_mode:$CLIENT_SCHEDULE_STATE" in ask:*|no:*|*:scheduled|*:elsewhere) ;; *) CLIENT_SCHEDULE_STATE=failed ;; esac
+    case "$sched_mode:$CLIENT_SCHEDULE_STATE" in ask:*|no:*|*:scheduled|*:elsewhere|*:unavailable) ;; *) CLIENT_SCHEDULE_STATE=failed ;; esac
 }
 # <<< client update schedule offer <<<
 if [ -n "$CLIENT_ONLY" ]; then offer_client_update_schedule; fi
@@ -5258,7 +5260,7 @@ finish_client_setup() {
     done < <(client_setup_notes)
     NATIVE_RUN_DONE=1
     echo ""
-    if [ -n "$connected" ]; then echo "Connected to the memory: $connected."; fi
+    if [ -n "$connected" ]; then echo "Apps set up: $connected."; fi
     if [ -n "$notes" ]; then
         echo "The installer cannot check this for you:"
         printf '%s\n' "$notes"

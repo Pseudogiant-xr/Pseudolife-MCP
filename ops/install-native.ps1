@@ -888,7 +888,7 @@ function Show-QuestionsForTheUser {
     $appHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
     if ($Transport -ne "http" -and (Test-Path -LiteralPath (Join-Path $appHome ".gemini/config") -PathType Container)) { $found += "antigravity" }
     $found = $found -join ","
-    Write-Host "Nothing was changed: there is no terminal to ask on, and no choice on the command line."
+    Write-Host "Nothing was changed: there is no terminal to ask on, and neither -Yes nor -Extractor was given."
     Write-Host "If you are a coding agent, put these questions to the user, then run the installer with the answers."
     Write-Host ""
     Write-Host "  1. Where does the memory bank live?"
@@ -4864,6 +4864,8 @@ function Invoke-ClientUpdateScheduleStep {
         return
     }
     if ($env:OS -ne "Windows_NT") {
+        # Linux has a scheduler, which ops/install.sh uses. A Mac has none that the client knows: nothing the user could finish.
+        if (-not $IsLinux) { $script:clientScheduleState = "unavailable" }
         if ($mode -ne "ask") {
             Write-Host "Automatic client updates: -ClientUpdateSchedule $mode does nothing here, since the daily job needs Task Scheduler (Windows) or systemd (Linux, from ops/install.sh); run $updCmd update --clients-only after the daemon upgrades."
         }
@@ -4943,7 +4945,7 @@ function Invoke-ClientUpdateScheduleOffer {
     Invoke-ClientUpdateScheduleStep
     # Asked for on the command line, it is an open point when it did not happen.
     if ($ClientUpdateSchedule -and $ClientUpdateSchedule -notin "ask", "no" -and
-            $script:clientScheduleState -notin "scheduled", "elsewhere") { $script:clientScheduleState = "failed" }
+            $script:clientScheduleState -notin "scheduled", "elsewhere", "unavailable") { $script:clientScheduleState = "failed" }
 }
 # <<< client update schedule offer <<<
 if ($ClientOnly) { Invoke-ClientUpdateScheduleOffer }
@@ -5052,7 +5054,7 @@ $unfinished += @(Get-ClientSetupWarnings)
 $notes = @(Get-ClientSetupNotes | Where-Object { $_ })
 $script:nativeRunDone = $true
 Write-Host ""
-if ($connectedClients.Count) { Write-Host "Connected to the memory: $($connectedClients -join ', ')." }
+if ($connectedClients.Count) { Write-Host "Apps set up: $($connectedClients -join ', ')." }
 if ($notes.Count) {
     Write-Host "The installer cannot check this for you:"
     foreach ($part in $notes) { Write-Host "  - $part" }

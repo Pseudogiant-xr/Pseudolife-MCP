@@ -349,7 +349,8 @@ def test_sh_macos_says_why_when_the_flag_asked(bash, tmp_path):
     assert _shim_calls(shell) == []
     [line] = _lines_with(proc.stdout + proc.stderr, "--client-update-schedule")
     assert "update --clients-only" in line
-    assert "STATE=failed" in proc.stdout
+    # No Mac user could ever clear it, so it is said and not counted as open.
+    assert "STATE=unavailable\n" in proc.stdout
 
 
 @BASH
@@ -416,7 +417,12 @@ _XML = ("<?xml version=\"1.0\"?><Task><Triggers><CalendarTrigger>"
 def _ps(ps: _PowerShell, *, mode: str = "ask", tty: bool = True, reply: str = "",
         windows: bool = True, existing: str | None = None, existing_time: str = "05:10",
         schedule_exit: int = 0, shim: bool = True, url: str = URL, enabled: bool = True,
-        kind: str = "runtime", container: bool = False):
+        kind: str = "runtime", container: bool = False, linux: str | None = None):
+    # PowerShell's own $IsLinux is read-only.
+    block = _block(BLOCK, "install-native.ps1")
+    if linux:
+        assert block.count("$IsLinux") == 1
+        block = block.replace("$IsLinux", f"${linux}")
     xml = "" if existing is None else _XML.format(
         time=existing_time, flag=f" --daemon-url {existing}" if existing else "",
         enabled="true" if enabled else "false")
@@ -443,7 +449,7 @@ def _ps(ps: _PowerShell, *, mode: str = "ask", tty: bool = True, reply: str = ""
            else "function Install-ShimOnce { $script:shimInstallPath = $null; $false }\n")
         + f"$ClientOnly = [switch]$true\n$clientDaemonUrl = '{url}'\n$ClientUpdateSchedule = '{mode}'\n"
         + _block("update line", "install-native.ps1")
-        + _block(BLOCK, "install-native.ps1")
+        + block
         + "\nInvoke-ClientUpdateScheduleOffer\nWrite-Output \"STATE=$($script:clientScheduleState)\"\n"
         + "Write-UpdateLine -ShimPath 'fakeshim' -ClientOnly -Scheduled:($script:clientScheduleState -eq 'scheduled')\n"
         + "Write-Output DONE\n",
@@ -606,9 +612,11 @@ def test_ps_off_windows_it_is_not_offered(tmp_path):
     assert ps.logged() == [] and "[y/N]" not in out and "update --schedule" not in out
 
 
-def test_ps_off_windows_the_flag_is_an_open_point(tmp_path):
-    proc = _ps(_PowerShell(tmp_path), windows=False, mode="yes")
-    assert proc.returncode == 0 and "STATE=failed" in _output(proc), _output(proc)
+@pytest.mark.parametrize("linux,state", [("true", "failed"), ("false", "unavailable")], ids=["linux", "macos"])
+def test_ps_off_windows_the_flag_is_an_open_point_only_where_a_scheduler_exists(tmp_path, linux, state):
+    """On Linux ops/install.sh can set the job up; on a Mac nothing can."""
+    proc = _ps(_PowerShell(tmp_path), windows=False, mode="yes", linux=linux)
+    assert proc.returncode == 0 and f"STATE={state}" in _output(proc).splitlines(), _output(proc)
 
 
 def _ps_mode(ps: _PowerShell, value: str | None, daemon_url: str):

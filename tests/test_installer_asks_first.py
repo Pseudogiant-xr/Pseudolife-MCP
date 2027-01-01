@@ -40,7 +40,8 @@ def _tree(root):
 
 def _asked(out, flag):
     """What every question list names, in either shell's spelling of the flags."""
-    assert "Nothing was changed: there is no terminal to ask on, and no choice on the command line." in out
+    assert ("Nothing was changed: there is no terminal to ask on, and neither "
+            f"{flag('yes')} nor {flag('extractor')} was given.") in out
     for mode in MODES:
         assert re.search(rf"^     {flag('extractor')} {mode}\b", out, re.M), mode
     for name in ("client", "codex-hook-trust", "codex-hooks", "client-only", "yes"):

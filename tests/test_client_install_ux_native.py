@@ -330,7 +330,7 @@ def test_an_antigravity_entry_of_the_users_own_is_named_and_not_counted(tmp_path
                      f"$clients = @('antigravity'); $script:antigravityNote = '{note}'")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert needs_you(proc.stdout) == [] and cannot_check(proc.stdout) == [f"Google Antigravity: {note}"]
-    assert "Connected to the memory" not in proc.stdout
+    assert "Apps set up" not in proc.stdout
 
 
 @pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
@@ -343,13 +343,22 @@ def test_a_step_that_was_asked_for_and_failed_is_open_at_the_end(tmp_path, shell
 
 
 @pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
+@pytest.mark.parametrize("other", [False, True], ids=["alone", "beside-an-open-point"])
+def test_a_scheduler_this_computer_does_not_have_is_no_open_point(tmp_path, shell, other):
+    proc = _finished(tmp_path, shell, "CLIENT_SCHEDULE_STATE=unavailable" + (" OPTIONAL_STEPS_OPEN=$'Fixture one.\\n'" if other else ""),
+                     "$script:clientScheduleState = 'unavailable'" + ("; $script:optionalStepsOpen = @('Fixture one.')" if other else ""))
+    assert proc.returncode == (5 if other else 0), proc.stdout + proc.stderr
+    assert needs_you(proc.stdout) == (["Fixture one."] if other else [])
+
+
+@pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
 def test_a_printed_configuration_is_named_at_the_end(tmp_path, shell):
     """Nothing is connected until somebody pastes it."""
     proc = _finished(tmp_path, shell, "CLIENTS=generic", "$clients = @('generic')")
     assert proc.returncode == 0 and needs_you(proc.stdout) == [], proc.stdout + proc.stderr
     assert cannot_check(proc.stdout) == [
         "Any other app (generic): it reaches the memory once the configuration printed above is in its settings."]
-    assert "Connected to the memory" not in proc.stdout
+    assert "Apps set up" not in proc.stdout
 
 
 @pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)

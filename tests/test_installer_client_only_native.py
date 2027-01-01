@@ -1250,7 +1250,7 @@ def test_client_setup_and_rerun_end_with_what_is_missing(bash, tmp_path, kwargs)
     missing = needs_you(proc.stdout)
     assert proc.returncode == (5 if missing else 0), proc.stdout + proc.stderr
     assert len(missing) == (1 if kwargs.get("runtime_failed") else 0)
-    assert "Connected to the memory: Codex, Gemini CLI.\n" in proc.stdout
+    assert "Apps set up: Codex, Gemini CLI.\n" in proc.stdout
     assert "REMAINING_STEPS_FINISHED" in proc.stdout
     codex_ladder = proc.stdout.split("  OpenAI Codex\n", 1)[1]
     if kwargs.get("runtime_failed"):
@@ -1545,7 +1545,7 @@ def test_unattended_detected_clients_are_named_when_the_native_install_fails(bas
         "Gemini CLI: shim unavailable for Gemini CLI (see warnings above), "
         "and a remote daemon needs it: an HTTP registration cannot carry the token file. Fix that and re-run.",
     ]
-    assert "Connected to the memory" not in output
+    assert "Apps set up" not in output
 
 
 @BASH

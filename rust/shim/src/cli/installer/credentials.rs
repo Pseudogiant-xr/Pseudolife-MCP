@@ -712,8 +712,9 @@ fn managed_local(base: &Path, value: &Value, config: &Path, url: &str) -> Option
 /// Antigravity's entry is not ours to change, and may well work as it is.
 const CUSTOM_ENTRY: &str = "Custom entry preserved. Nothing to do if Antigravity reaches your bank. Otherwise remove the pseudolife-memory entry from ~/.gemini/config/mcp_config.json and run the installer again";
 
-/// The entry names a bank, and not this one: Antigravity does not reach it.
-const OTHER_BANK: &str = "Custom entry preserved. It names another bank, so Antigravity does not reach this one. Remove the pseudolife-memory entry from ~/.gemini/config/mcp_config.json and run the installer again";
+/// The entry names another address than this run's. That can be another name
+/// of the same bank, which nothing here can tell.
+const OTHER_BANK: &str = "Custom entry preserved. It names another address, which may be another bank. For Antigravity to use this one, remove the pseudolife-memory entry from ~/.gemini/config/mcp_config.json and run the installer again";
 
 /// What the installers print when the step stops.
 fn antigravity_recovery(why: String) -> String {

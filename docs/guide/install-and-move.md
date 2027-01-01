@@ -164,7 +164,7 @@ and no terminal on stdin. A pseudo-terminal does not identify an agent: set
 that environment variable or pass the flag when no person can answer. The
 header says "Unattended install", and each default choice is reported.
 
-**How it ends.** The last lines name the connected apps, what the
+**How it ends.** The last lines name the apps that are set up, what the
 installer cannot check for you, and then either "Done." or what still needs
 you, one line for each point. The exit status
 says the same:
@@ -173,7 +173,7 @@ says the same:
 |---|---|
 | 0 | Everything is set up |
 | 5 | It is set up, and the list at the end says what still needs you |
-| 2 | Refused; nothing was changed |
+| 2 | Refused; nothing was changed. A client download already made is kept, and the message says where |
 | 1 | It failed after something may have changed, for example during a download; run it again after the fix that it names |
 
 **What it does not grant.** These options take documented defaults; they do
