@@ -5,9 +5,9 @@ pub(super) fn text(action: &str) -> &'static str {
             r###"usage: pseudolife-mcp board-audit [-h] {export,verify,redact,stats} ...
 
 Export, verify, redact or compute stats on the agent board's audit log
-(operator-only). Reads PSEUDOLIFE_MCP_DATABASE_URL, or the lite tier's bank,
-else runs inside the pseudolife-mcp-daemon container when it runs here. An
-export holds message bodies: keep it private.
+(operator-only). Reads PSEUDOLIFE_MCP_DATABASE_URL, else runs inside the
+pseudolife-mcp-daemon container when it runs here. An export holds message
+bodies: keep it private.
 
 positional arguments:
   {export,verify,redact,stats}

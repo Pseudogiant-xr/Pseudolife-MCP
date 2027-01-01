@@ -710,14 +710,15 @@ def test_audit_export_preserves_field_order_and_legacy_payload():
 
 
 @pytest.mark.parametrize(("platform", "digest"), [
-    ("linux", "5b9189e673014d9a990c13aedb153357ab16f7395e806cb65a1cdc369ea240a2"),
-    ("windows", "f26d56b53d52eef92094496e9a1e26501823492307445680656c6db2b459ce1c"),
+    ("linux", "653b6312b34f240d2e3aaac8f209c6faa5309356ffbc1ce75254dd4a5459d306"),
+    ("windows", "ca44e2a8174e42c67b19f426e946eacee529f173468c2c6aab11a222f00a4756"),
 ])
 def test_audit_file_references_are_frozen_and_registered(monkeypatch, platform, digest):
     from .rows import audit
 
     # Frozen Python file observations at f1faebaa7, captured on each
-    # platform. Normalize checkout line endings before hashing the file.
+    # platform; the help text has since lost the retired tiers (#2750).
+    # Normalize checkout line endings before hashing the file.
     fixture = Path(audit.__file__).with_name(f"audit.file.{platform}.json")
     raw = fixture.read_text(encoding="utf-8")
     assert hashlib.sha256(raw.encode("utf-8")).hexdigest() == digest, (

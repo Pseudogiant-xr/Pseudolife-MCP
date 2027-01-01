@@ -12860,7 +12860,7 @@ per-table row counts, read from the dump itself. The manifests drive a
 - On the first run after upgrading there are dumps but no manifests yet;
   the newest complete date-stamped dump is then read as the baseline, and
   only a truly empty history rotates without one.
-- The warning names the last good dump and the `restore` command for it.
+- The warning names the last good dump and the command that rehearses it.
   With no file named, `restore` skips held dumps (the newest one after a
   wipe is the one that shrank) and refuses if every dump is held; naming a
   file overrides that.
@@ -13202,10 +13202,11 @@ embedding model.
 empty bank** in one transaction. It refuses:
 
 - a non-empty bank;
-- while any other connection holds the database. Stop the daemon first
-  (Docker tier: `docker compose -f ops/docker-compose.yml stop
-  pseudolife-daemon`); `--force` overrides for connections you know are
-  inert;
+- while any other connection holds the database. Stop what holds it first.
+  Only if this is the bank of this computer's Docker daemon, that is
+  `docker stop pseudolife-mcp-daemon`, and after the import, also after a
+  failed one, `docker start pseudolife-mcp-daemon`. `--force` overrides for
+  connections you know are inert;
 - an export whose format version or embedding dimension it cannot honor.
 
 Operational telemetry (retrieval/read logs, the client-session record, the
