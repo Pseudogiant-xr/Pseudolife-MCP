@@ -446,12 +446,29 @@ async fn latest_run(f: &Fixture) -> Option<i64> {
         .storage
         .client()
         .query_opt(
-            "SELECT id FROM dream_runs WHERE status = 'committed' ORDER BY id DESC LIMIT 1",
+            "SELECT id FROM dream_runs WHERE status = 'committed' \
+             OR (status IN ('failed', 'running') AND EXISTS (SELECT 1 FROM dream_run_slots \
+             WHERE run_id = dream_runs.id)) ORDER BY id DESC LIMIT 1",
             &[],
         )
         .await
         .unwrap()
         .map(|r| r.get(0))
+}
+
+/// The newest dream on record, and whether it finished without a change.
+async fn newest_run(f: &Fixture) -> (i64, bool) {
+    f.ready
+        .storage
+        .client()
+        .query_opt(
+            "SELECT id, status = 'committed' AND NOT EXISTS (SELECT 1 FROM dream_run_slots \
+             WHERE run_id = dream_runs.id) FROM dream_runs ORDER BY id DESC LIMIT 1",
+            &[],
+        )
+        .await
+        .unwrap()
+        .map_or((0, false), |r| (r.get(0), r.get(1)))
 }
 
 type Call<'a> = Pin<Box<dyn Future<Output = Result<Value, Value>> + 'a>>;
@@ -610,6 +627,7 @@ impl Bench {
         }
         let f = self.f();
         let first = prepare(f, at.op).await;
+        let (last_run, _) = newest_run(f).await;
         let mut ordered = false;
         let (one, two) = match at.beside {
             None => {
@@ -672,6 +690,8 @@ impl Bench {
         };
         f.ready.writes.drain().await;
         arm(f, Fault::None).await;
+        let (run, empty) = newest_run(f).await;
+        let empty_run = empty && run > last_run;
         let sure = |out: &Option<Result<Value, Value>>| matches!(out, Some(Ok(_)));
         // The second call waited behind the first, unless one of them does not
         // wait for that lock once.
@@ -700,6 +720,14 @@ impl Bench {
             settled &= ok2;
             let mut may = each(&self.may, next(op, ok2));
             if !in_line {
+                // Only where the bank shows that empty run and the note is gone.
+                if let (Dream(id, _), ForgetNote(gone), true) = (at.op, op, empty_run)
+                    && id == gone
+                {
+                    let mut without = each(&before, next(op, ok2));
+                    without.retain(|m| m.forgotten.contains(&gone));
+                    may.extend(each(&without, |m| vec![m.overtaken()]));
+                }
                 may.extend(each(&each(&before, next(op, ok2)), next(at.op, ok)));
             }
             self.may = distinct(may);
@@ -720,7 +748,13 @@ impl Bench {
                 if let Some(op) = at.beside {
                     again.push((op, prepare(self.f(), op).await.1, sure(&two)));
                 }
-                let mut may = if at.beside.is_none() {
+                // A repeated dream is another pass. An undo takes back
+                // only that pass, even if it merely confirmed a claim
+                // already saved by the interrupted one.
+                let mut may = if at.beside.is_none() && matches!(at.op, Dream(..)) {
+                    self.may.retain(|m| m.rows() == self.held[1]);
+                    self.may.clone()
+                } else if at.beside.is_none() {
                     before
                 } else {
                     self.may.clone()
@@ -792,6 +826,22 @@ impl Bench {
                 let v = value(v["value"].as_str().unwrap());
                 if gone_from(slot, v) {
                     wrong.push(row(slot, "history", v));
+                }
+            }
+        }
+        if !m.erased.is_empty() {
+            let db = f.ready.storage.client();
+            let sql = "SELECT attribute, prev_value, new_value FROM dream_run_slots \
+                       WHERE entity=$1 AND kind <> 'event'";
+            for r in db.query(sql, &[&ENTITY]).await.unwrap() {
+                let attr: &str = r.get(0);
+                for v in [r.get::<_, Option<&str>>(1), r.get(2)]
+                    .into_iter()
+                    .flatten()
+                {
+                    if gone_from(attr, value(v)) {
+                        wrong.push(row(attr, "journal", value(v)));
+                    }
                 }
             }
         }
@@ -1089,20 +1139,6 @@ fn witnesses() -> Vec<(u32, Vec<Step>)> {
             ],
         ),
         (
-            2552,
-            vec![
-                plain(Set(ROLE, "spruce")),
-                plain(Store(1)),
-                // The value is saved, the journal row for the undo is not.
-                with(
-                    Dream(1, Claims::Value("granite")),
-                    Fault::Refused(8),
-                    Then::Repeat,
-                ),
-                plain(Undo),
-            ],
-        ),
-        (
             2778,
             vec![Step {
                 beside: Some(ForgetNote(1)),
@@ -1168,7 +1204,6 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
         ops.iter()
             .fold(Model::default(), |m, op| m.after(*op).remove(0))
     };
-    let failed = last.fault != Fault::None;
     // Not when only the answer was lost: then the forget is in the bank.
     let unsaved = matches!(last.fault, Fault::Refused(_) | Fault::Cancelled(_));
 
@@ -1250,52 +1285,6 @@ fn known(steps: &[Step], d: &Difference) -> Option<u32> {
         };
         if d.extra == extra && d.missing == missing {
             return Some(2486);
-        }
-    }
-    // #2552: a dream failed after it had saved a value, the next one found the
-    // value there, and the undo of that one leaves it, also when it is repeated.
-    if last.op == Undo
-        && last.beside.is_none()
-        && shown == (if failed { "repeated" } else { "answered" }, "resident")
-        && let Some((dream, rest)) = before.split_last()
-        && let Dream(id, claims) = dream.op
-        && dream.fault != Fault::None
-        && dream.then == Then::Repeat
-        && dream.beside.is_none()
-        && d.kept.last().is_some_and(|k| *k != Kept::Nothing)
-        && rest.iter().all(|s| *s == plain_like(*s))
-    {
-        let mut prior: Vec<_> = rest.iter().filter_map(|s| written(s.op)).collect();
-        let stored = rest.iter().filter(|s| s.op == Store(id)).count();
-        let mut steps = rest.len() - prior.len();
-        // The value before may itself come from a dream over a first note.
-        let earlier = rest.iter().map(|s| s.op).find(|op| long(*op));
-        let first = match earlier {
-            Some(Dream(i, Claims::Value(v))) if i != id => Some(row(ROLE, "scalar", v)),
-            Some(Dream(i, Claims::Entry(k, v))) if i != id => Some(row(k, "member", v)),
-            _ => None,
-        };
-        if let Some(first) = first {
-            prior.push(first);
-            steps -= 2;
-        }
-        let single = prior.first().is_some_and(|r| r.1 == "scalar");
-        let (extra, missing) = match claims {
-            Claims::Value(v) => (vec![row(ROLE, "scalar", v)], prior.clone()),
-            // An entry at a slot with one value makes a list of both.
-            Claims::Entry(k, v) if k == ROLE && single => (
-                vec![row(k, "member", v), row(k, "member", &prior[0].2)],
-                prior.clone(),
-            ),
-            Claims::Entry(k, v) => (vec![row(k, "member", v)], vec![]),
-            Claims::Gone(k, v) => (vec![], vec![row(k, "member", v)]),
-            Claims::Both(v, w) => (
-                vec![row(ROLE, "scalar", v), row(LIST, "member", w)],
-                prior.clone(),
-            ),
-        };
-        if stored == 1 && steps == 1 && prior.len() <= 1 && only(&extra, &missing) {
-            return Some(2552);
         }
     }
     // #2778: a forget that waited behind a save whose answer was lost.
@@ -1387,6 +1376,27 @@ async fn bank_operations() {
         Box::pin(check(&mut runner, seed, steps, &mut found)).await;
     }
     assert!(found.is_empty(), "{}", found.join("\n\n"));
+}
+
+/// Seed 930233: the second dream had read its note when the note was
+/// forgotten. It wrote nothing, and an undo takes back that empty run.
+#[test]
+fn an_undo_takes_the_empty_run_of_an_overtaken_dream_first() {
+    let mut m = Model::default();
+    for op in [
+        Store(3),
+        Set(ROLE, "spruce"),
+        Dream(3, Claims::Value("violin")),
+        Store(25),
+        ForgetNote(25),
+    ] {
+        m = m.after(op).remove(0);
+    }
+    m = m.overtaken();
+    for want in ["violin", "spruce"] {
+        m = m.after(Undo).remove(0);
+        assert_eq!(m.value(ROLE), Some(want));
+    }
 }
 
 #[test]

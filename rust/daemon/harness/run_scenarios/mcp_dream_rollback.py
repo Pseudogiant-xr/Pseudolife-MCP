@@ -43,17 +43,13 @@ def register(harness):
                              "'scalar','retained','skipped',15)", (self.first_run,))
 
         def calls(self):
-            """The rollback calls in order: (label, arguments, SQL each bank
-            runs first, or None). The last names the reverted run, which
-            answers ``already_undone`` before the latest committed run is
-            looked at, so it reverts nothing on a real bank's copy either."""
+            """Undo the legacy failure, then its predecessor, then retry by ID."""
             first = self.first_run
-            return [("newer failed run refuses", {}, None),
-                    ("stale run id refuses", {"run_id": first + 98}, None),
-                    ("large run id refuses", {"run_id": 2**63}, None),
-                    ("rollback committed journal", {"run_id": first},
-                     ("UPDATE dream_runs SET status='rolled_back' WHERE id=%s", (first + 1,))),
-                    ("already rolled back refuses", {"run_id": first}, None)]
+            return [("undo legacy failed run", {}),
+                    ("stale run id refuses", {"run_id": first + 98}),
+                    ("large run id refuses", {"run_id": 2**63}),
+                    ("rollback committed journal", {"run_id": first}),
+                    ("already rolled back refuses", {"run_id": first})]
 
         def normalize_db(self, state, before, side):
             state = super().normalize_db(state, before, side)
@@ -67,13 +63,9 @@ def register(harness):
             import psycopg
             sessions = {side: Session(proc.port, harness.T_DEFAULT) for side, proc in procs.items()}
             try:
-                for label, args, setup in self.calls():
+                for label, args in self.calls():
                     answers = {}
                     for side, session in sessions.items():
-                        if setup:
-                            with psycopg.connect(procs[side].env["PSEUDOLIFE_MCP_DATABASE_URL"]) as conn:
-                                harness.assert_disposable(conn)
-                                conn.execute(*setup)
                         raw = session.tool("memory_dream", {"action": "rollback", **args})
                         result = json.loads(sse_data(raw)[0])["result"]
                         answers[side] = {"status": raw["status"], "headers": {}, "json": result}

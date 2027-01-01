@@ -63,8 +63,8 @@ pub struct Ready {
     pub dream: Arc<tokio::sync::Mutex<crate::dream::service::Tracking>>,
     /// The dream pass's process-local state (`dream::run::RunState`): the
     /// single-flight guard, the per-batch failure counter, the alias-name
-    /// memo, the stall tracker and the last extractor record. Never held
-    /// across an await that takes `write`.
+    /// memo, the stall tracker and the last extractor record. Only the
+    /// claim journal guard may be held while waiting for `write`.
     pub dream_run: Arc<crate::dream::run::RunState>,
 }
 
@@ -1114,11 +1114,14 @@ impl Service {
                     .into(),
             );
         };
-        if !crate::txn::take_commit_outcome_unknown() {
-            return Ok(());
-        }
-        eprintln!("a write's COMMIT outcome is unknown: re-reading the bank before serving");
         let client = ready.storage.client();
+        let Some(recovery) = crate::txn::begin_reread(client)
+            .await
+            .map_err(|e| format!("settling the writer before re-reading the bank failed: {e}"))?
+        else {
+            return Ok(());
+        };
+        eprintln!("a write's COMMIT outcome is unknown: re-reading the bank before serving");
         let dim = ready.embedder.embedding_dim();
         let read = async {
             let metadata = crate::startup::metadata(client)
@@ -1177,14 +1180,12 @@ impl Service {
                 ws.active_session = episodes.active_session;
                 ws.entity_kinds = None;
                 *ready.dream.lock().await = Default::default();
+                recovery.published();
                 Ok(())
             }
-            Err(e) => {
-                crate::txn::restore_commit_outcome_unknown();
-                Err(format!(
-                    "re-reading the bank after a write whose commit outcome is unknown failed: {e:#}"
-                ))
-            }
+            Err(e) => Err(format!(
+                "re-reading the bank after a write whose commit outcome is unknown failed: {e:#}"
+            )),
         }
     }
 

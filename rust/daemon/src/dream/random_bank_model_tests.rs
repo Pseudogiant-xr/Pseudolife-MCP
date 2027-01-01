@@ -339,8 +339,10 @@ impl Model {
     }
 
     fn erase(&mut self, slot: Name) {
-        // Also when nothing is left at the slot: deleted later is deleted.
-        self.touch(slot, None, false);
+        // The run stays even if it has no changes left to undo.
+        for run in &mut self.runs {
+            run.changes.retain(|change| change.slot != slot);
+        }
         self.slots.remove(slot);
         if slot == CHOICE {
             self.contender = false;
@@ -520,18 +522,18 @@ impl Model {
         out
     }
 
-    /// The dream an undo takes back: the newest finished one, unless a dream
-    /// failed after it.
-    fn undoable(&self) -> bool {
-        self.runs.last().is_some_and(|r| !r.failed)
-    }
-
+    /// An interrupted dream keeps its saved changes. An empty failure
+    /// is passed over on the way to the newest remaining dream.
     fn undo(&self, partly: bool) -> Vec<Model> {
-        if !self.undoable() {
-            return vec![self.clone()];
-        }
         let mut base = self.clone();
-        let run = base.runs.pop().unwrap();
+        let run = loop {
+            let Some(run) = base.runs.pop() else {
+                return vec![base];
+            };
+            if !run.failed || !run.changes.is_empty() {
+                break run;
+            }
+        };
         // Each entry: the bank so far, and what is still to be undone.
         let mut states = vec![(base, Vec::new())];
         for c in run.changes.iter().rev() {
@@ -669,9 +671,20 @@ impl Model {
         vec![m]
     }
 
+    /// After its note was forgotten beside a dream that had already read it:
+    /// the dream writes nothing and is on record as a finished, empty run.
+    pub fn overtaken(&self) -> Model {
+        let mut m = self.clone();
+        m.runs.push(Run {
+            failed: false,
+            changes: Vec::new(),
+        });
+        m
+    }
+
     /// The states after a dream that was answered although a write of it was
     /// refused: that was the one that marks it as finished. Its claims are
-    /// there, and the guide has only finished dreams undone.
+    /// there and can still be undone.
     pub fn unmarked(&self, op: Op) -> Vec<Model> {
         let mut out = self.after(op);
         for mut m in out.clone() {
@@ -695,15 +708,6 @@ impl Model {
                 }
             }
         }
-        // The dream that failed may be on record below the new one.
-        if let Dream(..) = op {
-            let mut m = self.clone();
-            m.runs.push(Run {
-                failed: true,
-                changes: Vec::new(),
-            });
-            out.extend(m.after(op));
-        }
         out
     }
 
@@ -722,14 +726,16 @@ impl Model {
             // A failed dream keeps the claims it had written.
             Dream(id, claims) => {
                 let mut m = self.clone();
-                m.fresh.remove(&id);
+                // The unfinished pass has not acknowledged this note yet.
                 m.runs.push(Run {
                     failed: true,
                     changes: Vec::new(),
                 });
                 out.push(m.clone());
                 for c in claims.list() {
-                    m.claim(id, c);
+                    if let Some(change) = m.claim(id, c) {
+                        m.runs.last_mut().unwrap().changes.push(change);
+                    }
                     out.push(m.clone());
                 }
             }

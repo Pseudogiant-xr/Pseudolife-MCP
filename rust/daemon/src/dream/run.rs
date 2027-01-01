@@ -8,9 +8,9 @@
 //! keys, attribute each claim to its cited note, then write claim by claim
 //! through the cortex service functions (`fact_set::cortex_write`,
 //! `set_members::set_add` / `set_remove`, `fact_resolve::cortex_resolve`),
-//! each of which takes the writer lock itself, as Python's do. Journal,
-//! trace and chronicle statements take the writer lock around their own
-//! transaction. Then the separate events pass, the commit, the run stamp,
+//! each of which saves its change and journal row in one transaction.
+//! A chronicle insert does the same. Traces have their own transaction.
+//! Then the separate events pass, the commit, the run stamp,
 //! and the post-commit graph work (`relations.rs`).
 //!
 //! The post-consolidation stages run in Python's order: on an empty pull
@@ -86,6 +86,9 @@ pub struct RunState {
     /// `_dream_run_guard`: one pass at a time, non-blocking, with the
     /// running pass's progress and how the last one ended.
     pub flight: super::flight::Flights,
+    /// Keep a fact deletion out until the claim, journal and trace are written.
+    /// Take this before the service write lock, never under it.
+    pub(crate) claim_journal: tokio::sync::Mutex<()>,
     /// `_dream_batch_failures`, keyed by the batch's entry ids.
     batch_failures: Mutex<HashMap<Vec<i64>, u32>>,
     /// Shared by all batches and both automatic triggers. Updated while
@@ -1121,7 +1124,8 @@ async fn start_run(
     crate::txn::run(ready.storage.client(), |c| async move {
         c.query_one(
             "INSERT INTO dream_runs (started_at, cursor_before, pulled, status, extractor, \
-             writer_id) VALUES ($1, $2, $3, 'running', $4, NULL) RETURNING id",
+             writer_id, tallies) VALUES ($1, $2, $3, 'running', $4, NULL, \
+             jsonb_build_object('journal_atomic', true)) RETURNING id",
             &[&started, &cursor_before, &pulled, &extractor],
         )
         .await
@@ -1146,7 +1150,7 @@ async fn finish_run_row(
     crate::txn::run(ready.storage.client(), |c| async move {
         c.execute(
             "UPDATE dream_runs SET status=$1, finished_at=$2, cursor_after=$3, claims=$4, \
-             tallies=$5 WHERE id=$6",
+             tallies=tallies || $5::jsonb WHERE id=$6",
             &[&status, &finished, &cursor_after, &claims, tallies, &id],
         )
         .await
@@ -1172,153 +1176,17 @@ async fn update_run_tallies(ready: &Ready, id: i64, extra: Value) -> Result<(), 
     .map_err(internal)
 }
 
-/// One `dream_run_slots` row (`add_dream_run_slot`, 3241-3262).
-struct SlotRow {
-    seq: i32,
-    entity: String,
-    attribute: String,
-    kind: &'static str,
-    op: Option<String>,
-    prev_kind: Option<&'static str>,
-    prev: Option<(String, String, f64, Option<String>)>,
-    new_value: String,
-    action: String,
-    src_entry_id: Option<i64>,
-    chronicle_event_id: Option<i64>,
-    /// Event rows journal `attribute_norm` "event", not `norm_key`.
-    attribute_norm: Option<String>,
-    /// The write's own stamp, so that a write right after it is later than
-    /// the row (`dream::undo_slot`); None: now.
-    at: Option<f64>,
-}
-
-/// A claim's journaled pre-image: `(prev_kind, prev)` of `SlotRow`.
-type PreImage = (
-    Option<&'static str>,
-    Option<(String, String, f64, Option<String>)>,
-);
-
-/// The rollback pre-image of a claim's slot (fields, not the record): the
-/// slot's kind, and the value, status, confidence and strongest tier of the
-/// record the claim's write replaces or confirms (`op` is `add`, `remove`
-/// or none for a scalar claim).
-fn pre_image(
-    store: &CortexStore,
-    ent: &str,
-    attr: &str,
-    op: Option<&str>,
-    value: &str,
-) -> PreImage {
-    let cur = store.lookup(ent, attr);
-    let members = store.members(ent, attr);
-    let prev_kind = if cur.is_some() {
-        Some("scalar")
-    } else if !members.is_empty() {
-        Some("set")
-    } else {
-        None
-    };
-    let prev_rec = if op.is_none() {
-        cur
-    } else {
-        let want = norm_value(value);
-        members
-            .iter()
-            .copied()
-            .find(|m| norm_value(&m.value) == want)
-            .or(if op == Some("add") { cur } else { None })
-    };
-    let prev = prev_rec.map(|r| {
-        let mut best: Option<&String> = None;
-        for s in &r.support {
-            if best.is_none_or(|b| gates::tier_rank(s) > gates::tier_rank(b)) {
-                best = Some(s);
-            }
-        }
-        (
-            r.value.clone(),
-            r.status.clone(),
-            r.confidence,
-            best.cloned(),
-        )
-    });
-    (prev_kind, prev)
-}
-
-async fn add_run_slot(ready: &Ready, run_id: i64, row: SlotRow) -> Result<(), ToolError> {
-    encodable(&[
-        &row.entity,
-        &row.attribute,
-        &row.new_value,
-        row.prev.as_ref().map_or("", |p| p.0.as_str()),
-    ])?;
-    let _ws = ready.write.lock().await;
-    if let Some(id) = row.chronicle_event_id {
-        // A forget can land between event insertion and journaling.
-        let gone = crate::txn::with_client(ready.storage.client(), |db| async move {
-            db.query_opt("SELECT 1 FROM chronicle_events WHERE id=$1", &[&id])
-                .await
-        })
-        .await
-        .map_err(internal)?
-        .is_none();
-        if gone {
-            return Ok(());
-        }
-    }
-    let entity_norm = norm_key(&row.entity);
-    let attribute_norm = row
-        .attribute_norm
-        .clone()
-        .unwrap_or_else(|| norm_key(&row.attribute));
-    let (pv, ps, pc, pp) = match &row.prev {
-        Some((v, s, c, p)) => (Some(v.clone()), Some(s.clone()), Some(*c as f32), p.clone()),
-        None => (None, None, None, None),
-    };
-    let at = row.at.unwrap_or_else(now);
-    let row = &row;
-    let (entity_norm, attribute_norm) = (&entity_norm, &attribute_norm);
-    let (pv, ps, pp) = (&pv, &ps, &pp);
-    crate::txn::run(ready.storage.client(), |c| async move {
-        c.execute(
-            "INSERT INTO dream_run_slots (run_id, seq, entity, attribute, entity_norm, \
-             attribute_norm, kind, op, prev_kind, prev_value, prev_status, prev_confidence, \
-             prev_support, new_value, action, src_entry_id, at, chronicle_event_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-             $17, $18)",
-            &[
-                &run_id,
-                &row.seq,
-                &row.entity,
-                &row.attribute,
-                entity_norm,
-                attribute_norm,
-                &row.kind,
-                &row.op,
-                &row.prev_kind,
-                pv,
-                ps,
-                &pc,
-                pp,
-                &row.new_value,
-                &row.action,
-                &row.src_entry_id,
-                &at,
-                &row.chronicle_event_id,
-            ],
-        )
-        .await
-    })
-    .await
-    .map(drop)
-    .map_err(internal)
-}
+#[path = "journal.rs"]
+pub(crate) mod journal;
+use journal::{Journal, SlotRow};
 
 /// Return the event id and whether it was inserted. A dream can finish
 /// extracting after a correction or deletion. Recheck the source under
 /// the write lock and skip stale results before looking for duplicates.
+#[allow(clippy::too_many_arguments)]
 async fn add_chronicle_event(
     ready: &Ready,
+    journal: (i64, i32),
     occurred_at: Option<&str>,
     phrase: Option<&str>,
     actor: &str,
@@ -1377,22 +1245,50 @@ async fn add_chronicle_event(
                 ],
             )
             .await?;
-        Ok::<_, tokio_postgres::Error>((r.get::<_, i64>(0), true))
+        let id = r.get::<_, i64>(0);
+        let row = SlotRow {
+            seq: journal.1,
+            entity: actor.into(),
+            attribute: "event".into(),
+            kind: "event",
+            op: None,
+            prev_kind: None,
+            prev: None,
+            new_value: description.into(),
+            action: "event_inserted".into(),
+            src_entry_id,
+            chronicle_event_id: Some(id),
+            attribute_norm: Some("event".into()),
+            at: Some(recorded),
+        };
+        journal::add_run_slot(c, journal.0, &row).await?;
+        Ok::<_, tokio_postgres::Error>((id, true))
     })
     .await
     .map(Some)
     .map_err(internal)
 }
 
-/// `has_trace` (`storage/postgres.py:3150-3160`).
-async fn has_trace(ready: &Ready, en: &str, an: &str, entry: i64) -> Result<bool, ToolError> {
+/// One note may supply several list members. Only a hard delete
+/// suppresses the rest of that note's claims on the list.
+async fn has_trace(
+    ready: &Ready,
+    en: &str,
+    an: &str,
+    entry: i64,
+    scalar: bool,
+) -> Result<bool, ToolError> {
     encodable(&[en, an])?;
-    let _ws = ready.write.lock().await;
+    // The caller holds claim_journal against a fact forget. Lists must
+    // still embed before waiting for the writer, which checks the source
+    // and the current membership again.
     crate::txn::with_client(ready.storage.client(), |c| async move {
         c.query_opt(
             "SELECT 1 FROM memory_traces WHERE entity_norm=$1 AND attribute_norm=$2 \
-             AND entry_id=$3",
-            &[&en, &an, &entry],
+             AND entry_id=$3 AND $4 UNION ALL \
+             SELECT 1 FROM memory_trace_invalidations WHERE entity_norm=$1 AND attribute_norm=$2 \
+             AND source_entry_id=$3 AND cause='slot_forgotten' LIMIT 1",
+            &[&en, &an, &entry, &scalar],
         )
         .await
         .map(|r| r.is_some())
@@ -1774,6 +1670,26 @@ impl Pass<'_> {
         }
     }
 
+    async fn write_events(&mut self, items: Vec<Event>, extractor: &str) -> Result<(), ToolError> {
+        let n = self.entries.len();
+        // The separate events pass may be the only thing extracted.
+        if self.run_id.is_none() && !items.is_empty() {
+            let cursor = self.ready.cortex.snapshot().dream_cursor;
+            let pulled = i32::try_from(n).unwrap_or(i32::MAX);
+            self.run_id = Some(start_run(self.ready, cursor, pulled, extractor).await?);
+        }
+        for ev in items {
+            let ev_src = match ev.source.filter(|&i| i < n) {
+                Some(i) => self.entries[i].db_id,
+                None if n == 1 => self.entries[0].db_id,
+                None => None,
+            };
+            let done = self.write_event(&ev, ev_src).await;
+            self.kept(done, ev_src)?;
+        }
+        Ok(())
+    }
+
     /// `_write_event` (`service_dream.py:1830-1888`).
     async fn write_event(&mut self, ev: &Event, src_id: Option<i64>) -> Result<(), ToolError> {
         let desc = py_strip(&ev.description).to_string();
@@ -1814,8 +1730,10 @@ impl Pass<'_> {
             .date
             .clone()
             .filter(|d| self.batch_has_date && d.is_ascii());
-        let Some((ev_id, inserted)) = add_chronicle_event(
+        let run_id = self.run_id.expect("an event belongs to a dream run");
+        let Some((_, inserted)) = add_chronicle_event(
             self.ready,
+            (run_id, self.c.run_seq),
             occurred.as_deref(),
             ev.date_phrase.as_deref(),
             &actor,
@@ -1833,26 +1751,8 @@ impl Pass<'_> {
         }
         self.c.events_inserted += 1;
         #[cfg(test)]
-        super::rollback::gap::pause("event-journal").await;
-        if let Some(run_id) = self.run_id {
-            let row = SlotRow {
-                seq: self.c.run_seq,
-                entity: actor.clone(),
-                attribute: "event".into(),
-                kind: "event",
-                op: None,
-                prev_kind: None,
-                prev: None,
-                new_value: desc,
-                action: "event_inserted".into(),
-                src_entry_id: src_id,
-                chronicle_event_id: Some(ev_id),
-                attribute_norm: Some("event".into()),
-                at: None,
-            };
-            add_run_slot(self.ready, run_id, row).await?;
-            self.c.run_seq += 1;
-        }
+        super::rollback::gap::pause("event-saved").await;
+        self.c.run_seq += 1;
         Ok(())
     }
 
@@ -2181,28 +2081,31 @@ impl Pass<'_> {
             }
         }
         let attr_norm = norm_key(&attr);
-        if op.is_none()
-            && self.svc.config.memory.traces_enabled
+        let _journal = self.ready.dream_run.claim_journal.lock().await;
+        if self.svc.config.memory.traces_enabled
             && let Some(sid) = src_id
-            && has_trace(self.ready, &ent_norm, &attr_norm, sid).await?
+            && has_trace(self.ready, &ent_norm, &attr_norm, sid, op.is_none()).await?
         {
             self.mark_carried(claim, src);
             return Ok(());
         }
-        // The pre-image is read by the writer under the write lock, just
-        // before it changes the store: read here, before the writer's
-        // embedding and lock wait, a forget or write of the slot in between
-        // journaled a state the rollback then reversed wrongly. Each writer
-        // call overwrites it, so the journal holds the state the call whose
-        // action it records found.
-        let captured: Arc<Mutex<PreImage>> = Arc::default();
-        let before_write = self.run_id.is_some().then(|| {
-            let cell = captured.clone();
-            let (ent, attr, op, value) =
-                (ent.clone(), attr.clone(), op.clone(), claim.value.clone());
-            Arc::new(move |s: &CortexStore| {
-                *cell.lock().expect("pre-image") = pre_image(s, &ent, &attr, op.as_deref(), &value);
-            }) as crate::fact_set::BeforeWrite
+        let journal = self.run_id.map(|run_id| Journal {
+            run_id,
+            row: SlotRow {
+                seq: self.c.run_seq,
+                entity: ent.clone(),
+                attribute: attr.clone(),
+                kind: if op.is_some() { "member" } else { "scalar" },
+                op: op.clone(),
+                prev_kind: None,
+                prev: None,
+                new_value: claim.value.clone(),
+                action: String::new(),
+                src_entry_id: src_id,
+                chronicle_event_id: None,
+                attribute_norm: None,
+                at: None,
+            },
         });
         // The claim's note, stamped on every record it creates, confirms,
         // parks or promotes, so forgetting the note retires only what it
@@ -2232,7 +2135,7 @@ impl Pass<'_> {
                 a.origin = Some(origin.clone());
                 a.dream = true;
                 a.confirm_only = confirm_only;
-                a.before_write = before_write.clone();
+                a.journal = journal.clone();
                 a.source = source.clone();
                 crate::set_members::set_add(
                     self.svc,
@@ -2247,7 +2150,7 @@ impl Pass<'_> {
                 let mut a = crate::set_members::SetRemoveArgs::new(&ent, &attr, &claim.value);
                 a.origin = Some(origin.clone());
                 a.dream = true;
-                a.before_write = before_write.clone();
+                a.journal = journal.clone();
                 a.source = source.clone();
                 crate::set_members::set_remove(self.svc, self.ready, a).await?
             }
@@ -2259,7 +2162,7 @@ impl Pass<'_> {
                 };
                 let args = || {
                     let mut a = self.claim_args(&ent, &attr, claim, src, &origin);
-                    a.before_write = before_write.clone();
+                    a.journal = journal.clone();
                     a.source = source.clone();
                     a
                 };
@@ -2276,7 +2179,7 @@ impl Pass<'_> {
                         r.support = origin.clone();
                         r.dream = true;
                         r.expect_value = Some(claim.value.clone());
-                        r.before_write = before_write.clone();
+                        r.journal = journal.clone();
                         r.source = source.clone();
                         let rr =
                             crate::fact_resolve::cortex_resolve(self.svc, self.ready, r).await?;
@@ -2341,8 +2244,11 @@ impl Pass<'_> {
                 }
             }
         };
-        let (prev_kind, prev) = std::mem::take(&mut *captured.lock().expect("pre-image"));
         let action = res["action"].as_str().unwrap_or("").to_string();
+        #[cfg(test)]
+        if action == "member_added" {
+            super::rollback::gap::pause("member-written").await;
+        }
         if action == crate::stores::cortex_members::CONFIRM_MISSED {
             // The member the exemption matched was retired before the add
             // took the lock: nothing was written, and the claim counts as
@@ -2368,31 +2274,7 @@ impl Pass<'_> {
         if !NOTHING_STORED.contains(&action.as_str()) {
             self.mark_carried(claim, src);
         }
-        if let Some(run_id) = self.run_id
-            && !NOTHING_STORED.contains(&action.as_str())
-            && !crate::mutants::active("mcp-dream-run-no-journal")
-        {
-            let row = SlotRow {
-                seq: self.c.run_seq,
-                entity: ent.clone(),
-                attribute: attr.clone(),
-                kind: if op.is_some() { "member" } else { "scalar" },
-                op: op.clone(),
-                prev_kind,
-                prev,
-                new_value: claim.value.clone(),
-                action: action.clone(),
-                src_entry_id: src_id,
-                chronicle_event_id: None,
-                attribute_norm: None,
-                at: matches!(
-                    action.as_str(),
-                    "inserted" | "superseded" | "quarantine_promoted"
-                )
-                .then(|| res["last_confirmed"].as_f64())
-                .flatten(),
-            };
-            add_run_slot(self.ready, run_id, row).await?;
+        if journal.is_some() && !NOTHING_STORED.contains(&action.as_str()) {
             self.c.run_seq += 1;
         }
         let skip = if crate::mutants::active("mcp-dream-run-trace-contested") {
@@ -2603,6 +2485,20 @@ async fn dream_run(
     result
 }
 
+/// The refusal of a dream that found an edit it could not save.
+fn not_started(e: ToolError) -> ToolError {
+    let ToolError::Internal(cause) = e else {
+        return e;
+    };
+    ToolError::refused(
+        "pending_save_failed",
+        Some(&format!(
+            "The dream did not start and read no note, because an earlier edit is still not \
+             saved. The database said: {cause}. Once it accepts writes, run the dream again."
+        )),
+    )
+}
+
 /// `_dream_run_locked` (`service_dream.py:1510-2394`).
 #[allow(clippy::too_many_arguments)]
 async fn run_locked(
@@ -2619,6 +2515,23 @@ async fn run_locked(
     let cap = limit.unwrap_or(cfg.max_batch);
     let pulled = {
         let _ws = ready.write.lock().await;
+        // Memory may be behind the bank until the next call reads it again,
+        // and the save below would put its older state over the bank's.
+        if crate::txn::commit_outcome_unknown() {
+            return Err(ToolError::refused(
+                "earlier_save_unconfirmed",
+                Some(
+                    "The dream did not start and read no note, because the database has not \
+                     confirmed an earlier save. Run the dream again: the daemon first reads \
+                     what was saved.",
+                ),
+            ));
+        }
+        // An edit the database refused earlier still waits in memory. The
+        // dream saves what it writes beside it, so that edit goes first.
+        crate::fact_set::save_cortex(svc, ready)
+            .await
+            .map_err(not_started)?;
         super::service::pull(ready, cfg, cap).await?
     };
     if let Some(error) = pulled.get("error") {
@@ -2896,16 +2809,8 @@ async fn run_locked(
                     Vec::new()
                 }
             };
-            let n = pass.entries.len();
-            for ev in items {
-                let ev_src = match ev.source.filter(|&i| i < n) {
-                    Some(i) => pass.entries[i].db_id,
-                    None if n == 1 => pass.entries[0].db_id,
-                    None => None,
-                };
-                let done = pass.write_event(&ev, ev_src).await;
-                pass.kept(done, ev_src)?;
-            }
+            pass.write_events(items, &extractor_label(extractor))
+                .await?;
         }
         let misses: Vec<Value> = pass
             .constraint_idx

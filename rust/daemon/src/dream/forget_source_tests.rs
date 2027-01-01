@@ -1481,13 +1481,10 @@ async fn a_rollback_under_way_keeps_its_history_through_a_compaction() {
     marks_agree(&ready).await;
 }
 
-/// Compaction keeps history only for the runs a rollback can still
-/// replay: a run still going, and the committed runs after the newest
-/// failed one. A failed run refuses a rollback of every run before it, so
-/// their history ages out as before.
+/// Every dream still on the undo stack needs its displaced records.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn compaction_keeps_no_history_for_runs_a_failed_run_put_out_of_reach() {
+async fn compaction_preserves_history_across_failures() {
     let (_svc, ready) = fixture_service().await;
     let mut ids = Vec::new();
     for status in ["committed", "failed", "committed", "running"] {
@@ -1511,7 +1508,10 @@ async fn compaction_keeps_no_history_for_runs_a_failed_run_put_out_of_reach() {
             .get::<_, f64>(0)
         }
     };
-    let mut want = vec![started(ids[2]).await, started(ids[3]).await];
+    let mut want = Vec::new();
+    for id in ids {
+        want.push(started(id).await);
+    }
     let mut got: Vec<f64> = crate::dream::rollback::replayable_windows(&ready)
         .await
         .unwrap()
@@ -2419,3 +2419,6 @@ async fn a_promotion_from_a_forgotten_note_resolves_nothing() {
 
 #[path = "forget_copy_tests.rs"]
 mod copies;
+
+#[path = "forget_fact_tests.rs"]
+mod fact_copies;

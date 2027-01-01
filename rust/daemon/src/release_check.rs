@@ -178,7 +178,7 @@ impl ReleaseCheck {
     }
 
     async fn run(&self, interval: f64, stop: watch::Receiver<bool>) {
-        let client = match reqwest::Client::builder()
+        let client = match crate::http_client::builder()
             .timeout(Duration::from_secs(5))
             .redirect(reqwest::redirect::Policy::none())
             .build()
