@@ -262,6 +262,41 @@ async fn without_any_extractor_memories_wait_and_nothing_is_a_failure() {
     assert_eq!(f.facts().await, ["Alpha Server|north"]);
 }
 
+/// A memory waits because no model is set up, and somebody corrects what it
+/// says. The model that is added later reads it, and the correction stays; a
+/// memory saved after the correction still updates it.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_memory_that_waited_for_a_model_changes_no_later_correction() {
+    let f = setup(|_| fact()).await;
+    let good = f.svc.runtime_config();
+    change(&f, |d| d.extractor_base_url = None);
+    let note = f.note(ALPHA).await;
+    assert_eq!(run(&f, Trigger::SessionEnd).await["pulled"], 0);
+    let mut correction = CortexWriteArgs::new("Alpha Server", "state", "south");
+    // The two marks that `memory_fact_set` gives a write.
+    correction.source = crate::stores::sources::Source::Hand;
+    correction.deliberate = true;
+    crate::fact_set::cortex_write(&f.svc, &f.ready, &caller(), "hand".into(), correction)
+        .await
+        .unwrap();
+    let f = restart(f).await;
+    waits(&f, &[note]).await;
+    f.svc.publish_config((*good).clone());
+    let out = run(&f, Trigger::Sweep).await;
+    assert_eq!(
+        (&out["pulled"], &out["older_note"]),
+        (&json!(1), &json!(1)),
+        "{out}"
+    );
+    waits(&f, &[]).await;
+    assert_eq!(f.facts().await, ["Alpha Server|south"]);
+    f.note("Alpha Server went back to the north region this morning.")
+        .await;
+    assert_eq!(run(&f, Trigger::Sweep).await["pulled"], 1);
+    assert_eq!(f.facts().await, ["Alpha Server|north"]);
+}
+
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn an_unreadable_answer_pauses_and_only_an_honest_nothing_is_read() {
