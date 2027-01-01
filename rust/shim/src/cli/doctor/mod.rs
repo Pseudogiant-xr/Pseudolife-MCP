@@ -24,7 +24,7 @@ use std::{
 
 const HOSTS: [&str; 4] = ["codex", "claude-code", "claude-desktop", "generic"];
 const REFUSAL: &str = "{\"ok\": false, \"error\": \"ExplicitDisposableDatabaseRequired\", \"recovery\": \"Set PSEUDOLIFE_TEST_DATABASE_URL to an explicitly disposable fixture server; no configured bank or bench default is used.\"}\n";
-const BEARER_MISSING: &str = "The daemon requires bearer authentication (/health reports auth=true) and doctor found no credential: neither PSEUDOLIFE_MCP_TOKEN_FILE nor PSEUDOLIFE_MCP_TOKEN is set in this shell, and no Claude Code (~/.claude.json) or Codex (config.toml) registration of pseudolife-memory carries one in its env block. Set PSEUDOLIFE_MCP_TOKEN_FILE=<path to a private file holding the token> (or PSEUDOLIFE_MCP_TOKEN=<the token>) and retry; to fix a client, re-run ops/install.* --client <client> with PSEUDOLIFE_MCP_TOKEN set.";
+const BEARER_MISSING: &str = "The daemon requires bearer authentication (/health reports auth=true) and doctor found no credential: neither PSEUDOLIFE_MCP_TOKEN_FILE nor PSEUDOLIFE_MCP_TOKEN is set in this shell, and no Claude Code (~/.claude.json) or Codex (config.toml) registration of pseudolife-memory carries one in its env block. Set PSEUDOLIFE_MCP_TOKEN_FILE=<path to a private file holding the token> (or PSEUDOLIFE_MCP_TOKEN=<the token>) and retry; to fix a client, set PSEUDOLIFE_MCP_TOKEN and re-run the installer for it: ops/install.sh --client <client> (Windows: ops\\install.ps1 -Client <client>).";
 
 struct Args {
     proof: bool,
@@ -436,7 +436,7 @@ impl BearerProblem {
             // Shell variables would only make doctor pass: the client reads
             // its own registration.
             (_, true) => {
-                "Fix the credential in that registration's env block (re-run ops/install.* --client <client> with PSEUDOLIFE_MCP_TOKEN set, or point its PSEUDOLIFE_MCP_TOKEN_FILE at an owner-only file holding only the token), then retry; setting shell variables would only make doctor pass while that client stays broken"
+                "Fix the credential in that registration's env block (re-run ops/install.sh --client <client>, on Windows ops\\install.ps1 -Client <client>, with PSEUDOLIFE_MCP_TOKEN set, or point its PSEUDOLIFE_MCP_TOKEN_FILE at an owner-only file holding only the token), then retry; setting shell variables would only make doctor pass while that client stays broken"
             }
         };
         let (error, cause) = match self {

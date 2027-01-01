@@ -63,9 +63,9 @@ modes:
                  tag a rollback, recreate only the daemon, wait for health,
                  then the shim runtime, the plugin cache and the Codex step
                  (`--check` only reports whether a newer release exists;
-                 `--tag X` pins one; pip installs upgrade the package)
+                 `--tag X` pins one)
   backup         back up the bank: pg_dump + state archive with rotation
-                 (Docker and pip tiers; no checkout needed)
+                 (no checkout needed)
   restore        replace a Docker bank from --backup-file and --state-archive,
                  after a safety backup and one confirmation (--yes)
   migrate-flat   back up and flatten a stopped bank without dropping entries

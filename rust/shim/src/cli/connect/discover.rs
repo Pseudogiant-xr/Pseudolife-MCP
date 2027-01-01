@@ -1011,7 +1011,7 @@ fn settings_row(ctx: &Ctx, registration: &Row) -> Result<Row, Refusal> {
 /// old server name.
 fn legacy_desktop_note() -> String {
     format!(
-        "the entry's old name {SERVER}: the Desktop registrar moves it to {DESKTOP_SERVER} (rerun ops/install.* with --client claude-desktop and PSEUDOLIFE_SHIM_ENGINE=native); re-run connect after that"
+        "the entry's old name {SERVER}: the Desktop registrar moves it to {DESKTOP_SERVER} (rerun ops/install.sh --client claude-desktop, on Windows ops\\install.ps1 -Client claude-desktop, with PSEUDOLIFE_SHIM_ENGINE=native set); re-run connect after that"
     )
 }
 
@@ -1331,7 +1331,7 @@ mod tests {
         let note = legacy_desktop_note();
         assert!(
             note.contains(
-                "(rerun ops/install.* with --client claude-desktop and PSEUDOLIFE_SHIM_ENGINE=native)"
+                "(rerun ops/install.sh --client claude-desktop, on Windows ops\\install.ps1 -Client claude-desktop, with PSEUDOLIFE_SHIM_ENGINE=native set)"
             ),
             "{note}"
         );

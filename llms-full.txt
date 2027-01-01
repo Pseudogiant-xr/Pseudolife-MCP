@@ -12952,9 +12952,8 @@ empty bank** in one transaction. It refuses:
 
 - a non-empty bank;
 - while any other connection holds the database. Stop the daemon first
-  (Docker tier: `docker compose -f ops/docker-compose.yml stop
-  pseudolife-daemon`); `--force` overrides for connections you know are
-  inert;
+  (`docker stop pseudolife-mcp-daemon`); `--force` overrides for
+  connections you know are inert;
 - an export whose format version or embedding dimension it cannot honor.
 
 Operational telemetry (retrieval/read logs, the client-session record, the

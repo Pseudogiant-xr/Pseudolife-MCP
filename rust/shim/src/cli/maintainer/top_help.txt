@@ -3,8 +3,8 @@ usage: pseudolife-mcp maintainer [-h]
                                  ...
 
 Host-side management of the maintainer's passkeys (operator-only). Reads
-PSEUDOLIFE_MCP_DATABASE_URL, or the lite tier's bank, else runs inside the
-pseudolife-mcp-daemon container when it runs here.
+PSEUDOLIFE_MCP_DATABASE_URL, else runs inside the pseudolife-mcp-daemon
+container when it runs here.
 
 positional arguments:
   {setup,enrol-code,confirm,revoke,reset,list}

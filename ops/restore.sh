@@ -220,7 +220,7 @@ if [ "$APPLY" -eq 0 ]; then
         exit 1
     fi
 
-    echo "==> Rehearsal PASSED: the backup restores cleanly. (Counts differ from live only by writes since the dump.)"
+    echo "==> Rehearsal PASSED: the backup restores cleanly. (Counts differ from live only by writes since the dump.) The live bank is unchanged; to restore it for real, run the same command with --apply."
 else
     # ── REAL RESTORE ─────────────────────────────────────────────────────
     echo "WARNING: REAL RESTORE: this REPLACES the live bank '$DB' with $BACKUP_FILE" >&2

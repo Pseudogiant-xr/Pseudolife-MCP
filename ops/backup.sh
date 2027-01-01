@@ -258,7 +258,7 @@ if [ -n "$drops" ]; then
     note="fell by more than $MAX_ROW_DROP_PERCENT% since $(basename "$baseline"): $drops; last good dump: $good_dump"
     # restore.sh skips held dumps when no file is named; naming the last
     # good one is still the unambiguous way back.
-    restore_hint=" To restore the last good backup instead: ops/restore.sh --backup-file '$(dirname "$baseline")/$good_dump'."
+    restore_hint=" To restore the last good backup instead: ops/restore.sh --apply --backup-file '$(dirname "$baseline")/$good_dump' (without --apply it only rehearses, and the bank stays as it is)."
 elif [ "$blind" -eq 1 ]; then
     note="no usable baseline among $n_history earlier backup record(s)$list_failures"
 fi

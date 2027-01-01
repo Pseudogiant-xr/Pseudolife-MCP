@@ -969,7 +969,7 @@ pub fn require_credential_for_auth(
         return Ok(());
     }
     Err(StartupError::fatal(format!(
-        "[shim] the daemon at {url} requires bearer authentication (/health reports auth=true) and this shim has no credential configured — every call would be rejected with 401.\n  Give the MCP registration one of these in its env block:\n    PSEUDOLIFE_MCP_TOKEN_FILE=<absolute path to a private file holding the token>   (preferred; reloaded per call)\n    PSEUDOLIFE_MCP_TOKEN=<the token>\n  Claude Desktop launches MCP servers with a sanitized environment, so a token exported in the OS env (setx / shell profile) does NOT reach it — the entry in claude_desktop_config.json must carry the setting itself (ops/install.* --client claude-desktop writes it; then fully quit and relaunch Desktop)."
+        "[shim] the daemon at {url} requires bearer authentication (/health reports auth=true) and this shim has no credential configured — every call would be rejected with 401.\n  Give the MCP registration one of these in its env block:\n    PSEUDOLIFE_MCP_TOKEN_FILE=<absolute path to a private file holding the token>   (preferred; reloaded per call)\n    PSEUDOLIFE_MCP_TOKEN=<the token>\n  Claude Desktop launches MCP servers with a sanitized environment, so a token exported in the OS env (setx / shell profile) does NOT reach it — the entry in claude_desktop_config.json must carry the setting itself (ops/install.sh --client claude-desktop, on Windows ops\\install.ps1 -Client claude-desktop, writes it; then fully quit and relaunch Desktop)."
     )))
 }
 /// The one line naming a bearer the daemon refused at startup, for stderr

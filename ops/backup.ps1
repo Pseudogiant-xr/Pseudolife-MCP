@@ -264,7 +264,8 @@ if ($drops) {
     # restore.ps1 skips held dumps when no file is named; naming the last
     # good one is still the unambiguous way back.
     $restoreHint = (" To restore the last good backup instead: ops\restore.ps1 " +
-                    "-BackupFile '$(Join-Path $baseline.Dir $goodDump)'.")
+                    "-Apply -BackupFile '$(Join-Path $baseline.Dir $goodDump)' " +
+                    "(without -Apply it only rehearses, and the bank stays as it is).")
 } elseif ($blind) {
     $note = "no usable baseline among $history earlier backup record(s)"
     foreach ($d in $listFailures) { $note += "; could not list $d" }

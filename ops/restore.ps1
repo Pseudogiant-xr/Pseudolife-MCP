@@ -238,7 +238,7 @@ try {
                    " - investigate before trusting this backup. (Rehearsing a deliberately OLD artifact? A table that more than doubled since the dump trips the 'more than half' check legitimately.)")
         }
 
-        Write-Host "==> Rehearsal PASSED: the backup restores cleanly. (Counts differ from live only by writes since the dump.)"
+        Write-Host "==> Rehearsal PASSED: the backup restores cleanly. (Counts differ from live only by writes since the dump.) The live bank is unchanged; to restore it for real, run the same command with -Apply."
     }
     else {
         # ── REAL RESTORE ─────────────────────────────────────────────────
