@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 mod common;
-use common::{LeaseHome as Home, cli::native_text};
+use common::{
+    LeaseHome as Home,
+    cli::{copy_program, native_text},
+};
 use std::{
     ffi::OsStr,
     process::{Command, Output},
@@ -2324,7 +2327,7 @@ fn review_round2_runtime_identity_paths_are_redacted() {
     } else {
         "doctor"
     });
-    std::fs::copy(template.get_program(), &executable).unwrap();
+    copy_program(template.get_program(), &executable);
     let token_file = home.0.join("token");
     private_state(&token_file, b"w44-file-bearer");
     for (token, from_file) in [

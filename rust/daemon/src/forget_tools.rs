@@ -1222,6 +1222,7 @@ pub(crate) async fn cortex_forget(
     entity: &str,
     attribute: Option<&str>,
 ) -> Result<Value, ToolError> {
+    let _journal = ready.dream_run.claim_journal.lock().await;
     let _ws = ready.write.lock().await;
     let (ne, na) = (norm_key(entity), attribute.map(norm_key));
     let slots: BTreeSet<crate::stores::cortex::SlotKey> = {
@@ -1239,12 +1240,14 @@ pub(crate) async fn cortex_forget(
         slots
     };
     let mut removed = 0;
+    let mut copies = Default::default();
     if !slots.is_empty() {
-        crate::stores::cortex_sync::delete_slots(ready.storage.client(), &slots)
+        copies = crate::stores::cortex_sync::delete_slots(ready.storage.client(), &slots)
             .await
             .map_err(|e| crate::fact_set::not_saved(svc, e))?;
         removed = ready.cortex.write(|c| {
             let removed = c.forget(entity, attribute);
+            crate::stores::cortex_sync::forget::forget_log(&mut c.supersession_log, &slots);
             for key in &slots {
                 c.dirty_slots.remove(key);
             }
@@ -1275,7 +1278,9 @@ pub(crate) async fn cortex_forget(
             }
         }
     }
-    Ok(json!({"removed": removed, "entity": entity, "attribute": attribute}))
+    let mut out = json!({"removed": removed, "entity": entity, "attribute": attribute});
+    copies.report(&mut out);
+    Ok(out)
 }
 
 /// `service.world_forget` (`service.py:4876-4897`, `decided_by="agent"`).
