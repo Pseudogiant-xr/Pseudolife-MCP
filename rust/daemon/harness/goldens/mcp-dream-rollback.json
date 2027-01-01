@@ -139,13 +139,13 @@
    "json": {
     "content": [
      {
-      "text": "{\n  \"error\": \"already_undone\",\n  \"run_id\": 1,\n  \"detail\": \"Run 1 is undone already; nothing is left to do.\"\n}",
+      "text": "{\n  \"error\": \"already_undone\",\n  \"run_id\": 1,\n  \"detail\": \"Run 1 is undone already; nothing is left to do. memory_dream(action=\\\"runs\\\") shows whether an earlier dream still has changes in place.\"\n}",
       "type": "text"
      }
     ],
     "isError": false,
     "structuredContent": {
-     "detail": "Run 1 is undone already; nothing is left to do.",
+     "detail": "Run 1 is undone already; nothing is left to do. memory_dream(action=\"runs\") shows whether an earlier dream still has changes in place.",
      "error": "already_undone",
      "run_id": 1
     }

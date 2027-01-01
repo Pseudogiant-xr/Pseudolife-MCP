@@ -2501,6 +2501,18 @@ async fn run_locked(
     let cap = limit.unwrap_or(cfg.max_batch);
     let pulled = {
         let _ws = ready.write.lock().await;
+        // Memory may be behind the bank until the next call reads it again,
+        // and the save below would put its older state over the bank's.
+        if crate::txn::commit_outcome_unknown() {
+            return Err(ToolError::refused(
+                "earlier_save_unconfirmed",
+                Some(
+                    "The dream did not start and read no note, because the database has not \
+                     confirmed an earlier save. Run the dream again: the daemon first reads \
+                     what was saved.",
+                ),
+            ));
+        }
         // An edit the database refused earlier still waits in memory. The
         // dream saves what it writes beside it, so that edit goes first.
         crate::fact_set::save_cortex(svc, ready)

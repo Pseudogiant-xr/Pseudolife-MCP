@@ -5306,7 +5306,8 @@ Before it reads any notes, a dream saves the fact edits that the database
 refused earlier and that still wait in memory. If the database refuses them
 again, the dream does not start: it answers `pending_save_failed` with the
 database's own words and reads no note. Run it again once the database
-accepts writes.
+accepts writes. If the answer is `earlier_save_unconfirmed`, run the dream again
+at once: the daemon first reads what was saved.
 
 A dream opens a **run row** when it has claims or events to process.
 It saves each fact change together with a **journal** entry recording

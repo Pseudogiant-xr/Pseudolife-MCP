@@ -160,7 +160,10 @@ async fn nothing_left(c: &Client, id: i64) -> Result<Option<Value>, ToolError> {
     let (error, detail) = match status.as_deref() {
         Some("rolled_back") => (
             "already_undone",
-            format!("Run {id} is undone already; nothing is left to do."),
+            format!(
+                "Run {id} is undone already; nothing is left to do. memory_dream(action=\"runs\") \
+                 shows whether an earlier dream still has changes in place."
+            ),
         ),
         None if later => (
             "run_not_on_record",
