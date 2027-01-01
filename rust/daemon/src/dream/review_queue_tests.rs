@@ -158,8 +158,9 @@ fn repeat_a_key(socket: tokio::net::TcpSocket) {
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn the_status_names_waiting_queues_and_failing_judges() {
-    // Bound and not listening: calls are refused, and nobody else can take
-    // the port before the fourth sweep.
+    // Bound and not listening: nobody else can take the port before the
+    // fourth sweep, and Linux and Windows, where this runs, refuse a call to
+    // it. (macOS would drop the call, and the sweeps would wait.)
     let silent = tokio::net::TcpSocket::new_v4().unwrap();
     silent.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let port = silent.local_addr().unwrap().port();
