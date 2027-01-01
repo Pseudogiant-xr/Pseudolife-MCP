@@ -1081,7 +1081,7 @@ async fn an_undo_does_not_bring_back_a_deleted_slot_a_newer_dream_filled() {
     left(&ready, "Dana", "team", &[], &newer).await;
     let older = rollback(&app, None).await;
     left(&ready, "Dana", "team", &[], &older).await;
-    assert_eq!(outcome(&older, "team"), "skipped:deleted_later");
+    assert_eq!(older["details"], json!([]), "{older}");
 }
 
 /// An agent's parked value which a dream made current, a newer dream
