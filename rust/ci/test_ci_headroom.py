@@ -346,7 +346,7 @@ class Recorded:
                 for run in listed:
                     run["head_repository"] = {"full_name": "someone/fork"}
             return listed
-        if path.endswith("&per_page=100") and "/jobs?" in path:
+        if path.endswith("&per_page=30") and "/jobs?" in path:
             run_id = int(path.split("/runs/")[1].split("/")[0])
             return next(run["jobs"] for run in runs() if run["id"] == run_id)
         if "/artifacts?" in path:
@@ -462,6 +462,231 @@ def test_a_failed_gh_call_names_gh_s_own_reason(monkeypatch):
         ci_headroom.GitHub().pages("repos/x/actions/runs", "workflow_runs")
 
 
+def fake_gh(monkeypatch, recorded: Recorded, *, fault=None):
+    """Stand in for the `gh` CLI through subprocess.run, with no network."""
+    commands: list[list[str]] = []
+    attempts: dict[str, int] = {}
+
+    class Done:
+        def __init__(self, returncode: int, stdout: bytes, stderr: bytes = b""):
+            self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+    def run(command, *, input=None, capture_output=False):  # noqa: A002
+        assert command[:2] == ["gh", "api"] and capture_output, command
+        commands.append(list(command))
+        if "--paginate" in command:
+            path = command[command.index("--paginate") + 1]
+            attempts[path] = attempts.get(path, 0) + 1
+            if fault is not None:
+                failed = fault("GET", path, attempts[path])
+                if failed is not None:
+                    return Done(*failed)
+            jq = command[command.index("--jq") + 1]
+            key = jq.removeprefix(".").removesuffix("[]")
+            items = recorded.pages(path, key)
+            payload = "".join(json.dumps(item) + "\n" for item in items).encode("utf-8")
+            return Done(0, payload)
+        if "-X" in command:
+            method = command[command.index("-X") + 1]
+            path = command[command.index("-X") + 2]
+            attempts[f"{method} {path}"] = attempts.get(f"{method} {path}", 0) + 1
+            if fault is not None:
+                failed = fault(method, path, attempts[f"{method} {path}"])
+                if failed is not None:
+                    return Done(*failed)
+            fields = json.loads(input.decode("utf-8")) if input is not None else None
+            out = recorded.json(path, method=method, fields=fields)
+            return Done(0, json.dumps(out).encode("utf-8") if out is not None else b"")
+        path = command[2]
+        attempts[path] = attempts.get(path, 0) + 1
+        if fault is not None:
+            failed = fault("GET", path, attempts[path])
+            if failed is not None:
+                return Done(*failed)
+        return Done(0, recorded.bytes(path))
+
+    monkeypatch.setattr(ci_headroom.subprocess, "run", run)
+    return commands
+
+
+def test_jobs_ask_for_30_per_page_while_other_listings_keep_100(monkeypatch):
+    recorded = Recorded()
+    fake_gh(monkeypatch, recorded)
+    waits: list[float] = []
+    github = ci_headroom.GitHub(sleep=waits.append)
+    reading = ci_headroom.read_runs(github, bounds(ONE_BOUND), NOW, NOW)
+    ci_headroom.sync(github, bounds(ONE_BOUND), reading.findings, NOW, missed=len(reading.unreadable_runs))
+
+    jobs_calls = [call for call in recorded.calls if "/jobs?" in call]
+    run_calls = [call for call in recorded.calls if "/workflows/" in call]
+    artifact_calls = [call for call in recorded.calls if "/artifacts?" in call]
+    issue_calls = [call for call in recorded.calls if "/issues?" in call]
+    assert jobs_calls and all(call.endswith("filter=all&per_page=30") for call in jobs_calls)
+    assert run_calls and all(call.endswith("&per_page=100") for call in run_calls)
+    assert artifact_calls and all(call.endswith("?per_page=100") for call in artifact_calls)
+    assert issue_calls and all(call.endswith("&per_page=100") for call in issue_calls)
+    assert waits == []
+
+
+@pytest.mark.parametrize("stderr", [
+    b"gh: Server Error (HTTP 502)\n",
+    b"gh: Service Unavailable (HTTP 503)\n",
+    b"gh: Gateway Timeout (HTTP 504)\n",
+    b"gh: Internal Server Error (HTTP 500)\n",
+    b"gh: HTTP 502\n",
+])
+def test_a_server_error_is_retried_and_recovers_without_partial_duplicates(monkeypatch, stderr):
+    # First two attempts fail with HTTP 5xx (the first after printing page 1
+    # of jobs to stdout); the third succeeds and yields clean, unduplicated data.
+    recorded = Recorded()
+    target_run = runs("rust.yml")[0]
+    partial = (json.dumps(target_run["jobs"][0]) + "\n").encode("utf-8")
+
+    def fault(method, path, attempt):
+        if f"/runs/{target_run['id']}/jobs?" in path and attempt < 3:
+            return (1, partial if attempt == 1 else b"", stderr)
+        return None
+
+    fake_gh(monkeypatch, recorded, fault=fault)
+    waits: list[float] = []
+    github = ci_headroom.GitHub(sleep=waits.append)
+    reading = ci_headroom.read_runs(github, bounds(TWO_BOUNDS), NOW, NOW)
+    assert reading.unreadable_runs == {}
+    assert table(reading) == table(read(bounds(TWO_BOUNDS)))
+    assert len(waits) == 2 and all(wait > 0 for wait in waits)
+
+
+def test_a_run_whose_jobs_keep_returning_5xx_is_skipped_named_and_never_written_in_part(monkeypatch):
+    # Run 45533353153 has a near-miss job ("Parity checks / windows-latest / cli").
+    # The stand-in `gh` writes that job (page 1) to stdout and then fails on
+    # page 2 with HTTP 502 on every attempt. Nothing from that run may be
+    # recorded as a finding; the other runs still proceed, the summary names
+    # the run and marks the figures incomplete, and sync never closes an open
+    # issue on an incomplete pass.
+    recorded = Recorded()
+    failing = next(run for run in runs("rust.yml") if run["id"] == 45533353153)
+    partial_with_finding = "".join(json.dumps(job) + "\n" for job in failing["jobs"]).encode("utf-8")
+    seen_attempts = 0
+
+    def fault(method, path, attempt):
+        nonlocal seen_attempts
+        if f"/runs/{failing['id']}/jobs?" in path:
+            seen_attempts = attempt
+            return (1, partial_with_finding, b"gh: Server Error (HTTP 502)\n")
+        return None
+
+    fake_gh(monkeypatch, recorded, fault=fault)
+    waits: list[float] = []
+    github = ci_headroom.GitHub(sleep=waits.append)
+    reading = ci_headroom.read_runs(github, bounds(TWO_BOUNDS), NOW, NOW)
+
+    assert seen_attempts == ci_headroom.SERVER_ERROR_ATTEMPTS
+    assert len(waits) == ci_headroom.SERVER_ERROR_ATTEMPTS - 1
+    assert all(f.run_id != failing["id"] for f in reading.findings)
+    expected_other = [row for row in table(read(bounds(TWO_BOUNDS))) if row[4] != failing["id"]]
+    assert table(reading) == expected_other and expected_other
+    assert f"rust.yml run {failing['id']}" in reading.unreadable_runs
+
+    text = ci_headroom.summary(reading)
+    first_line = text.splitlines()[0]
+    assert "1 run unreadable" in first_line and "incomplete" in first_line
+    assert f"rust.yml run {failing['id']}" in text and "HTTP 502" in text
+
+    # Sync opens the issue with the other runs' findings and marks it incomplete.
+    action = ci_headroom.sync(github, bounds(TWO_BOUNDS), reading.findings, NOW,
+                              missed=len(reading.unreadable_runs))
+    assert action.startswith("opened #900") and "1 run unreadable" in action
+    issue = recorded.issues[0]
+    assert str(failing["id"]) not in issue["body"]
+    assert "1 run could not be read" in issue["body"]
+    assert ci_headroom.parse_missed(issue["body"]) == 1
+
+    # A subsequent complete pass clears the incomplete notice.
+    action = ci_headroom.sync(github, bounds(TWO_BOUNDS), reading.findings, NOW, missed=0)
+    assert action.startswith("updated #900")
+    assert "could not be read" not in issue["body"]
+    assert ci_headroom.parse_missed(issue["body"]) == 0
+
+    # An open issue is never closed when a run was missed (all older findings aged out).
+    later = datetime(2026, 12, 11, 9, 0, tzinfo=timezone.utc)
+    writes_before = len(recorded.writes)
+    action = ci_headroom.sync(github, bounds(TWO_BOUNDS), [], later, missed=1)
+    assert "left open" in action and "1 run unreadable" in action
+    assert issue["state"] == "open" and len(recorded.writes) == writes_before
+
+
+@pytest.mark.parametrize("stderr, match", [
+    (b"HTTP 403: API rate limit exceeded for installation\n", "rate limit"),
+    (b"gh: Forbidden (HTTP 403)\n", "403"),
+    (b"gh: Not Found (HTTP 404)\n", "404"),
+    (b"gh: Too Many Requests (HTTP 429)\n", "429"),
+    (b"gh: Bad credentials (HTTP 401)\n", "401"),
+    (b"To get started with GitHub CLI, please run:  gh auth login\n", "gh auth login"),
+])
+def test_non_server_errors_stop_the_job_without_retry(monkeypatch, stderr, match):
+    recorded = Recorded()
+    target_run = runs("rust.yml")[0]
+    seen_attempts = 0
+
+    def fault(method, path, attempt):
+        nonlocal seen_attempts
+        if f"/runs/{target_run['id']}/jobs?" in path:
+            seen_attempts = attempt
+            return (1, b"", stderr)
+        return None
+
+    fake_gh(monkeypatch, recorded, fault=fault)
+    waits: list[float] = []
+    github = ci_headroom.GitHub(sleep=waits.append)
+    with pytest.raises(ci_headroom.GitHubError, match=match):
+        ci_headroom.read_runs(github, bounds(TWO_BOUNDS), NOW, NOW)
+    assert seen_attempts == 1 and waits == []
+
+
+def test_write_requests_never_retry_on_server_error(monkeypatch):
+    recorded = Recorded()
+    seen_attempts = 0
+
+    def fault(method, path, attempt):
+        nonlocal seen_attempts
+        if method == "POST":
+            seen_attempts = attempt
+            return (1, b"", b"gh: Server Error (HTTP 502)\n")
+        return None
+
+    fake_gh(monkeypatch, recorded, fault=fault)
+    waits: list[float] = []
+    github = ci_headroom.GitHub(sleep=waits.append)
+    with pytest.raises(ci_headroom.GitHubError, match="HTTP 502"):
+        github.json(f"repos/{ci_headroom.REPOSITORY}/issues", method="POST",
+                    fields={"title": "x", "body": "y"})
+    assert seen_attempts == 1 and waits == []
+
+
+def test_every_run_failing_with_server_error_fails_the_job(monkeypatch):
+    recorded = Recorded()
+
+    def fault(method, path, attempt):
+        if "/jobs?" in path:
+            return (1, b"", b"gh: Server Error (HTTP 502)\n")
+        return None
+
+    fake_gh(monkeypatch, recorded, fault=fault)
+    waits: list[float] = []
+    github = ci_headroom.GitHub(sleep=waits.append)
+    with pytest.raises(ci_headroom.GitHubError, match="no run could be read"):
+        ci_headroom.read_runs(github, bounds(TWO_BOUNDS), NOW, NOW)
+    assert len(waits) == len(runs()) * (ci_headroom.SERVER_ERROR_ATTEMPTS - 1)
+
+
+def test_no_eligible_runs_does_not_fail_as_all_failed(monkeypatch):
+    recorded = Recorded(fork=True)
+    fake_gh(monkeypatch, recorded)
+    github = ci_headroom.GitHub(sleep=lambda _: None)
+    reading = ci_headroom.read_runs(github, bounds(TWO_BOUNDS), NOW, NOW)
+    assert reading.runs == 0 and reading.forks == len(runs()) and reading.unreadable_runs == {}
+
+
 def test_the_issue_lists_at_most_its_worst_bounds():
     finding = current()[0]
     many = [Finding(**{**finding.__dict__, "job": f"job {n:02d}", "minutes": finding.bound * (0.8 + n / 200)})
@@ -546,6 +771,15 @@ def test_the_unlisted_count_is_read_as_data():
                         ("<!-- ci-headroom-state {\"findings\": [], \"unlisted\": -1} -->", 0),
                         ("<!-- ci-headroom-state {\"findings\": [], \"unlisted\": \"4\"} -->", 0)):
         assert ci_headroom.parse_unlisted(body) == count, body
+
+
+def test_the_missed_count_is_read_as_data():
+    for body, count in (("", 0), ("<!-- ci-headroom-state {\"findings\": []} -->", 0),
+                        ("<!-- ci-headroom-state {\"findings\": [], \"missed\": 3} -->", 3),
+                        ("<!-- ci-headroom-state {\"findings\": [], \"missed\": -1} -->", 0),
+                        ("<!-- ci-headroom-state {\"findings\": [], \"missed\": true} -->", 0),
+                        ("<!-- ci-headroom-state {\"findings\": [], \"missed\": \"3\"} -->", 0)):
+        assert ci_headroom.parse_missed(body) == count, body
 
 
 def test_sync_reads_at_most_its_days(monkeypatch):

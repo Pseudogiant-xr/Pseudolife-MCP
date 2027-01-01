@@ -48,6 +48,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import zipfile
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -93,6 +94,16 @@ STATE = re.compile(r"<!-- ci-headroom-state (\{.*?\}) -->", re.S)
 # from it above its own cap. A test-diagnostics zip is about 1 MB.
 ARTIFACT_BYTES = 32 * 1024 * 1024
 MEMBER_BYTES = 64 * 1024
+# Smaller pages for /jobs?filter=all: a run with several attempts (220 jobs on
+# run 52763858044) timed out GitHub with HTTP 502 at per_page=100, while
+# per_page=30 answered in 3 s (#2943).
+JOBS_PER_PAGE = 30
+# Transient HTTP 5xx server errors on read calls are retried a small, fixed
+# number of times with a short wait before giving up (#2943).
+SERVER_ERROR = re.compile(r"(?:\(HTTP 5\d\d\)|\bHTTP 5\d\d(?::|\s*$))", re.M)
+CLIENT_ERROR = re.compile(r"(?:\(HTTP 4\d\d\)|\bHTTP 4\d\d(?::|\s*$))", re.M)
+SERVER_ERROR_ATTEMPTS = 3
+SERVER_ERROR_WAIT_SECONDS = 2.0
 CPU_CHARACTERS = re.compile(r"[^A-Za-z0-9 ()@.,+_-]")
 PLAIN = re.compile(r"[^A-Za-z0-9 ./(),:;'+-]")
 # The bound ops/ci_tests.sh hands to the timeout that runs pytest, for each
@@ -328,6 +339,7 @@ class Reading:
     unplaced: dict[str, int] = field(default_factory=dict)
     unresolved: dict[str, str] = field(default_factory=dict)
     unreadable: dict[str, str] = field(default_factory=dict)
+    unreadable_runs: dict[str, str] = field(default_factory=dict)
     unlisted: list[str] = field(default_factory=list)
     runs: int = 0
     jobs: int = 0
@@ -527,6 +539,16 @@ def parse_unlisted(body: str) -> int:
     return value if type(value) is int and value >= 0 else 0
 
 
+def parse_missed(body: str) -> int:
+    """How many runs an issue body says could not be read (0 when it says none)."""
+    match = STATE.search(body or "")
+    try:
+        value = json.loads(match.group(1)).get("missed", 0) if match else 0
+    except ValueError:
+        return 0
+    return value if type(value) is int and value >= 0 else 0
+
+
 def unlisted_line(unlisted: int) -> str:
     return (f"{unlisted} more bounds had a run at {THRESHOLD:.0%} or more and are not listed: the issue "
             f"keeps the worst {MAX_BOUNDS} (MAX_BOUNDS); the check's run log names today's.")
@@ -538,7 +560,7 @@ def cell(text: str) -> str:
     return PLAIN.sub("?", str(text))[:120]
 
 
-def render(findings: list[Finding], now: datetime, unlisted: int = 0) -> str:
+def render(findings: list[Finding], now: datetime, unlisted: int = 0, missed: int = 0) -> str:
     rows = []
     for finding in findings:
         what = "job timeout-minutes" if finding.kind == "job" else f"pytest bound ({finding.selection})"
@@ -551,8 +573,15 @@ def render(findings: list[Finding], now: datetime, unlisted: int = 0) -> str:
                     f"{cell(finding.conclusion)} | {cell(finding.completed_at[:10])} |")
     # ">" only occurs inside JSON strings, so escaping it keeps "-->" in a
     # job name from ending the comment early.
-    state = json.dumps({"findings": [asdict(finding) for finding in findings], "unlisted": unlisted},
-                       sort_keys=True).replace(">", "\\u003e")
+    state_data: dict[str, object] = {"findings": [asdict(finding) for finding in findings], "unlisted": unlisted}
+    if missed:
+        state_data["missed"] = missed
+    state = json.dumps(state_data, sort_keys=True).replace(">", "\\u003e")
+    missed_lines = ([
+        "",
+        f"Incomplete check: {missed} {'run' if missed == 1 else 'runs'} could not be read due to "
+        "GitHub server errors; the run log names them.",
+    ] if missed else [])
     return "\n".join([
         f"`rust/ci/ci_headroom.py` found hosted runs that used {THRESHOLD:.0%} or more of a time "
         "bound in the last "
@@ -567,6 +596,7 @@ def render(findings: list[Finding], now: datetime, unlisted: int = 0) -> str:
         "|---|---|---|---|---|---|---|---|---|",
         *rows,
         *(["", unlisted_line(unlisted)] if unlisted else []),
+        *missed_lines,
         "",
         f"Checked {now.strftime('%Y-%m-%d %H:%M')} UTC.",
         f"<!-- ci-headroom-state {state} -->",
@@ -578,30 +608,48 @@ class GitHubError(RuntimeError):
     a 404, a missing login)."""
 
 
+def is_server_error(error: BaseException) -> bool:
+    """Whether a gh failure reports an HTTP 5xx server error (never a 4xx)."""
+    text = str(error)
+    return SERVER_ERROR.search(text) is not None and CLIENT_ERROR.search(text) is None
+
+
 class GitHub:
     """The calls this check makes, through the gh CLI."""
 
-    @staticmethod
-    def call(command: list[str], *, data: bytes | None = None) -> bytes:
-        done = subprocess.run(command, input=data, capture_output=True)
-        if done.returncode != 0:
+    def __init__(self, *, attempts: int = SERVER_ERROR_ATTEMPTS,
+                 wait: float = SERVER_ERROR_WAIT_SECONDS, sleep=time.sleep):
+        self.attempts = max(1, attempts)
+        self.wait = wait
+        self.sleep = sleep
+
+    def call(self, command: list[str], *, data: bytes | None = None, retry: bool = False) -> bytes:
+        tries = self.attempts if retry else 1
+        for attempt in range(1, tries + 1):
+            done = subprocess.run(command, input=data, capture_output=True)
+            if done.returncode == 0:
+                return done.stdout
             said = done.stderr.decode("utf-8", "replace").strip() or f"exit {done.returncode}"
-            raise GitHubError(f"{' '.join(command[:4])} failed: {said}")
-        return done.stdout
+            error = GitHubError(f"{' '.join(command[:4])} failed: {said}")
+            if attempt >= tries or not is_server_error(error):
+                raise error
+            self.sleep(self.wait * attempt)
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def json(self, path: str, *, method: str = "GET", fields: dict | None = None):
         command = ["gh", "api", "-X", method, path]
         if fields is not None:
             command += ["--input", "-"]
-        out = self.call(command, data=json.dumps(fields).encode() if fields is not None else None)
+        out = self.call(command, data=json.dumps(fields).encode() if fields is not None else None,
+                        retry=(method == "GET"))
         return json.loads(out) if out.strip() else None
 
     def pages(self, path: str, key: str) -> list[dict]:
-        out = self.call(["gh", "api", "--paginate", path, "--jq", f".{key}[]"]).decode("utf-8")
+        out = self.call(["gh", "api", "--paginate", path, "--jq", f".{key}[]"], retry=True).decode("utf-8")
         return [json.loads(line) for line in out.splitlines() if line.strip()]
 
     def bytes(self, path: str) -> bytes:
-        return self.call(["gh", "api", path])
+        return self.call(["gh", "api", path], retry=True)
 
 
 def shortest_bound(bounds: Bounds, workflow: str, run: dict) -> float | None:
@@ -666,7 +714,14 @@ def read_runs(github, bounds: Bounds, since: datetime, now: datetime | None = No
             if too_short(bounds, workflow, run):
                 reading.short += 1
                 continue
-            jobs = github.pages(f"repos/{REPOSITORY}/actions/runs/{run['id']}/jobs?filter=all&per_page=100", "jobs")
+            try:
+                jobs = github.pages(
+                    f"repos/{REPOSITORY}/actions/runs/{run['id']}/jobs?filter=all&per_page={JOBS_PER_PAGE}", "jobs")
+            except GitHubError as error:
+                if not is_server_error(error):
+                    raise
+                reading.unreadable_runs[f"{workflow} run {run['id']}"] = " ".join(str(error).split())[:200]
+                continue
             cache: dict = {}
 
             def diagnostics(job, run=run, cache=cache):
@@ -685,6 +740,9 @@ def read_runs(github, bounds: Bounds, since: datetime, now: datetime | None = No
                 return members.get("cpu.txt", ""), members.get("process.txt", "")
 
             examine(bounds, workflow, run, jobs, diagnostics, reading)
+    if reading.unreadable_runs and reading.runs == 0:
+        failed = "; ".join(f"{name}: {error}" for name, error in sorted(reading.unreadable_runs.items()))
+        raise GitHubError(f"no run could be read ({len(reading.unreadable_runs)} failed with server errors): {failed}")
     return reading
 
 
@@ -695,38 +753,47 @@ def open_issue(github) -> dict | None:
     return min(mine, key=lambda issue: issue["number"]) if mine else None
 
 
-def sync(github, bounds: Bounds, current: list[Finding], now: datetime) -> str:
+def sync(github, bounds: Bounds, current: list[Finding], now: datetime, missed: int = 0) -> str:
     """Create, update or close the one issue; returns what it did."""
     issue = open_issue(github)
     groups = ranked(bounds, parse_state(issue["body"]) if issue else [], current, now)
     findings = [finding for runs in groups[:MAX_BOUNDS] for finding in runs]
     unlisted = max(0, len(groups) - MAX_BOUNDS)
     more = f"; {unlisted} more bounds not listed" if unlisted else ""
+    run_word = "run" if missed == 1 else "runs"
+    incomplete = f"; {missed} {run_word} unreadable" if missed else ""
     if not findings:
         if issue is None:
+            if missed:
+                return f"no finding; no issue open ({missed} {run_word} unreadable; figures incomplete)"
             return "no finding; no issue open"
+        if missed:
+            return f"#{issue['number']} left open ({missed} {run_word} unreadable; figures incomplete)"
         github.json(f"repos/{REPOSITORY}/issues/{issue['number']}/comments", method="POST",
                     fields={"body": "Every job is back under the threshold, or its near miss is older than "
                                     f"{RETENTION_DAYS} days. Closing."})
         github.json(f"repos/{REPOSITORY}/issues/{issue['number']}", method="PATCH",
                     fields={"state": "closed", "state_reason": "completed"})
         return f"closed #{issue['number']}"
-    body = render(findings, now, unlisted)
+    body = render(findings, now, unlisted, missed=missed)
     if issue is None:
         created = github.json(f"repos/{REPOSITORY}/issues", method="POST", fields={"title": TITLE, "body": body})
-        return f"opened #{created['number']} with {len(findings)} findings{more}"
+        return f"opened #{created['number']} with {len(findings)} findings{more}{incomplete}"
     if (STATE.search(issue.get("body") or "") and parse_state(issue["body"]) == findings
-            and parse_unlisted(issue["body"]) == unlisted):
-        return f"#{issue['number']} unchanged ({len(findings)} findings{more})"
+            and parse_unlisted(issue["body"]) == unlisted
+            and parse_missed(issue["body"]) == missed):
+        return f"#{issue['number']} unchanged ({len(findings)} findings{more}{incomplete})"
     github.json(f"repos/{REPOSITORY}/issues/{issue['number']}", method="PATCH", fields={"body": body})
-    return f"updated #{issue['number']} with {len(findings)} findings{more}"
+    return f"updated #{issue['number']} with {len(findings)} findings{more}{incomplete}"
 
 
 # --- Command line --------------------------------------------------------------
 
 def summary(reading: Reading) -> str:
+    missed = len(reading.unreadable_runs)
+    missing = f", {missed} {'run' if missed == 1 else 'runs'} unreadable (incomplete)" if missed else ""
     lines = [f"read {reading.runs} runs, {reading.jobs} job attempts ({reading.forks} fork runs left unread, "
-             f"{reading.short} runs too short to near a bound); "
+             f"{reading.short} runs too short to near a bound{missing}); "
              f"{len(reading.findings)} at {THRESHOLD:.0%} or more of a bound"]
     bounds_found = len({finding.group() for finding in reading.findings})
     if bounds_found > MAX_BOUNDS:
@@ -744,6 +811,8 @@ def summary(reading: Reading) -> str:
         lines.append(f"no bound for {name}: {note}")
     if reading.unlisted:
         lines.append("workflows GitHub has no runs of (not on the default branch yet): " + ", ".join(reading.unlisted))
+    for name, error in sorted(reading.unreadable_runs.items()):
+        lines.append(f"jobs of {name} unreadable (skipped): {error}")
     for name, error in sorted(reading.unreadable.items()):
         lines.append(f"diagnostics artifact of run/job {name} unreadable: {error}")
     return "\n".join(lines)
@@ -769,7 +838,7 @@ def main(argv: list[str] | None = None) -> int:
     reading = read_runs(github, bounds, now - timedelta(days=options.days), now)
     print(summary(reading))
     if options.command == "sync":
-        print(sync(github, bounds, reading.findings, now))
+        print(sync(github, bounds, reading.findings, now, missed=len(reading.unreadable_runs)))
     # The real-Codex hook nightly's legs, one issue each (codex_hooks_watch.py).
     legs, note = codex_hooks_watch.read_legs(github, REPOSITORY, now, GitHubError)
     print(codex_hooks_watch.summary(legs, note))
