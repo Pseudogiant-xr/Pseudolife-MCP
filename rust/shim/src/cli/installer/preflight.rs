@@ -915,14 +915,18 @@ fn waiting_port(host: &dyn Host, containers: &[Value], ports: &mut Ports) -> Res
         if bound_by_us {
             continue;
         }
-        match ports.usage(host, port)? {
-            PortUse::Free => {}
-            PortUse::Listener => {
+        match ports.usage(host, port) {
+            // A slow refusal can consume the last of the budget. Name
+            // the port that stayed busy when the next check cannot start.
+            Err(_) if waiting.is_some() => break,
+            Err(error) => return Err(error),
+            Ok(PortUse::Free) => {}
+            Ok(PortUse::Listener) => {
                 return refuse(format!(
                     "Port {port} is already in use by another service. Stop or reconfigure the service listening on {port}, then rerun. Nothing changed."
                 ));
             }
-            PortUse::Unbindable => {
+            Ok(PortUse::Unbindable) => {
                 waiting.get_or_insert(port);
             }
         }
@@ -933,14 +937,16 @@ fn waiting_port(host: &dyn Host, containers: &[Value], ports: &mut Ports) -> Res
 pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()> {
     let mut ports = Ports::default();
     let mut containers = check_resources(host, repo, env_file, &mut ports)?;
-    let deadline = host.now() + Duration::from_secs(65);
+    // Leave a full retry after a minute of TIME-WAIT even when Windows
+    // takes several seconds to refuse each of the two connections.
+    let deadline = host.now() + Duration::from_secs(70);
     ports.deadline = Some(deadline);
     let mut waiting = waiting_port(host, &containers, &mut ports)?;
     let Some(first) = waiting else {
         return Ok(());
     };
     host.warn(&format!(
-        "Waiting for port {first} to become available (up to 65 seconds)."
+        "Waiting for port {first} to become available (up to 70 seconds)."
     ));
     while let Some(port) = waiting {
         let remaining = deadline.saturating_duration_since(host.now());

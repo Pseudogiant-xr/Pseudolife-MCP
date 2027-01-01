@@ -205,11 +205,10 @@ impl Host for Fake {
     fn sleep(&self, duration: Duration) {
         assert!(!duration.is_zero());
         self.elapsed.set(self.elapsed.get() + duration);
-        assert!(self.elapsed.get() <= Duration::from_secs(65));
+        assert!(self.elapsed.get() <= Duration::from_secs(70));
     }
     fn port_use(&self, port: u16) -> PortUse {
-        assert!(self.elapsed.get() < Duration::from_secs(65), "late probe");
-        self.elapsed.set(self.elapsed.get() + self.probe_time);
+        assert!(self.elapsed.get() < Duration::from_secs(70), "late probe");
         if let Some(&(after, usage)) = self.changes.get(&port)
             && self.elapsed.get() >= after
         {
@@ -221,6 +220,7 @@ impl Host for Fake {
         if self.busy.contains(&port) {
             PortUse::Listener
         } else if self.unbindable.contains(&port) {
+            self.elapsed.set(self.elapsed.get() + self.probe_time);
             PortUse::Unbindable
         } else {
             PortUse::Free
@@ -1067,6 +1067,17 @@ fn a_stopped_publisher_can_release_either_port_during_preflight() {
 }
 
 #[test]
+fn a_slow_windows_refusal_leaves_time_to_retry_after_time_wait() {
+    let mut fake = Fake::new();
+    fake.unbindable.insert(8765);
+    fake.probe_time = Duration::from_millis(2100);
+    fake.changes
+        .insert(8765, (Duration::from_secs(64), PortUse::Free));
+    fake.check().unwrap();
+    assert_eq!(fake.warnings.borrow().len(), 1);
+}
+
+#[test]
 fn both_ports_share_one_wait_and_the_refusal_names_the_remaining_port() {
     let mut fake = Fake::new();
     fake.unbindable.extend([8765, 5433]);
@@ -1076,7 +1087,7 @@ fn both_ports_share_one_wait_and_the_refusal_names_the_remaining_port() {
     assert!(message.contains("Port 5433 cannot be bound"), "{message}");
     assert!(!message.contains("another service"), "{message}");
     assert!(message.contains("Rerun in about a minute"), "{message}");
-    assert_eq!(fake.elapsed.get(), Duration::from_secs(65));
+    assert_eq!(fake.elapsed.get(), Duration::from_secs(70));
     assert_eq!(fake.warnings.borrow().len(), 1);
 }
 
@@ -1100,10 +1111,12 @@ fn a_listener_on_either_port_ends_the_wait_immediately() {
 fn a_probe_can_finish_after_the_deadline_but_no_more_start() {
     let mut fake = Fake::new();
     fake.unbindable.extend([8765, 5433]);
-    // 8 seconds per round. The first probe at 64 s finishes at 67 s.
-    fake.probe_time = Duration::from_secs(3);
-    assert!(fake.refused().contains("Rerun in about a minute"));
-    assert_eq!(fake.elapsed.get(), Duration::from_secs(67));
+    // 7.5 seconds per round. The first probe at 67.5 s ends at 70.25 s.
+    fake.probe_time = Duration::from_millis(2750);
+    let message = fake.refused();
+    assert!(message.contains("Port 8765 cannot be bound"), "{message}");
+    assert!(message.contains("Rerun in about a minute"));
+    assert_eq!(fake.elapsed.get(), Duration::from_millis(70_250));
 }
 
 #[test]
@@ -1126,14 +1139,14 @@ fn a_slow_ownership_refresh_keeps_the_last_port_result() {
     for usage in [PortUse::Free, PortUse::Listener] {
         let mut fake = Fake::new();
         fake.unbindable.insert(8765);
-        fake.changes.insert(8765, (Duration::from_secs(64), usage));
+        fake.changes.insert(8765, (Duration::from_secs(68), usage));
         fake.refresh_time = Duration::from_secs(2);
         if usage == PortUse::Free {
             fake.check().unwrap();
         } else {
             assert!(fake.refused().contains("service listening on 8765"));
         }
-        assert_eq!(fake.elapsed.get(), Duration::from_secs(66));
+        assert_eq!(fake.elapsed.get(), Duration::from_secs(70));
     }
 }
 
@@ -1152,7 +1165,7 @@ fn a_port_no_longer_published_by_our_stack_needs_its_own_check() {
         fake.busy.insert(8765);
         fake.unbindable.insert(5433);
         fake.changes
-            .insert(5433, (Duration::from_secs(64), PortUse::Free));
+            .insert(5433, (Duration::from_secs(68), PortUse::Free));
         fake.refresh_time = Duration::from_secs(delay);
         let message = fake.refused();
         assert!(message.contains(expected), "{message}");
@@ -1168,7 +1181,7 @@ fn a_migrated_lite_bank_uses_the_same_probe_when_ownership_is_refreshed() {
         .extend(["pseudolife-mcp-bank".into(), "pseudolife-mcp-state".into()]);
     fake.unbindable.insert(8765);
     fake.changes
-        .insert(8765, (Duration::from_secs(64), PortUse::Listener));
+        .insert(8765, (Duration::from_secs(68), PortUse::Listener));
     fake.refresh_time = Duration::from_secs(2);
     assert!(fake.refused().contains(LITE_REFUSED));
 }
