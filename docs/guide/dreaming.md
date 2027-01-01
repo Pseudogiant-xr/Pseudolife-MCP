@@ -1241,8 +1241,11 @@ stall record and reports it:
   dream runs on the primary, and `last_error` ends `fallback does not
   resolve`. With no usable primary, or in `fallback` mode, it is still
   dialled, so the dream fails and holds its batch. A temporary DNS failure,
-  or a fallback reached through a proxy (`http_proxy`, `https_proxy`,
-  `all_proxy`), is never judged. `memory_dream(action="status")` carries
+  or a fallback that the daemon asks through a proxy (`http_proxy`,
+  `https_proxy`, `all_proxy`, unless `no_proxy` excludes it), is never judged.
+  The daemon uses no proxy for a model server on its own computer:
+  `127.0.0.1`, `localhost`, `host.docker.internal` and the stack's own
+  `pseudolife-extractor`. `memory_dream(action="status")` carries
   it as `fallback_warning`, saying what the mode does with it and the fix:
   remove the fallback, or start the extractor it names. The daemon also
   logs it once, the first time a dream skips it.
