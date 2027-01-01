@@ -500,31 +500,28 @@ fn a_folder_of_the_users_is_the_same_byte_for_byte() {
         assert_eq!(code, 0, "{text}");
         assert!(look() == before, "{arguments:?}: {text}");
     }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink("mine", home.path(".pseudolife-mcp")).unwrap();
-        home.install();
-        let before = look();
-        for data in [None, Some(folders[0].as_path())] {
-            let (code, text) = home.run_with(data, None, &["--yes"]);
-            assert_eq!(code, 0, "{text}");
-            assert!(look() == before, "{text}");
-            assert!(home.path(".pseudolife-mcp").is_symlink(), "{text}");
-            // The first run names it; the second finds nothing to do.
-            let said = if data.is_none() {
-                "the folder ~/.pseudolife-mcp, and what it leads to"
-            } else {
-                "is not installed here"
-            };
-            assert!(text.contains(said), "{text}");
-        }
-        // An update that works there is still seen.
-        home.install();
-        let _lock = crate::cli::update::UpdateLock::acquire_in(&folders[0], None).unwrap();
-        let (code, text) = home.run(&["--yes"]);
-        assert_eq!(code, 2, "{text}");
-        assert!(text.contains("is running ("), "{text}");
+    link_folder(&folders[0], &home.path(".pseudolife-mcp"));
+    home.install();
+    let before = look();
+    for data in [None, Some(folders[0].as_path())] {
+        let (code, text) = home.run_with(data, None, &["--yes"]);
+        assert_eq!(code, 0, "{text}");
+        assert!(look() == before, "{text}");
+        assert!(home.path(".pseudolife-mcp").is_symlink(), "{text}");
+        // The first run names it; the second finds nothing to do.
+        let said = if data.is_none() {
+            "the folder ~/.pseudolife-mcp, and what it leads to"
+        } else {
+            "is not installed here"
+        };
+        assert!(text.replace('\\', "/").contains(said), "{text}");
     }
+    // An update that works there is still seen.
+    home.install();
+    let _lock = crate::cli::update::UpdateLock::acquire_in(&folders[0], None).unwrap();
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("is running ("), "{text}");
 }
 
 /// A link to a folder, as the user makes one: on Windows a junction.
@@ -572,6 +569,9 @@ fn nothing_goes_through_a_link_of_the_users() {
         ] {
             home.write(&format!("mine/{name}"), "mine");
         }
+        // So the files of Codex are always a step, also when the link is the
+        // place of our folder there.
+        home.write(".codex/plugins/cache/pseudolife-mcp/a", "ours");
         let path = home.path(link);
         let _ = std::fs::remove_dir_all(&path);
         link_folder(&home.path("mine"), &path);
