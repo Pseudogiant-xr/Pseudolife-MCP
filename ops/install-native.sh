@@ -682,13 +682,16 @@ native_unstage() {  # removes this run's staging directory
 native_exit() {  # the EXIT trap: the staged copy goes, and an exit after the first host change says so
     native_exit_status=$?
     native_unstage
-    # A failure before the first change is a refusal, whatever stopped it.
-    if [ "$native_exit_status" = 1 ] && [ -z "$NATIVE_HOST_CHANGING${NATIVE_MAY_HAVE_CHANGED:-}" ]; then exit 2; fi
+    # A failure before the first change is a refusal, whatever stopped it, and
+    # a refusal after one is a failure.
+    native_changed="$NATIVE_HOST_CHANGING${NATIVE_MAY_HAVE_CHANGED:-}"
+    case "$native_exit_status${native_changed:+:changed}" in 1) exit 2 ;; 2:changed) native_exit_status=1 ;; esac
     if [ "$native_exit_status" != 0 ] && [ -n "$NATIVE_HOST_CHANGING" ] && [ -z "$NATIVE_PART_WAY_SAID${NATIVE_RUN_DONE:-}" ]; then
         native_part="The install stopped part way: what the lines marked ==> above report stays as it is"
         [ -z "$NATIVE_INSTALLED_AT" ] || native_part="$native_part, the native client among it (installed at $NATIVE_INSTALLED_AT)"
         echo "$native_part. Rerun the installer to finish, once the cause this run reports is fixed." >&2
     fi
+    exit "$native_exit_status"
 }
 native_refuse() {  # $1 = cause, $2 = fix
     if [ -n "$NATIVE_HOST_CHANGING" ]; then
@@ -1044,23 +1047,32 @@ native_helper() {  # runs one installer step of this run's verified native clien
     "$NATIVE_STAGED" installer "$@"
 }
 # <<< native client <<<
+# >>> a bank on this computer >>>
+names_this_computer() {  # $1 = a daemon URL
+    printf '%s' "${1#*://}" |
+        grep -Eiq '^(([^]/:@[]*\.)?localhost|127(\.[0-9]{1,3}){3}|\[(0{0,4}:){2,7}0{0,3}1\]|\[::ffff:127(\.[0-9]{1,3}){3}\])([:/]|$)'
+}
+# Whether this run is about a bank on this computer, as far as the flags and
+# the environment say. Claude Code hands on the address that an earlier run
+# wrote into its settings, so that variable alone makes nothing a new install.
+bank_is_here() {
+    [ -z "${CLIENT_ONLY:-}" ] || return 1
+    [ -n "${DAEMON_URL:-}${PSEUDOLIFE_MCP_DAEMON_URL:-}" ] || return 0
+    names_this_computer "${DAEMON_URL:-$PSEUDOLIFE_MCP_DAEMON_URL}"
+}
+# <<< a bank on this computer <<<
 # >>> the user's answers >>>
 # No terminal to ask on, and no choice made: the defaults would decide about
 # many GB of disk and about where the user's notes go. Asked before anything is
 # downloaded. A rerun has its answers in the managed block of ops/.env, and so
 # has an install from before they were recorded there. An address of another
 # computer makes a client-only install; one of this computer does not.
-names_this_computer() {  # $1 = a daemon URL
-    case "$(printf '%s' "${1#*://}" | tr '[:upper:]' '[:lower:]')" in
-        localhost|localhost[:/]*|*.localhost|*.localhost[:/]*|127.*|'[::1]'*|'[::ffff:127.'*) return 0 ;;
-    esac
-    return 1
-}
 questions_for_the_user() {
     local found="" agent
     for agent in claude codex gemini; do
         if command -v "$agent" >/dev/null 2>&1; then found="${found:+$found,}$agent"; fi
     done
+    if [ -d "$HOME/.gemini/config" ] && [ "${TRANSPORT:-shim}" = shim ]; then found="${found:+$found,}antigravity"; fi
     echo "Nothing was changed: there is no terminal to ask on, and no choice on the command line."
     echo "If you are a coding agent, put these questions to the user, then run the installer with the answers."
     echo ""
@@ -1077,18 +1089,16 @@ questions_for_the_user() {
     echo "     --extractor endpoint --extractor-url <url> --model <name>: a model server you name (LM Studio, Ollama, vLLM, a hosted one). The notes go to that server. Needs 9 GB of free disk, and 4 GB of memory for Docker."
     echo "     --extractor endpoint-fallback --extractor-url <url> --model <name>: that server, and the local model when it does not answer. Disk and memory as for sidecar."
     # <<< extractor catalogue: mode question <<<
-    echo "  3. Which apps share the memory? --client <list>: claude, codex, gemini, claude-desktop, antigravity (found here: ${found:-none})."
+    echo "  3. Which apps share the memory? --client <list>: claude, codex, gemini, claude-desktop, antigravity (found here: ${found:-none}), or generic: any other app, for which the installer prints a configuration to paste."
     echo "  4. Only with codex: may Pseudolife's hooks run outside Codex's sandbox, and may Codex handle mail from other agents without asking?"
     echo "     Yes: --codex-hook-trust yes. Later updates then approve the hooks of each release too."
-    echo "     No: --codex-hooks skip --instructions append. Codex gets written instructions instead."
+    echo "     No: --codex-hooks skip --instructions append. Codex then gets written instructions in ~/.codex/AGENTS.md, and so do Claude Code (~/.claude/CLAUDE.md) and Gemini CLI (~/.gemini/GEMINI.md) if you chose them."
     echo ""
-    echo "For example: ops/install.sh --yes --client ${found:-claude} --extractor sidecar"
+    echo "For example: ops/install.sh --yes --client ${found:-generic} --extractor sidecar"
     echo "If the user leaves all of it to the defaults: ops/install.sh --yes (the local model, every app found here, no Codex hooks)."
 }
 if [ -n "$INSTALLER_UNASKED" ]; then
-    asked_url="${DAEMON_URL:-${PSEUDOLIFE_MCP_DAEMON_URL:-}}"
-    if { [ -z "$asked_url" ] || names_this_computer "$asked_url"; } &&
-        ! { [ -f "$env_file" ] && grep -qF -- "$ENV_BEGIN" "$env_file"; }; then
+    if bank_is_here && ! { [ -f "$env_file" ] && grep -qF -- "$ENV_BEGIN" "$env_file"; }; then
         questions_for_the_user
         exit 2
     fi
@@ -1101,7 +1111,7 @@ fi
 # host as it was. A rerun reads its recorded choices through it, so it is
 # staged here; a first install stages it at stage 2, after its flags are
 # checked, so a mistyped flag is refused without a download.
-if [ -z "${CLIENT_ONLY:-}${DAEMON_URL:-}${PSEUDOLIFE_MCP_DAEMON_URL:-}" ] && [ -f "$env_file" ]; then
+if [ -f "$env_file" ] && bank_is_here; then
     native_stage
 fi
 # <<< native client stage <<<
@@ -1115,7 +1125,7 @@ RECORDED_INSTRUCTIONS_GENERIC=""
 restored_extractor=""
 restored_extractor_requested=""
 restored_client=""
-if [ -z "${CLIENT_ONLY:-}${DAEMON_URL:-}${PSEUDOLIFE_MCP_DAEMON_URL:-}" ] && [ -f "$env_file" ]; then
+if [ -f "$env_file" ] && bank_is_here; then
     recorded_choices="$(installer_state choices --env-file "$env_file")" || exit 2
     while IFS='=' read -r choice_key choice_value; do
         case "$choice_key" in
@@ -1341,12 +1351,14 @@ offer_shared_bank_expose() {
     ensure_shim
     if [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
         echo "WARNING: the pseudolife-mcp shim is unavailable (see above), so expose did not run: run pseudolife-mcp expose tailscale once it is installed." >&2
+        OPTIONAL_STEPS_OPEN="${OPTIONAL_STEPS_OPEN:-}Other computers cannot reach this bank yet. Run pseudolife-mcp expose tailscale once the client is installed."$'\n'
         return 0
     fi
     expose_rc=0
     "$SHIM_PATH" expose tailscale || expose_rc=$?
     if [ "$expose_rc" -ne 0 ]; then
         echo "WARNING: pseudolife-mcp expose tailscale exited $expose_rc (see its message above). The install itself is complete: run it again once that is fixed." >&2
+        OPTIONAL_STEPS_OPEN="${OPTIONAL_STEPS_OPEN:-}Other computers cannot reach this bank yet. Fix what pseudolife-mcp expose tailscale reported above and run it again."$'\n'
     fi
 }
 # <<< shared bank notes <<<
@@ -1380,6 +1392,7 @@ offer_maintainer_setup() {
     esac
     if [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
         echo "WARNING: the pseudolife-mcp shim is unavailable (see above), so the passkey setup did not run: run pseudolife-mcp maintainer setup once it is installed." >&2
+        OPTIONAL_STEPS_OPEN="${OPTIONAL_STEPS_OPEN:-}The passkeys are not set up. Run pseudolife-mcp maintainer setup in a terminal once the client is installed."$'\n'
         return 0
     fi
     setup_rc=0
@@ -1390,6 +1403,7 @@ offer_maintainer_setup() {
     fi
     if [ "$setup_rc" -ne 0 ]; then
         echo "WARNING: pseudolife-mcp maintainer setup exited $setup_rc (see its message above). The install itself is complete: run it again once that is fixed." >&2
+        OPTIONAL_STEPS_OPEN="${OPTIONAL_STEPS_OPEN:-}The passkeys are not set up. Fix what pseudolife-mcp maintainer setup reported above and run it again in a terminal."$'\n'
     fi
 }
 # <<< maintainer setup offer <<<
@@ -4605,11 +4619,13 @@ setup_test_login() {
     ensure_shim
     if [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
         echo "WARNING: the native client is unavailable (see above), so the test suite's Postgres login was not set up. Later: pseudolife-mcp test-login create" >&2
+        OPTIONAL_STEPS_OPEN="${OPTIONAL_STEPS_OPEN:-}The test suite's Postgres login was not set up. Run pseudolife-mcp test-login create once the client is installed."$'\n'
         return 0
     fi
     step "Setting up the test suite's Postgres login (it cannot open the bank)..."
     if ! "$SHIM_PATH" test-login create </dev/null; then
         echo "WARNING: the test suite's Postgres login was not set up (see above); the install is unaffected. Re-run later: $SHIM_PATH test-login create" >&2
+        OPTIONAL_STEPS_OPEN="${OPTIONAL_STEPS_OPEN:-}The test suite's Postgres login was not set up. Fix what is reported above and run $SHIM_PATH test-login create."$'\n'
     fi
     return 0
 }
@@ -4649,8 +4665,8 @@ remove_shim_unit() {  # $1 = unit, $2 = the shim family it runs
 shim_autostart_family=""
 EXTRACTOR_AUTOSTART_WARNING=""
 EXTRACTOR_AUTOSTART_NOTE=""
-shim_answers() {  # any HTTP answer, also of a shim whose CLI is signed out
-    curl -sS --noproxy '*' --max-time 3 -o /dev/null "http://127.0.0.1:$SHIM_PORT/health" >/dev/null 2>&1
+shim_answers() {  # any HTTP answer, also of a shim whose CLI is signed out; $1 = -f: only one that can work
+    curl -sS ${1:+"$1"} --noproxy '*' --max-time 3 -o /dev/null "http://127.0.0.1:$SHIM_PORT/health" >/dev/null 2>&1
 }
 if [ -n "${claude_shim_mode:-}" ]; then shim_autostart_family=claude
 elif [ -n "${codex_shim_mode:-}" ]; then shim_autostart_family=codex; fi
@@ -4663,7 +4679,10 @@ if [ -n "$shim_autostart_family" ]; then
             --repo "$repo" --port "$SHIM_PORT" --model "$MODEL"
         EXTRACTOR_AUTOSTART_WARNING="Native shim autostart is unavailable on macOS. Start the shim by hand with ${manual_shim% }, or rerun the installer with --extractor sidecar."
         # Started by hand already, it needs that again only after a restart.
-        if shim_answers; then EXTRACTOR_AUTOSTART_NOTE=1; fi
+        if shim_answers -f; then EXTRACTOR_AUTOSTART_NOTE=1
+        elif shim_answers; then
+            EXTRACTOR_AUTOSTART_WARNING="The model that reads the notes ($EXTRACTOR): its shim runs, but says that it cannot work yet, usually because its app is signed out. The reason: curl http://127.0.0.1:$SHIM_PORT/health"
+        fi
         printf 'WARNING: %s\n' "$EXTRACTOR_AUTOSTART_WARNING" >&2
     elif [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
         echo "WARNING: shim autostart was not registered: the native client is unavailable (see above)" >&2
@@ -5023,7 +5042,7 @@ client_schedule_existing() {
         "$CLIENT_SCHEDULE_WHERE" 2>/dev/null | head -n 1 || true)"
     return 0
 }
-offer_client_update_schedule() {
+client_update_schedule_step() {
     sched_mode="$(printf '%s' "${CLIENT_UPDATE_SCHEDULE:-ask}" | tr '[:upper:]' '[:lower:]')"
     sched_url="${CLIENT_DAEMON_URL%/}"
     case "$sched_mode" in
@@ -5123,6 +5142,11 @@ offer_client_update_schedule() {
     fi
     CLIENT_SCHEDULE_STATE=scheduled
 }
+offer_client_update_schedule() {
+    client_update_schedule_step
+    # Asked for on the command line, it is an open point when it did not happen.
+    case "$sched_mode:$CLIENT_SCHEDULE_STATE" in ask:*|no:*|*:scheduled|*:elsewhere) ;; *) CLIENT_SCHEDULE_STATE=failed ;; esac
+}
 # <<< client update schedule offer <<<
 if [ -n "$CLIENT_ONLY" ]; then offer_client_update_schedule; fi
 print_update_line
@@ -5147,7 +5171,12 @@ codex_hook_completion_reason() {
 client_setup_notes() {
     if [ -n "${HTTP_CREDENTIAL_WARNINGS:-}" ]; then printf '%s\n' "$HTTP_CREDENTIAL_WARNINGS"; fi
     if [ -n "${ANTIGRAVITY_NOTE:-}" ]; then printf 'Google Antigravity: %s\n' "$ANTIGRAVITY_NOTE"; fi
+    case " ${CLIENTS:-} " in *" generic "*) echo "Any other app (generic): it reaches the memory once the configuration printed above is in its settings." ;; esac
     if [ -n "${EXTRACTOR_AUTOSTART_NOTE:-}" ]; then printf 'The extractor shim runs now. After a restart of this computer: %s\n' "$EXTRACTOR_AUTOSTART_WARNING"; fi
+}
+dream_key_given() {  # in the environment or in ops/.env, in each form that Compose reads
+    [ -z "${PSEUDOLIFE_DREAM_API_KEY:-}" ] || return 0
+    grep -Eq "^[[:space:]]*(export[[:space:]]+)?PSEUDOLIFE_DREAM_API_KEY[[:space:]]*[=:][[:space:]]*[\"']?[^\"'#[:space:]]" "$env_file" 2>/dev/null
 }
 client_setup_warnings() {
     local state
@@ -5165,11 +5194,12 @@ client_setup_warnings() {
         case "$EXTRACTOR" in *-fallback) state="the local model does its work" ;; *) state="no notes are turned into facts" ;; esac
         printf "The model that reads the notes (%s): The daemon's container cannot reach it, and until it can, %s. %s\n" "$EXTRACTOR" "$state" "$ENDPOINT_FIX"
     fi
-    if [ -n "${ENDPOINT_WANTS_KEY:-}" ] && [ -z "$(get_env PSEUDOLIFE_DREAM_API_KEY)" ]; then
+    if [ -n "${ENDPOINT_WANTS_KEY:-}" ] && ! dream_key_given; then
         printf "The model that reads the notes (%s): The server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env, outside the installer's managed block, and rerun the installer.\n" "$EXTRACTOR"
     fi
     if [ -n "${EXTRACTOR_AUTOSTART_WARNING:-}" ] && [ -z "${EXTRACTOR_AUTOSTART_NOTE:-}" ]; then printf '%s\n' "$EXTRACTOR_AUTOSTART_WARNING"; fi
-    if [ "${CLIENT_SCHEDULE_STATE:-}" = failed ]; then echo "Automatic client updates were not scheduled. See the scheduling command above."; fi
+    if [ "${CLIENT_SCHEDULE_STATE:-}" = failed ]; then echo "Automatic client updates were not scheduled. See the line about them above."; fi
+    if [ -n "${OPTIONAL_STEPS_OPEN:-}" ]; then printf '%s' "$OPTIONAL_STEPS_OPEN"; fi
     if [ -n "${CONSOLE_SIGNIN_WARNING:-}" ]; then echo "Console sign-in did not finish. Run pseudolife-mcp console once the reported problem is fixed."; fi
 }
 client_completion_reasons() {

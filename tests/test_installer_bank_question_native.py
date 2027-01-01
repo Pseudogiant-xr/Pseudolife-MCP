@@ -643,7 +643,7 @@ def _offer_sh(shell: _Shell, answers: list[str] | None, *, shim_ok: bool = True,
                  "bank_can_ask() { return 0; }\n"
                  "bank_read() { printf 'ASKED: %s\\n' \"$1\"; BANK_REPLY=''\n"
                  "    IFS= read -r BANK_REPLY <&3 || [ -n \"$BANK_REPLY\" ] || return 1; }\n")
-    proc = shell.run(body + "offer_shared_bank_expose\necho CONTINUED\n",
+    proc = shell.run(body + "offer_shared_bank_expose\necho CONTINUED\nprintf 'OPEN=%s\\n' \"${OPTIONAL_STEPS_OPEN:-}\"\n",
                      extra_env={"FAKE_EXPOSE_EXIT": str(expose_exit)})
     return proc, [call for call in shell.logged() if call.startswith("shim|")]
 
@@ -658,6 +658,7 @@ def test_the_expose_offer_defaults_to_no(bash, tmp_path, answer):
     assert "tailnet" in asked
     assert calls == []
     assert "CONTINUED" in proc.stdout
+    assert "OPEN=\n" in proc.stdout.replace("\r\n", "\n")
 
 
 @pytest.mark.parametrize("answer", ["y", "Y", "yes", " yes "])
@@ -694,6 +695,7 @@ def test_a_failed_expose_does_not_fail_the_finished_install(bash, tmp_path):
     assert calls == ["shim|expose tailscale"]
     assert "expose tailscale exited 4" in proc.stderr
     assert "CONTINUED" in proc.stdout
+    assert "OPEN=Other computers cannot reach this bank yet." in proc.stdout
 
 
 @BASH
@@ -703,6 +705,7 @@ def test_expose_without_a_shim_says_how_to_run_it_later(bash, tmp_path):
     assert calls == []
     assert "pseudolife-mcp expose tailscale" in proc.stderr
     assert "CONTINUED" in proc.stdout
+    assert "OPEN=Other computers cannot reach this bank yet." in proc.stdout
 
 
 PS_EXPOSE_SHIM = """function global:fake-shim {{
@@ -727,7 +730,7 @@ def _offer_ps(ps: _PowerShell, answers: list[str] | None, *, shim_ok: bool = Tru
                  "    Write-Host \"ASKED: $Prompt\"\n"
                  "    if ($script:fixtureAnswers.Count -eq 0) { return $null }\n"
                  "    return $script:fixtureAnswers.Dequeue()\n}\n")
-    proc = ps.run(body + "Invoke-SharedBankExposeOffer\nWrite-Output 'CONTINUED'\n",
+    proc = ps.run(body + "Invoke-SharedBankExposeOffer\nWrite-Output 'CONTINUED' \"OPEN=$script:optionalStepsOpen\"\n",
                   extra_env={"FAKE_EXPOSE_EXIT": str(expose_exit)})
     return proc, [call for call in ps.logged() if call.startswith("shim|")]
 
@@ -741,6 +744,7 @@ def test_ps_the_expose_offer_defaults_to_no(tmp_path, answer):
     assert "tailnet" in asked
     assert calls == []
     assert "CONTINUED" in _lines(proc)
+    assert "OPEN=\n" in _output(proc).replace("\r\n", "\n")
 
 
 @pytest.mark.parametrize("answer", ["y", "Y", "yes", " yes "])
@@ -771,6 +775,7 @@ def test_ps_a_failed_expose_does_not_fail_the_finished_install(tmp_path):
     assert calls == ["shim|expose tailscale"]
     assert "expose tailscale exited 4" in _output(proc)
     assert "CONTINUED" in _lines(proc)
+    assert "OPEN=Other computers cannot reach this bank yet." in _output(proc)
 
 
 def test_ps_expose_without_a_shim_says_how_to_run_it_later(tmp_path):
@@ -779,6 +784,7 @@ def test_ps_expose_without_a_shim_says_how_to_run_it_later(tmp_path):
     assert calls == []
     assert "pseudolife-mcp expose tailscale" in _output(proc)
     assert "CONTINUED" in _lines(proc)
+    assert "OPEN=Other computers cannot reach this bank yet." in _output(proc)
 
 
 # -- option 2: a pairing code in place of the token ----------------------------------

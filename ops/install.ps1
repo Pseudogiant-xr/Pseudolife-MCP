@@ -113,5 +113,7 @@ try {
 }
 # A failure before the first change is a refusal, whatever stopped it.
 if ($failedStatus -eq 1 -and $global:pseudolifeInstallerRefused) { $failedStatus = 2 }
+# A refusal after one is a failure.
+elseif ($failedStatus -eq 2 -and -not $global:pseudolifeInstallerRefused) { $failedStatus = 1 }
 exit $failedStatus
 # <<< client engine <<<

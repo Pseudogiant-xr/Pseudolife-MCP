@@ -2085,10 +2085,16 @@ def test_an_empty_antigravity_config_holds_no_settings(tmp_path, monkeypatch):
             config.write_text(json.dumps(data), encoding="utf-8")
             custom = config.read_bytes()
             output = install()
-            assert "The installer cannot check this for you:" in output and "Connected to the memory" not in output
-            assert "Nothing to do if Antigravity reaches your bank. Otherwise remove the pseudolife-memory entry" in output
+            assert "This needs you:" in output and "Connected to the memory" not in output
+            assert "It names another bank, so Antigravity does not reach this one. Remove the pseudolife-memory entry" in output
             assert "then rerun" not in output, output
             assert config.read_bytes() == custom
+            # Without a readable address nobody can say where it leads.
+            data["mcpServers"][name]["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] = "${BANK}"
+            config.write_text(json.dumps(data), encoding="utf-8")
+            output = install()
+            assert "The installer cannot check this for you:" in output and "This needs you:" not in output
+            assert "Nothing to do if Antigravity reaches your bank. Otherwise remove the pseudolife-memory entry" in output
             # As printed: without the entry, the installer again.
             del data["mcpServers"][name]
             config.write_text(json.dumps(data), encoding="utf-8")

@@ -712,9 +712,12 @@ fn managed_local(base: &Path, value: &Value, config: &Path, url: &str) -> Option
 /// Antigravity's entry is not ours to change, and may well work as it is.
 const CUSTOM_ENTRY: &str = "Custom entry preserved. Nothing to do if Antigravity reaches your bank. Otherwise remove the pseudolife-memory entry from ~/.gemini/config/mcp_config.json and run the installer again";
 
+/// The entry names a bank, and not this one: Antigravity does not reach it.
+const OTHER_BANK: &str = "Custom entry preserved. It names another bank, so Antigravity does not reach this one. Remove the pseudolife-memory entry from ~/.gemini/config/mcp_config.json and run the installer again";
+
 /// What the installers print when the step stops.
 fn antigravity_recovery(why: String) -> String {
-    if why.starts_with(CUSTOM_ENTRY) {
+    if why.starts_with(CUSTOM_ENTRY) || why.starts_with(OTHER_BANK) {
         return why;
     }
     format!(
@@ -757,13 +760,18 @@ fn antigravity(options: &Options) -> Result<Value, String> {
         .entry(SERVER)
         .or_insert_with(|| json!({"command": launcher, "args": [], "env": guide}));
     let supplied = options.get("token-file");
+    let elsewhere = entry["env"][DAEMON_URL_KEY]
+        .as_str()
+        .and_then(|named| Address::parse(named).ok())
+        .is_some_and(|named| Address::parse(&url).is_ok_and(|wanted| named != wanted));
+    let kept = if elsewhere { OTHER_BANK } else { CUSTOM_ENTRY };
     let custom = &match supplied {
         // A pairing code is spent by now, and this file exists.
         Some(file) if !file.is_empty() => format!(
-            "{CUSTOM_ENTRY}, with --token-file {} (PowerShell: -TokenFile) in place of a pairing code or --read-token.",
+            "{kept}, with --token-file {} (PowerShell: -TokenFile) in place of a pairing code or --read-token.",
             crate::cli::update::seams::quote(file)
         ),
-        _ => format!("{CUSTOM_ENTRY}."),
+        _ => format!("{kept}."),
     };
     let custom = custom.as_str();
     let command = entry["command"].as_str().ok_or(custom)?;

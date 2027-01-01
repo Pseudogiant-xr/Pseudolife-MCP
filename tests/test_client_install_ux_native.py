@@ -261,12 +261,13 @@ def _finished(tmp_path, shell, bash_state, ps_state):
     if shell == "powershell":
         return _PowerShell(tmp_path).run(
             "$clients = @(); $hookState = @{}; $instrState = @{}; $Extractor = ''; $CodexHooks = 'auto'\n"
-            "function Get-EnvValue($name) { $env:FIXTURE_KEY }\n"
+            f"$envFile = '{_q(tmp_path / 'fixture.env')}'\n"
             + "\n".join(_marker_block(_read("ops/install-native.ps1"), "client registration state")) + "\n" + ps_state + "\n"
             + "\n".join(_marker_block(_read("ops/install-native.ps1"), "client setup result")) + "\n")
     source = _read("ops/install-native.sh")
-    return _Shell(shell, tmp_path).run(
-        "get_env() { printf '%s\\n' \"${FIXTURE_KEY:-}\"; }\nCLIENTS='' EXTRACTOR='' CODEX_HOOKS=auto\n"
+    runner = _Shell(shell, tmp_path)
+    return runner.run(
+        f"env_file='{runner.path(tmp_path / 'fixture.env')}'\nCLIENTS='' EXTRACTOR='' CODEX_HOOKS=auto\n"
         + bash_state + "\n" + "\n".join(_marker_block(source, "client registration state")) + "\n"
         + "\n".join(_marker_block(source, "client setup result")) + "\n", strict="set -euo pipefail")
 
@@ -285,11 +286,23 @@ def test_a_model_that_the_daemon_cannot_reach_is_open_at_the_end(tmp_path, shell
 
 
 @pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
-@pytest.mark.parametrize("key", ["", "set"], ids=["no-key", "key-is-set"])
-def test_a_model_server_that_wants_a_key_is_open_until_it_has_one(tmp_path, shell, key):
-    proc = _finished(tmp_path, shell, f"EXTRACTOR=endpoint ENDPOINT_WANTS_KEY=1 ENDPOINT_CONTAINER=reachable FIXTURE_KEY='{key}'",
-                     f"$Extractor = 'endpoint'; $script:endpointWantsKey = $true; $env:FIXTURE_KEY = '{key}'")
-    if key:
+@pytest.mark.parametrize("line,exported,given", [
+    (None, "", False), ("#PSEUDOLIFE_DREAM_API_KEY=fixture-value", "", False), ("PSEUDOLIFE_DREAM_API_KEY=", "", False),
+    ("PSEUDOLIFE_DREAM_API_KEY=''", "", False), ("PSEUDOLIFE_DREAM_API_KEY= # later", "", False),
+    ("PSEUDOLIFE_DREAM_FALLBACK_API_KEY=fixture-value", "", False),
+    ("PSEUDOLIFE_DREAM_API_KEY=fixture-value", "", True), (None, "fixture-value", True),
+    # Each form that Compose reads as well.
+    ("PSEUDOLIFE_DREAM_API_KEY = fixture-value", "", True), ("export PSEUDOLIFE_DREAM_API_KEY='fixture-value'", "", True),
+    ('  PSEUDOLIFE_DREAM_API_KEY: "fixture-value"', "", True)])
+def test_a_model_server_that_wants_a_key_is_open_until_it_has_one(tmp_path, shell, line, exported, given):
+    if line is not None:
+        (tmp_path / "fixture.env").write_bytes(f"OTHER=1\r\n{line}\r\n".encode())
+    proc = _finished(tmp_path, shell, "EXTRACTOR=endpoint ENDPOINT_WANTS_KEY=1 ENDPOINT_CONTAINER=reachable\n"
+                     f"export PSEUDOLIFE_DREAM_API_KEY='{exported}'",
+                     "$Extractor = 'endpoint'; $script:endpointWantsKey = $true\n"
+                     f"$env:PSEUDOLIFE_DREAM_API_KEY = '{exported}'")
+    assert "fixture-value" not in proc.stdout + proc.stderr
+    if given:
         assert (proc.returncode, needs_you(proc.stdout)) == (0, []), proc.stdout + proc.stderr
     else:
         [named] = needs_you(proc.stdout)
@@ -317,6 +330,25 @@ def test_an_antigravity_entry_of_the_users_own_is_named_and_not_counted(tmp_path
                      f"$clients = @('antigravity'); $script:antigravityNote = '{note}'")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert needs_you(proc.stdout) == [] and cannot_check(proc.stdout) == [f"Google Antigravity: {note}"]
+    assert "Connected to the memory" not in proc.stdout
+
+
+@pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
+def test_a_step_that_was_asked_for_and_failed_is_open_at_the_end(tmp_path, shell):
+    proc = _finished(tmp_path, shell, "OPTIONAL_STEPS_OPEN=$'Fixture one.\\nFixture two.\\n' CLIENT_SCHEDULE_STATE=failed",
+                     "$script:optionalStepsOpen = @('Fixture one.', 'Fixture two.'); $script:clientScheduleState = 'failed'")
+    assert proc.returncode == 5, proc.stdout + proc.stderr
+    assert needs_you(proc.stdout) == [
+        "Automatic client updates were not scheduled. See the line about them above.", "Fixture one.", "Fixture two."]
+
+
+@pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
+def test_a_printed_configuration_is_named_at_the_end(tmp_path, shell):
+    """Nothing is connected until somebody pastes it."""
+    proc = _finished(tmp_path, shell, "CLIENTS=generic", "$clients = @('generic')")
+    assert proc.returncode == 0 and needs_you(proc.stdout) == [], proc.stdout + proc.stderr
+    assert cannot_check(proc.stdout) == [
+        "Any other app (generic): it reaches the memory once the configuration printed above is in its settings."]
     assert "Connected to the memory" not in proc.stdout
 
 
@@ -409,7 +441,7 @@ EXTRACTOR_FAILURE = (
 NAMED_EXTRACTOR_FAILURE = "The model that reads the notes (claude-only): " + EXTRACTOR_FAILURE
 
 
-def _run_extractor_fixture(runner, *, mode="", answer=None, locked=False, macos=False, answers=False):
+def _run_extractor_fixture(runner, *, mode="", answer=None, locked=False, macos=False, answers=False, signed_out=False):
     """Run choice, managed record, stubbed autostart and completion in order."""
     tmp_path = runner.tmp
     env_file = tmp_path / ".env"
@@ -458,7 +490,8 @@ def _run_extractor_fixture(runner, *, mode="", answer=None, locked=False, macos=
         system = "Darwin" if macos else "Linux"
         setup = (
             f"uname() {{ printf '%s\\n' '{system}'; }}\n"
-            f"curl() {{ return {0 if answers else 7}; }}\n"
+            # A shim whose app is signed out answers, with an error status: -f makes that a failure.
+            f"curl() {{ case \" $* \" in *' -f '*) return {0 if answers and not signed_out else 22} ;; esac; return {0 if answers else 7}; }}\n"
             f"env_file='{runner.path(env_file)}' ENV_BEGIN='{BEGIN}' ENV_END='{END}'\n"
             f"EXTRACTOR='{mode}' EXTRACTOR_URL='' DAEMON_URL='' CLIENT='' EXPLICIT_ARGS=''\n"
             f"CLIENTS='' CLIENT_ONLY='' MODEL=haiku SHIM_PORT=0 SHIM_OK=1 SHIM_PATH='{runner.path(launcher)}'\n"
@@ -478,7 +511,7 @@ def _run_extractor_fixture(runner, *, mode="", answer=None, locked=False, macos=
         continued = "echo REMAINING_STEPS_FINISHED\n"
     source = _read(path)
     return runner.run(
-        setup + "\n".join(_marker_block(source, "recorded choices")) + "\n"
+        setup + "\n".join(_marker_block(source, "a bank on this computer") + _marker_block(source, "recorded choices")) + "\n"
         + _stage(path, "3. extractor choice", "# >>> endpoint preflight >>>")
         + "\n".join(_marker_block(source, "managed configuration")) + "\n"
         + "\n".join(_marker_block(source, "client registration state")) + "\n"
@@ -488,7 +521,7 @@ def _run_extractor_fixture(runner, *, mode="", answer=None, locked=False, macos=
 
 
 @pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
-@pytest.mark.parametrize("choice", ["flag", "prompt", "restored", "default", "enter", "macos", "macos-runs",
+@pytest.mark.parametrize("choice", ["flag", "prompt", "restored", "default", "enter", "macos", "macos-runs", "macos-signed-out",
                                    "locked-flag", "locked-restored", "locked-restored-down"])
 def test_extractor_autostart_failure_at_completion(tmp_path, shell, choice):
     if choice.startswith("macos") and shell == "powershell":
@@ -499,11 +532,12 @@ def test_extractor_autostart_failure_at_completion(tmp_path, shell, choice):
         if locked:
             choices["PSEUDOLIFE_INSTALL_EXTRACTOR_REQUESTED"] = "claude-only"
         (tmp_path / ".env").write_text(managed(**choices), encoding="utf-8")
-    mode = "claude-only" if choice in ("flag", "macos", "macos-runs", "locked-flag") else ""
+    mode = "claude-only" if choice in ("flag", "macos", "macos-runs", "macos-signed-out", "locked-flag") else ""
     answer = {"prompt": "1", "enter": ""}.get(choice)
     runner = _PowerShell(tmp_path) if shell == "powershell" else _Shell(shell, tmp_path)
     proc = _run_extractor_fixture(runner, mode=mode, answer=answer, locked=locked, macos=choice.startswith("macos"),
-                                  answers=choice in ("macos-runs", "locked-restored"))
+                                  answers=choice in ("macos-runs", "macos-signed-out", "locked-restored"),
+                                  signed_out=choice == "macos-signed-out")
     output = proc.stdout + proc.stderr
     assert "REMAINING_STEPS_FINISHED" in proc.stdout
     assert proc.returncode == (0 if choice in ("default", "enter", "locked-restored", "macos-runs") else 5), output
@@ -527,6 +561,10 @@ def test_extractor_autostart_failure_at_completion(tmp_path, shell, choice):
         [note] = cannot_check(proc.stdout)
         assert note.startswith("The extractor shim runs now. After a restart of this computer: ")
         assert needs_you(proc.stdout) == []
+    elif choice == "macos-signed-out":
+        assert cannot_check(proc.stdout) == [] and needs_you(proc.stdout) == [
+            "The model that reads the notes (claude-only): its shim runs, but says that it cannot work yet, usually "
+            "because its app is signed out. The reason: curl http://127.0.0.1:8082/health"]
     elif choice == "macos":
         lead = "WARNING: Native shim autostart is unavailable on macOS. Start the shim by hand with "
         tail = ", or rerun the installer with --extractor sidecar."

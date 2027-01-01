@@ -856,7 +856,7 @@ def _rerun_through_stage_4b(shell, env, args, *, native=True):
             # The restored extractor is checked by the real check, which the
             # recorded-choices tests cover; here it is a recorded sidecar.
             + "check_extractor_args() { :; }\n"
-            + _block("recorded choices") + 'echo "REPLAYED:NO_TOKEN=${NO_TOKEN}"\n'
+            + _block("a bank on this computer") + _block("recorded choices") + 'echo "REPLAYED:NO_TOKEN=${NO_TOKEN}"\n'
             + _block("engine flag") + get_env + "\n" + stub + stage
             # The managed block this run writes is what the next run replays.
             + "CLIENT_LIST=codex\nWRITER_ID=codex\nBANK_LOCATION=local\n"

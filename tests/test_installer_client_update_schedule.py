@@ -293,17 +293,20 @@ def test_sh_a_local_daemon_container_is_never_given_the_daemon_job(bash, tmp_pat
     assert _shim_calls(shell) == [] and "[y/N]" not in proc.stdout
     [line] = _lines_with(proc.stdout, "pseudolife-mcp-daemon")
     assert "daemon host's job" in line and _schedule_command() in line
-    assert "STATE=skipped" in proc.stdout
+    # Asked for by the flag, it is an open point at the end of the run.
+    assert f"STATE={'failed' if mode == 'yes' else 'skipped'}" in proc.stdout
 
 
 @BASH
-def test_sh_git_bash_points_at_install_ps1(bash, tmp_path):
+@pytest.mark.parametrize("mode,state", [("ask", ""), ("yes", "failed"), ("06:15", "failed")])
+def test_sh_git_bash_points_at_install_ps1(bash, tmp_path, mode, state):
     shell = _Shell(bash, tmp_path)
-    proc = _sh(shell, platform="MINGW64_NT-10.0-26300")
+    proc = _sh(shell, platform="MINGW64_NT-10.0-26300", mode=mode)
     assert proc.returncode == 0, proc.stderr
     assert _shim_calls(shell) == [] and "[y/N]" not in proc.stdout
     [line] = _lines_with(proc.stdout, "Git Bash")
-    assert "install.ps1" in line and _schedule_command() in line
+    assert "install.ps1" in line and _schedule_command("06:15" if mode == "06:15" else DEFAULT) in line
+    assert f"STATE={state}\n" in proc.stdout
 
 
 @BASH
@@ -346,6 +349,7 @@ def test_sh_macos_says_why_when_the_flag_asked(bash, tmp_path):
     assert _shim_calls(shell) == []
     [line] = _lines_with(proc.stdout + proc.stderr, "--client-update-schedule")
     assert "update --clients-only" in line
+    assert "STATE=failed" in proc.stdout
 
 
 @BASH
@@ -356,6 +360,7 @@ def test_sh_no_systemd_user_manager_skips_with_the_command(bash, tmp_path):
     assert _shim_calls(shell) == [] and "[y/N]" not in proc.stdout
     [line] = _lines_with(proc.stdout + proc.stderr, "no systemd user manager")
     assert _schedule_command() in line
+    assert "STATE=failed" in proc.stdout
 
 
 @BASH
@@ -550,7 +555,8 @@ def test_ps_a_local_daemon_container_is_never_given_the_daemon_job(tmp_path, mod
     assert _ps_calls(ps) == [] and "[y/N]" not in out
     assert _ps_calls(ps, "docker|") == ["docker|inspect -f {{.Id}} pseudolife-mcp-daemon"]
     [line] = _lines_with(out, "pseudolife-mcp-daemon")
-    assert "daemon host's job" in line and _schedule_command() in line and "STATE=skipped" in out
+    assert "daemon host's job" in line and _schedule_command() in line
+    assert f"STATE={'failed' if mode == 'yes' else 'skipped'}" in out
 
 
 def test_ps_a_job_following_another_daemon_names_the_command_that_moves_it(tmp_path):
@@ -598,6 +604,11 @@ def test_ps_off_windows_it_is_not_offered(tmp_path):
     out = _output(proc)
     assert proc.returncode == 0, out
     assert ps.logged() == [] and "[y/N]" not in out and "update --schedule" not in out
+
+
+def test_ps_off_windows_the_flag_is_an_open_point(tmp_path):
+    proc = _ps(_PowerShell(tmp_path), windows=False, mode="yes")
+    assert proc.returncode == 0 and "STATE=failed" in _output(proc), _output(proc)
 
 
 def _ps_mode(ps: _PowerShell, value: str | None, daemon_url: str):

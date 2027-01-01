@@ -51,7 +51,9 @@ def _asked(out, flag):
                   "The notes go to Anthropic.", "The notes go to OpenAI.", "The notes go to that server."):
         assert words in out, words
     assert "outside Codex's sandbox" in out
-    assert "found here: codex" in out
+    assert "found here: codex,antigravity), or generic: any other app, for which the installer prints a configuration to paste." in out
+    # What --instructions append writes beside Codex's file.
+    assert "~/.claude/CLAUDE.md" in out and "~/.gemini/GEMINI.md" in out
 
 
 HERE = "http://127.0.0.1:8765"  # a bank on this computer, which the run would install
@@ -69,13 +71,14 @@ def test_sh_a_run_without_a_choice_asks_and_changes_nothing(bash, tmp_path, chec
         shutil.copy(ROOT / "ops/.env.example", checkout / "ops/.env")
     for client in ("claude", "gemini"):
         (shell.bin / client).unlink()
+    (shell.home / ".gemini/config").mkdir(parents=True)
     before = _tree(shell.home)
     # No release to download from: the run must not get that far.
     proc = shell.run(f"'{shell.path(checkout / 'ops/install.sh')}' --no-art {arguments} </dev/null\n",
                      extra_env={"PSEUDOLIFE_NATIVE_ARCHIVE_URL": "http://127.0.0.1:9/none", **environment})
     assert proc.returncode == 2, proc.stdout + proc.stderr
     _asked(proc.stdout, lambda name: f"--{name}")
-    assert "ops/install.sh --yes --client codex --extractor sidecar" in proc.stdout
+    assert "ops/install.sh --yes --client codex,antigravity --extractor sidecar" in proc.stdout
     assert "Unattended install" not in proc.stdout
     assert shell.logged() == [] and _tree(shell.home) == before
     assert (checkout / "ops/.env").exists() == settings
@@ -90,6 +93,7 @@ def test_ps_a_run_without_a_choice_asks_and_changes_nothing(tmp_path, checkout, 
     if settings:
         shutil.copy(ROOT / "ops/.env.example", checkout / "ops/.env")
     names = {"codex-hook-trust": "CodexHookTrust", "codex-hooks": "CodexHooks", "client-only": "ClientOnly"}
+    (ps.home / ".gemini/config").mkdir(parents=True)
     ps.run("'what PowerShell itself keeps in a home folder'\n")
     before = _tree(ps.home)
     proc = ps.run("function global:codex { }\n"
@@ -110,11 +114,13 @@ GOES_ON = [
     pytest.param("DAEMON_URL=https://bank.example.com", {}, id="daemon-url"),
     pytest.param("", {"PSEUDOLIFE_MCP_DAEMON_URL": "https://bank.example.com"}, id="daemon-url-set"),
     pytest.param("DAEMON_URL=http://localhost.example.com:8765", {}, id="a-name-like-this-computer"),
+    pytest.param("DAEMON_URL=http://127.0.0.1.example.com:8765", {}, id="a-name-like-its-address"),
     pytest.param("DAEMON_URL='http://[2001:db8::1]:8765'", {}, id="daemon-url-ipv6"),
     pytest.param("printf '%s\\n' \"$ENV_BEGIN\" >\"$env_file\"", {}, id="rerun"),
     pytest.param("printf '%s\\r\\n' \"$ENV_BEGIN\" >\"$env_file\"", {}, id="rerun-with-windows-line-ends"),
 ]
-STOPS = ["http://LOCALHOST:8765", "https://localhost/", "http://127.0.0.1", "http://[::1]:8765", "http://bank.localhost:8765"]
+STOPS = ["http://LOCALHOST:8765", "https://localhost/", "http://127.0.0.1", "http://[::1]:8765", "http://bank.localhost:8765",
+         "http://[0:0:0:0:0:0:0:1]:8765", "http://[::ffff:127.0.0.1]:8765"]
 
 
 @BASH
@@ -123,7 +129,7 @@ def test_sh_an_address_of_this_computer_is_no_client_only_install(bash, tmp_path
     shell = _Shell(bash, tmp_path)
     proc = shell.run(f"YES='' EXTRACTOR='' CLIENT_ONLY='' DAEMON_URL='{url}' ENV_BEGIN='{MANAGED}'\n"
                      f"env_file='{shell.path(tmp_path / 'none.env')}'\n"
-                     + _block("unattended mode") + "\n" + _block("the user's answers") + "\necho WENT_ON\n",
+                     + _block("unattended mode") + "\n" + _block("a bank on this computer") + _block("the user's answers") + "\necho WENT_ON\n",
                      strict="set -euo pipefail")
     assert proc.returncode == 2 and "  1. Where" in proc.stdout, proc.stdout + proc.stderr
 
@@ -133,7 +139,7 @@ def test_ps_an_address_of_this_computer_is_no_client_only_install(tmp_path, url)
     proc = _PowerShell(tmp_path).run(
         f"$Yes = $false; $Extractor = ''; $ClientOnly = $false; $DaemonUrl = '{url}'\n"
         f"$EnvBegin = '{MANAGED}'; $envFile = '{_q(tmp_path / 'none.env')}'\n"
-        + _ps_block("unattended mode") + "\n" + _ps_block("the user's answers") + "\n'WENT_ON'\n")
+        + _ps_block("unattended mode") + "\n" + _ps_block("a bank on this computer") + _ps_block("the user's answers") + "\n'WENT_ON'\n")
     assert proc.returncode == 2 and "  1. Where" in _output(proc), _output(proc)
 
 
@@ -143,7 +149,7 @@ def test_sh_a_choice_or_a_rerun_goes_through(bash, tmp_path, given, environment)
     shell = _Shell(bash, tmp_path)
     proc = shell.run(f"YES='' EXTRACTOR='' CLIENT_ONLY='' DAEMON_URL='' ENV_BEGIN='{MANAGED}'\n"
                      f"env_file='{shell.path(tmp_path / 'fixture.env')}'\n{given}\n"
-                     + _block("unattended mode") + "\n" + _block("the user's answers") + "\necho WENT_ON\n",
+                     + _block("unattended mode") + "\n" + _block("a bank on this computer") + _block("the user's answers") + "\necho WENT_ON\n",
                      strict="set -euo pipefail", extra_env=environment)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert proc.stdout.count("Unattended install: no prompts;") == 1
@@ -158,6 +164,7 @@ def test_sh_a_choice_or_a_rerun_goes_through(bash, tmp_path, given, environment)
     pytest.param("$DaemonUrl = 'https://bank.example.com'", {}, id="daemon-url"),
     pytest.param("", {"PSEUDOLIFE_MCP_DAEMON_URL": "https://bank.example.com"}, id="daemon-url-set"),
     pytest.param("$DaemonUrl = 'http://localhost.example.com:8765'", {}, id="a-name-like-this-computer"),
+    pytest.param("$DaemonUrl = 'http://127.0.0.1.example.com:8765'", {}, id="a-name-like-its-address"),
     pytest.param("$DaemonUrl = 'http://[2001:db8::1]:8765'", {}, id="daemon-url-ipv6"),
     pytest.param("[IO.File]::WriteAllText($envFile, $EnvBegin + \"`n\")", {}, id="rerun"),
     pytest.param("[IO.File]::WriteAllText($envFile, $EnvBegin + \"`r`n\")", {}, id="rerun-with-windows-line-ends"),
@@ -166,7 +173,7 @@ def test_ps_a_choice_or_a_rerun_goes_through(tmp_path, given, environment):
     proc = _PowerShell(tmp_path).run(
         "$Yes = $false; $Extractor = ''; $ClientOnly = $false; $DaemonUrl = ''\n"
         f"$EnvBegin = '{MANAGED}'; $envFile = '{_q(tmp_path / 'fixture.env')}'\n{given}\n"
-        + _ps_block("unattended mode") + "\n" + _ps_block("the user's answers") + "\n'WENT_ON'\n",
+        + _ps_block("unattended mode") + "\n" + _ps_block("a bank on this computer") + _ps_block("the user's answers") + "\n'WENT_ON'\n",
         extra_env=environment)
     assert proc.returncode == 0, _output(proc)
     assert _output(proc).count("Unattended install: no prompts;") == 1
@@ -182,7 +189,8 @@ def test_sh_a_failure_before_the_first_change_is_a_refusal(bash, tmp_path, fails
     proc = _Shell(bash, tmp_path).run(f"NATIVE_HOST_CHANGING='{changing}' NATIVE_MAY_HAVE_CHANGED='{maybe}' NATIVE_PART_WAY_SAID='' NATIVE_INSTALLED_AT=''\n"
                                       f"{trap}\ntrap native_exit EXIT\n{fails}\n", strict="set -euo pipefail")
     plain = {"exit 1": 1, "false": 1, "exit 5": 5, "exit 2": 2, "exit 0": 0}[fails]
-    assert proc.returncode == (2 if plain == 1 and not changing + maybe else plain), proc.stderr
+    # 2 says that nothing was changed, and 1 that something may be.
+    assert proc.returncode == (plain if plain not in (1, 2) else 1 if changing + maybe else 2), proc.stderr
     assert ("stopped part way" in proc.stderr) == bool(changing and plain)
 
 
@@ -191,6 +199,8 @@ def test_sh_a_failure_before_the_first_change_is_a_refusal(bash, tmp_path, fails
     ("$global:pseudolifeInstallerRefused = $true; exit 1", 2),
     ("$global:pseudolifeInstallerRefused = $false; throw 'the cause'", 1),
     ("$global:pseudolifeInstallerRefused = $false; exit 1", 1),
+    ("$global:pseudolifeInstallerRefused = $true; exit 2", 2),
+    ("$global:pseudolifeInstallerRefused = $false; exit 2", 1),
     ("$global:pseudolifeInstallerRefused = $false; exit 5", 5),
     ("$global:pseudolifeInstallerRefused = $true; exit 3", 3),
     ("Write-Host 'the cause'", 0),

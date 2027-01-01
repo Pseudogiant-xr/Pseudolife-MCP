@@ -16,3 +16,7 @@
   have changed. Warnings,
   detected apps and Codex hooks that await approval used to end with 0, and a
   refusal with 1, so a script that checks for 0 or 1 needs a look.
+- An agent's rerun on the bank's computer keeps your recorded choices. Claude
+  Code hands the address that the installer wrote into its settings on to what
+  it runs, and the installer took that for a new choice and went back to the
+  defaults, the local model among them.

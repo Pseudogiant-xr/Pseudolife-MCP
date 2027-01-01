@@ -41,14 +41,17 @@ older than 0.26.0 only after that host's client has moved
 (`update --clients-only`).
 
 **An agent's run asks the user first.** A first install without a terminal
-and without `--yes` or an extractor choice changes nothing, prints the
-questions with a flag for each answer, and exits 2. A rerun, a client-only
-install and a run that names its choices go through. So a new question of
+and without `--yes`, `PSEUDOLIFE_UNATTENDED=1` or an extractor choice changes
+nothing, prints the questions with a flag for each answer, and exits 2. A rerun on the
+bank's computer, a client-only install and a run that names its choices go
+through. `PSEUDOLIFE_MCP_DAEMON_URL` with an address of this computer counts
+as unset there, because Claude Code hands on the one the installer wrote. So a new question of
 weight (disk, privacy, permissions) joins that list in both installers.
 
 **The end of a run is one list on stdout**, and its exit status agrees with
 it: 0 when everything is set up; 5 when it is set up and the list names what
-still needs the user, detected clients and hooks awaiting approval included;
+still needs the user, detected clients, hooks awaiting approval and optional
+steps the user asked for included;
 2 when it refused and changed nothing; 1 when it failed after something may
 have changed. What the user chose not to have is not on the list, and what the
 installer cannot check itself stands above it and does not count. `needs_you` in

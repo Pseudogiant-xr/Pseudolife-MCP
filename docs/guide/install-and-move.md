@@ -156,7 +156,8 @@ ops/install.sh --yes --client claude,codex --extractor claude-only --codex-hook-
 
 `--yes` / `-Yes`, `PSEUDOLIFE_UNATTENDED=1` or `--extractor` / `-Extractor` is a
 choice, and what you leave out then takes its default from the table below. A
-client-only install and a rerun never stop at the questions.
+run with `--client-only` or another computer's address, and a rerun on the
+computer that runs the bank, do not stop at the questions.
 
 **What selects unattended mode.** `--yes` / `-Yes`, `PSEUDOLIFE_UNATTENDED=1`,
 and no terminal on stdin. A pseudo-terminal does not identify an agent: set
@@ -638,9 +639,12 @@ If a part of the setup fails, the native installer completes the rest and
 exits with status 5. Its last lines name each open point and what to do about
 it: an app that could not be connected (named by you or detected), its plugin
 or hooks, Codex hooks that await approval, a model that the daemon cannot
-reach or that wants a key, and an extractor shim that does not start by
-itself. What the installer cannot check, such as the login in a registration
-of your own, stands above that list and does not change the exit status.
+reach or that wants a key, an extractor shim that does not start by itself,
+and a step you asked for besides (`pseudolife-mcp expose tailscale`, the
+passkeys, `--test-login`, `--client-update-schedule`). What the installer
+cannot check, such as the login in a registration of your own or the
+configuration that you paste into another app, stands above that list and does
+not change the exit status.
 
 On reruns, the native installer can check a client without changing its
 registration. It uses read-only helpers to inspect the Pseudolife entry in
