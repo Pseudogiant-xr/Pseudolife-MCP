@@ -381,14 +381,14 @@ const SETTING: &str = "PSEUDOLIFE_KEEP_VOLUMES";
 
 /// What the installer and `update` do: make the container or see that it is
 /// right, unless the user switched it off (`directory` holds that choice).
-/// `here`: this computer runs the bank. `None`: [`SETTING`] is off.
+/// `here`: the installer or a Docker-tier update. `None`: [`SETTING`] is off.
 pub(in crate::cli) fn set_up(here: bool, directory: &Path) -> Option<Done> {
     if std::env::var(SETTING).is_ok_and(|value| value.trim().eq_ignore_ascii_case("off")) {
         return None;
     }
     Some(if !here {
         Done::unchanged(
-            "Bank volumes: this computer does not run the bank, so there are none to protect here",
+            "Bank volumes: no bank was found in the Docker engine selected for this update",
         )
     } else {
         match real() {
