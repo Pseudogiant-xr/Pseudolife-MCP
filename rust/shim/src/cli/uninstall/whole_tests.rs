@@ -561,6 +561,8 @@ fn a_folder_of_the_users_is_the_same_byte_for_byte() {
 
 /// A link to a folder, as the user makes one: on Windows a junction.
 fn link_folder(to: &Path, link: &Path) {
+    // A junction to a path with slashes leads nowhere.
+    let to = &std::path::absolute(to).unwrap();
     std::fs::create_dir_all(link.parent().unwrap()).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(to, link).unwrap();
@@ -888,7 +890,8 @@ fn stops_it_first(home: &Home, data: Option<&Path>, place: &str) {
         assert_eq!(home.files(), before, "{place}: {text}");
         assert_eq!(code, 2, "{place}: {text}");
         assert!(
-            text.contains(&named) && text.contains("set PSEUDOLIFE_MCP_DATA_DIR to that place"),
+            text.contains(&format!("Move the folder {named} with everything in it"))
+                && text.contains("set PSEUDOLIFE_MCP_DATA_DIR to that place"),
             "{place}: {text}"
         );
     }
@@ -1457,6 +1460,38 @@ fn an_open_session_is_named_without_a_folder_to_delete() {
         !after.contains("delete") && !after.contains(".pseudolife-mcp"),
         "{text}"
     );
+}
+
+/// Something of the user's can be beside the last files, so they are named
+/// one by one and nobody is told to delete the folder.
+#[cfg(unix)]
+#[test]
+fn the_last_files_that_stay_are_named_one_by_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    home.install();
+    let root = home.layout().root;
+    let left = root.join(".removing-0123456789abcdef0123456789abcdef");
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(left.join("x"), "").unwrap();
+    std::fs::create_dir(root.join("mine")).unwrap();
+    std::fs::write(root.join("mine/b.dump"), "a bank").unwrap();
+    let writable =
+        |mode| std::fs::set_permissions(&left, std::fs::Permissions::from_mode(mode)).unwrap();
+    writable(0o500);
+    if std::fs::write(left.join("probe"), "").is_ok() {
+        // An administrator writes everywhere.
+        return;
+    }
+    let (code, text) = home.run(&["--yes"]);
+    writable(0o700);
+    assert_eq!(code, 0, "{text}");
+    let named = format!(
+        "delete them yourself, in {}: .removing-0123456789abcdef0123456789abcdef\n",
+        root.display()
+    );
+    assert!(text.ends_with(&named), "{text}");
+    assert!(root.join("mine/b.dump").is_file());
 }
 
 /// Windows replaces a file with two renames; what a run that was stopped
@@ -2059,6 +2094,31 @@ impl Home {
     }
 }
 
+/// The files that the README tells its reader to delete, checked against
+/// those that are there. Backups can be in the same folder, so it never says
+/// to delete that; and a file that it forgets could hold the password.
+#[cfg(unix)]
+fn files_to_delete(home: &Home) -> Vec<String> {
+    let folder = home.path(".pseudolife-mcp/kept-bank");
+    let read_me = std::fs::read_to_string(folder.join("README.txt")).unwrap();
+    assert!(!read_me.contains("delete this folder"), "{read_me}");
+    let (_, list) = read_me.split_once("delete these files").unwrap();
+    let list = list.split("\n\n").nth(1).unwrap();
+    let mut named: Vec<_> = list.lines().map(|line| line.trim().to_owned()).collect();
+    // What a write that was stopped leaves, with the password in it.
+    assert_eq!(
+        named.pop().unwrap(),
+        "each file whose name starts with .agent-state-"
+    );
+    assert!(include_str!("../../board/state.rs").contains("(\".agent-state-{}\""));
+    named.sort();
+    for entry in std::fs::read_dir(&folder).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        assert!(named.contains(&name), "{name}: {read_me}");
+    }
+    named
+}
+
 #[cfg(unix)]
 #[test]
 fn the_programs_of_a_bank_go_and_its_memory_stays() {
@@ -2108,17 +2168,18 @@ fn the_programs_of_a_bank_go_and_its_memory_stays() {
     assert_eq!((home.files(), home.things("v")), before);
 }
 
-/// On a bank's computer stops a run at its first step, at its second and so
+/// On a bank's computer stops a run at its step `first`, at the next and so
 /// on, four at a time, and hands each home to `check`. Ends at the stop that
 /// a whole run does not reach.
 #[cfg(unix)]
 fn stopped_at_every_step(
+    first: u32,
     arguments: &[&str],
     prepare: impl Fn(&Home) + Sync,
     check: impl Fn(u32, &Home) + Sync,
 ) {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-    let (next, end) = (AtomicU32::new(1), AtomicU32::new(u32::MAX));
+    let (next, end) = (AtomicU32::new(first), AtomicU32::new(u32::MAX));
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
@@ -2151,7 +2212,7 @@ fn a_run_that_stops_on_a_banks_computer_is_finished_by_the_next() {
         #[cfg(target_os = "linux")]
         _home.lingers(true);
     };
-    stopped_at_every_step(&["--yes"], prepare, |stop, home| {
+    stopped_at_every_step(1, &["--yes"], prepare, |stop, home| {
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 0, "stop {stop}: {text}");
         home.keeps_its_memory(&format!("stop {stop}: {text}"));
@@ -2169,7 +2230,10 @@ fn a_run_that_stops_without_a_last_backup_is_finished_by_the_next() {
         home.lingers(true);
         home.write("stand-in/things/no-backup", "");
     };
-    stopped_at_every_step(&["--yes"], prepare, |stop, home| {
+    // The test before this one stops at the steps for the apps, too.
+    let first = 65;
+    stopped_at_every_step(first, &["--yes"], prepare, |stop, home| {
+        assert!(stop > first || home.things("c") == BANK, "start earlier");
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 0, "stop {stop}: {text}");
         assert!(home.things("c").is_empty(), "stop {stop}: {text}");
@@ -2203,6 +2267,12 @@ fn the_installer_opens_a_bank_again_that_an_uninstall_kept() {
     let engine = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
     let kept = ".pseudolife-mcp/kept-bank/engine.json";
     assert_eq!(engine(&home.read(kept)), engine(ENGINE));
+    let mut written: Vec<_> = std::fs::read_dir(home.path(".pseudolife-mcp/kept-bank"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    written.sort();
+    assert_eq!(files_to_delete(&home), written);
     assert_eq!(detected(&home), "rust");
     // The models went, and a server that fetches them at its first start is
     // not ready in the time that the installer gives it.
@@ -2447,6 +2517,7 @@ fn a_bank_that_was_built_here_leaves_no_note_of_a_release() {
     assert_eq!(code, 0, "{text}");
     assert!(home.things("c").is_empty(), "{text}");
     assert!(!home.path(".pseudolife-mcp/kept-bank/engine.json").exists());
+    files_to_delete(&home);
     let read_me = home.read(".pseudolife-mcp/kept-bank/README.txt");
     assert!(
         read_me.contains("  docker compose -p pseudolife-mcp"),

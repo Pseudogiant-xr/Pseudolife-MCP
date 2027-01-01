@@ -63,9 +63,9 @@ pub(super) fn holds_backups(machine: &Machine) -> Option<String> {
     // What a link leads to stays.
     let mut ours = folders.filter(|(within, folder)| link_to(within, folder).is_none());
     let (_, folder) = ours.find(|(_, folder)| in_folder(folder))?;
+    let data = machine.data.display();
     Some(format!(
-        "your backups are kept in {}, which lies in {}, a folder of the program that is to go. Move them to another place first, set PSEUDOLIFE_MCP_DATA_DIR to that place, and run this again",
-        machine.data.display(),
+        "your backups are kept in {data}, which lies in {}, a folder of the program that is to go. Move the folder {data} with everything in it to another place, set PSEUDOLIFE_MCP_DATA_DIR to that place, and run this again",
         folder.display()
     ))
 }
@@ -369,23 +369,28 @@ pub(super) fn finish(machine: &Machine) -> Option<String> {
             remove_empty(data, folder);
         }
     }
-    if entries(&layout.root, |name| aside(name) || lock_file(name)).is_empty() {
+    let left: Vec<_> = entries(&layout.root, |name| aside(name) || lock_file(name))
+        .iter()
+        .filter_map(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+        .collect();
+    if left.is_empty() {
         return None;
     }
-    let shown = layout.root.display();
+    // By their names: something of the user's can be in that folder, too.
+    let shown = format!("in {}: {}", layout.root.display(), left.join(", "));
     if !cfg!(windows) {
         return Some(format!(
-            "Delete the folder {shown} yourself; it could not be removed."
+            "These could not be removed, so delete them yourself, {shown}"
         ));
     }
     #[cfg(windows)]
     if later::start(layout).is_ok() {
         return Some(format!(
-            "Windows removes the last files, in {shown}, a moment after this command ends. An app that still runs Pseudolife keeps its files there: close it, then delete that folder."
+            "Windows removes the last files a moment after this command ends. An app that still runs Pseudolife keeps its files: close it, then delete what is left of these {shown}"
         ));
     }
     Some(format!(
-        "Windows keeps the files of a program that still runs. Once your apps are closed, delete the folder {shown}."
+        "Windows keeps the files of a program that still runs. Once your apps are closed, delete these {shown}"
     ))
 }
 

@@ -1093,14 +1093,24 @@ If the command stops in the middle, run it again: it goes on from there. Do
 not set Pseudolife up again while it runs: that is not protected against. If
 the command itself is gone by then, only files without a use are left:
 
-- **Linux and macOS:** delete the folders `bin` and `runtimes` in
-  `~/.local/share/pseudolife-mcp`, and the link `~/.local/bin/pseudolife-mcp`
-  if it points there (`ls -l` shows it).
-- **Windows:** delete the same two folders in `%LOCALAPPDATA%\pseudolife-mcp`,
-  and remove `%LOCALAPPDATA%\pseudolife-mcp\bin` from your user `PATH`.
+- **Linux and macOS:** they are in `~/.local/share/pseudolife-mcp`. Delete
+  also the link `~/.local/bin/pseudolife-mcp` if it points there (`ls -l`
+  shows it).
+- **Windows:** they are in `%LOCALAPPDATA%\pseudolife-mcp`. Remove also
+  `%LOCALAPPDATA%\pseudolife-mcp\bin` from your user `PATH`.
 
-Leave anything else in that folder: on a machine that once ran the retired
-lite tier it is that bank.
+In that folder, delete only these:
+
+- in `runtimes`: each folder whose name is a number of six digits
+  (`000012`), also with `.removing-` and more behind it; each folder whose
+  name starts with `.removing-`; `.native-update.lock`; and each file like
+  `.in-use-000012.lock`;
+- in `bin`: `pseudolife-mcp` (on Windows `pseudolife-mcp.exe`), and each file
+  with that name and `.json` or `.old-native-` behind it, or whose name
+  starts with `.native-launcher-` or `.python-launcher-record.old-native-`.
+
+Leave anything else, there and beside those two folders: it can be a folder
+for backups that you chose, or the bank of the retired lite tier.
 
 It handles one Claude Code profile and one Codex home: the default ones, or
 those that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name when you run it. It
@@ -1146,8 +1156,9 @@ volume prune -a` from deleting your memory.
 
 If `PSEUDOLIFE_MCP_DATA_DIR` names a place in one of the program's own
 folders (`bin`, `runtimes`, `compose` or `extractor-settings`), the command
-changes nothing and names both. Move your backups to another place, set the
-variable to it, and run the command again.
+changes nothing and names both. Move the folder that the variable names, with
+everything in it, to another place, set the variable to that place, and run
+the command again.
 
 If the bank could not be opened again safely afterwards, for example
 because it still runs the retired Python server or its PostgreSQL has
@@ -1209,11 +1220,16 @@ in `pseudolife/hooks` (on Windows `pseudolife\\hooks`), and the folder
 ### Delete the memory
 
 Only when you are sure. `~/.pseudolife-mcp/kept-bank/README.txt` holds the
-command with the names of your two volumes. After it, delete the folders
-`~/.pseudolife-mcp/kept-bank` and, if you want no copy at all, `backups`,
-`moves` and `documents` beside it. Backups in other places hold the memory,
-too: `data/backups` in a checkout, the folder named in
-`PSEUDOLIFE_BACKUP_MIRROR`, and any folder that you gave a backup yourself.
+command with the names of your two volumes, and the files to delete in
+`~/.pseudolife-mcp/kept-bank` after it: `ops.env` (the password),
+`bank.json`, `engine.json`, `README.txt`, and each one whose name starts with
+`.agent-state-` (`ls -A` lists those, too; in PowerShell `dir -Force`). Look
+at anything else in there before you delete it.
+
+If you want no copy at all, delete `backups`, `moves` and `documents` beside
+that folder, too. Backups in other places hold the memory as well:
+`data/backups` in a checkout, the folder named in `PSEUDOLIFE_BACKUP_MIRROR`,
+and any folder that you gave a backup yourself.
 If `ops/migrate-pg18.ps1` once moved the bank to PostgreSQL 18, the volume
 with the bank as it was then is still there; `docker volume ls` lists it.
 

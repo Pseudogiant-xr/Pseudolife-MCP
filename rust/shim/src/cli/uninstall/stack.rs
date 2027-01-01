@@ -873,17 +873,25 @@ fn read_me(machine: &Machine, record: &Record) -> Result<String, String> {
             run_it(&ops.join(INSTALLER))
         )
     };
+    let all = if cfg!(windows) { "dir -Force" } else { "ls -A" };
     Ok(format!(
         "Your Pseudolife memory is still on this computer, in Docker volumes:\n\n{}{}\n{version}\
          The file ops.env in this folder holds the password of the bank. Only you\n\
          can read it. Keep it for as long as you keep the memory.\n{checked}\n\
          TO USE THE MEMORY AGAIN\n\n{}{cloned}\
          TO DELETE THE MEMORY FOR GOOD\n\n{first}  docker volume rm {}\n\n\
-         Then delete this folder. Backups are files of their own, in\n{}.\n\n{prune}",
+         Then delete these files in this folder, as far as they are there:\n\n\
+         \x20 {}\n\
+         \x20 each file whose name starts with .agent-state-\n\n\
+         ops.env holds the password. A run that was stopped can leave a copy of it in\n\
+         a file of the last kind; \"{all}\" lists those, too. Anything else in\n\
+         this folder is not from this command: look at it before you delete it.\n\
+         Backups are files of their own, in\n{}.\n\n{prune}",
         volume(&record.bank, "the memories"),
         volume(&record.state, "the settings of the memory server"),
         way_back(machine, record),
         names.join(" "),
+        kept_bank::FILES.join("\n  "),
         machine.data.join("backups").display(),
     ))
 }

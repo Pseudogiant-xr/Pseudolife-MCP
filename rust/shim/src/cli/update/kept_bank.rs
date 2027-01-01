@@ -11,6 +11,9 @@ pub(in crate::cli) const READ_ME: &str = "README.txt";
 /// A copy of the accepted engine selection: which release the bank last ran.
 pub(in crate::cli) const ENGINE: &str = "engine.json";
 
+/// Every file that an uninstall writes there.
+pub(in crate::cli) const FILES: [&str; 4] = [PASSWORD, RECORD, READ_ME, ENGINE];
+
 pub(in crate::cli) fn folder(own: &Path) -> PathBuf {
     own.join("kept-bank")
 }
@@ -61,7 +64,7 @@ fn forget(kept: &Path, runs_on: impl Fn(&str) -> bool) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return,
     }
-    for name in [PASSWORD, RECORD, READ_ME, ENGINE] {
+    for name in FILES {
         let _ = std::fs::remove_file(kept.join(name));
     }
     let _ = std::fs::remove_dir(kept);
