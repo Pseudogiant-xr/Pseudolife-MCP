@@ -1193,8 +1193,9 @@ that you really used).
 present, but not for Claude Code while its plugin is switched on for all
 projects: the plugin then gives each session a short version. With
 [`memory_policy.variant: none`](configuration.md#startup-memory-policy-memory_policy)
-it gives none. To add the block by hand, first
-check that the file has no such block, then, from a checkout:
+it gives none, and with `full_separate_hook` the full text, which then needs
+no block. To add the block by hand, first check that the file has no such
+block, then, from a checkout:
 
 ```bash
 cat examples/CLAUDE.memory.md >> ~/.claude/CLAUDE.md

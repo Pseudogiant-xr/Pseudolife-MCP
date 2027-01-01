@@ -1780,7 +1780,7 @@ function Invoke-ClientOnlyPreflight {
         $emptyTokenFile = $tokenItem -and $tokenItem.Length -eq 0 -and
             -not ($tokenItem.Attributes -band [IO.FileAttributes]::ReparsePoint)
         if (-not $tokenItem -or $tokenItem.PSIsContainer -or $emptyTokenFile) {
-            throw "client-only install: the token file is missing or empty: $($script:TokenFile). Pair this machine instead: remove it if it is empty, then re-run with -PairingCode <code> from pseudolife-mcp invite <name> on the daemon's host (with --replace for a name that was paired before); or, as the fallback, create it with -ReadToken or write the daemon's token into it owner-only, then re-run"
+            throw "client-only install: the token file is missing or empty: $($script:TokenFile). Pair this machine instead: remove it if it is empty, then re-run with -PairingCode <code> from pseudolife-mcp invite <name> on the daemon's host (with --replace for a name that was paired before; that signs out everything else that uses the name, so give an app its own); or, as the fallback, create it with -ReadToken or write the daemon's token into it owner-only, then re-run"
         }
         Assert-ClientTokenFile
     }
@@ -3192,7 +3192,7 @@ function Invoke-ClientOnlyPair {
     if ($pairExit -ne 0) {
         $pairError = Get-PairReportField $report "error"
         $meaning = switch ($pairExit) {
-            4 { "the daemon did not accept the code, and nothing was kept. Ask for a new code (pseudolife-mcp invite <machine> on the daemon's host, with --replace for a name that was paired before), then re-run" }
+            4 { "the daemon did not accept the code, and nothing was kept. Ask for a new code (pseudolife-mcp invite <machine> on the daemon's host, with --replace for a name that was paired before; that signs out everything else that uses the name, so give an app its own), then re-run" }
             5 { "the outcome is unknown, or the check after it failed. The token file was kept at $($script:TokenFile) and may hold a token the daemon now accepts: re-run with -TokenFile $($script:TokenFile) to use it, or remove it and ask for a new code" }
             default { "see its message above" }
         }

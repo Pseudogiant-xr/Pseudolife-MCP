@@ -576,8 +576,8 @@ const BLOCKS: [(usize, &str); 12] = [
         "1ccb3d4b9f57ce34401df6bbba8c265fc962d64ada8bc2c87155107e38ed9679",
     ),
     (
-        8881,
-        "d446cfd91b5bb21ff08290719148f8d60a9195773659d85c78403858a99f94ab",
+        8925,
+        "102b0fb9ff8b2a6e6429dfd0db47c7e6c4a097c8912feede63d5f190da213765",
     ),
 ];
 

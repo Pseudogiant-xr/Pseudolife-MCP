@@ -1951,7 +1951,7 @@ client_only_preflight() {
     else
         # The client validator can report a link even if the target is empty or missing.
         if [ ! -L "$TOKEN_FILE" ] && { [ ! -f "$TOKEN_FILE" ] || [ ! -s "$TOKEN_FILE" ]; }; then
-            echo "client-only install: the token file is missing or empty: $TOKEN_FILE. Pair this machine instead: remove it if it is empty, then re-run with --pairing-code <code> from pseudolife-mcp invite <name> on the daemon's host (with --replace for a name that was paired before); or, as the fallback, create it with --read-token or write the daemon's token into it owner-only, then re-run" >&2
+            echo "client-only install: the token file is missing or empty: $TOKEN_FILE. Pair this machine instead: remove it if it is empty, then re-run with --pairing-code <code> from pseudolife-mcp invite <name> on the daemon's host (with --replace for a name that was paired before; that signs out everything else that uses the name, so give an app its own); or, as the fallback, create it with --read-token or write the daemon's token into it owner-only, then re-run" >&2
             exit 1
         fi
         check_client_token_file
@@ -3337,7 +3337,7 @@ pair_with_code() {
     if [ "$pair_rc" -ne 0 ]; then
         pair_error=$(printf '%s' "$pair_report" | pair_report_field error) || pair_error=""
         case "$pair_rc" in
-            4) pair_meaning="the daemon did not accept the code, and nothing was kept. Ask for a new code (pseudolife-mcp invite <machine> on the daemon's host, with --replace for a name that was paired before), then re-run" ;;
+            4) pair_meaning="the daemon did not accept the code, and nothing was kept. Ask for a new code (pseudolife-mcp invite <machine> on the daemon's host, with --replace for a name that was paired before; that signs out everything else that uses the name, so give an app its own), then re-run" ;;
             5) pair_meaning="the outcome is unknown, or the check after it failed. The token file was kept at $TOKEN_FILE and may hold a token the daemon now accepts: re-run with --token-file $TOKEN_FILE to use it, or remove it and ask for a new code" ;;
             *) pair_meaning="see its message above" ;;
         esac

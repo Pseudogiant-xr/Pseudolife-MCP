@@ -1,8 +1,9 @@
 <!-- Pseudolife's standing memory instructions, in full. Where Pseudolife's
      hooks run (the Claude Code plugin, or Codex hooks you approved), each
-     session gets a short version of them unless the daemon is set to send
-     none, and this copy is only needed for the full text or for subagents,
-     which read this file and no hooks.
+     session gets a short version of them, or what `memory_policy` on the
+     daemon says instead: the full text, or none. This copy is then only
+     needed for the full text or for subagents, which read this file and no
+     hooks.
      Without hooks it belongs in the file your agent reads at its start:
      CLAUDE.md, AGENTS.md, GEMINI.md or the like. -->
 
