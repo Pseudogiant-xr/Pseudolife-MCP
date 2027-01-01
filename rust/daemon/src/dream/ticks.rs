@@ -120,6 +120,19 @@ pub async fn sweep(
     ready: &Arc<Ready>,
     stop: &tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), String> {
+    let done = steps(svc, ready, stop).await;
+    // The pause of a judge that failed begins here, as the wait for the next
+    // sweep does: a model that hangs cannot use it up in the sweep itself.
+    let failures = &ready.dream_run.judge_failures;
+    failures.sweep_ended(Instant::now());
+    done
+}
+
+async fn steps(
+    svc: &Service,
+    ready: &Arc<Ready>,
+    stop: &tokio::sync::watch::Receiver<bool>,
+) -> Result<(), String> {
     // Asked again here: pruning, or the bank's start, came before this.
     let Some(config) = next_step(svc) else {
         return Ok(());
@@ -150,11 +163,10 @@ pub async fn sweep(
     let Some(asked) = next_step(svc) else {
         return Ok(());
     };
-    let at = Instant::now();
-    let paused = failures.paused("merge", &asked, at);
+    let paused = failures.paused("merge", &asked, Instant::now());
     if !paused.judge() {
         let judged = super::judge::deep_dream_judge(svc, &asked, paused, stop).await;
-        failures.record("merge", &judged, &asked, paused, at);
+        failures.record("merge", &judged, &asked, paused);
         if super::judge::worth_logging(&judged) {
             log_value("deep-dream judge", &Value::Object(judged));
         }
@@ -164,11 +176,10 @@ pub async fn sweep(
     let Some(asked) = next_step(svc) else {
         return Ok(());
     };
-    let at = Instant::now();
-    let paused = failures.paused("link", &asked, at);
+    let paused = failures.paused("link", &asked, Instant::now());
     if !paused.judge() {
         let links = super::queue_judges::deep_dream_judge_links(svc, &asked, paused, stop).await;
-        failures.record("link", &links, &asked, paused, at);
+        failures.record("link", &links, &asked, paused);
         if super::queue_judges::worth_logging(&links) {
             log_value("deep-dream judge_links", &Value::Object(links));
         }
@@ -176,11 +187,10 @@ pub async fn sweep(
     let Some(asked) = next_step(svc) else {
         return Ok(());
     };
-    let at = Instant::now();
-    let paused = failures.paused("junk", &asked, at);
+    let paused = failures.paused("junk", &asked, Instant::now());
     if !paused.judge() {
         let junk = super::queue_judges::deep_dream_judge_junk(svc, &asked, stop).await;
-        failures.record("junk", &junk, &asked, paused, at);
+        failures.record("junk", &junk, &asked, paused);
         if super::queue_judges::worth_logging(&junk) {
             log_value("deep-dream judge_junk", &Value::Object(junk));
         }
@@ -188,11 +198,10 @@ pub async fn sweep(
     let Some(asked) = next_step(svc) else {
         return Ok(());
     };
-    let at = Instant::now();
-    let paused = failures.paused("curation", &asked, at);
+    let paused = failures.paused("curation", &asked, Instant::now());
     if !paused.judge() {
         let curation = super::curation_judge::deep_dream_judge_curation(svc, &asked, stop).await;
-        failures.record("curation", &curation, &asked, paused, at);
+        failures.record("curation", &curation, &asked, paused);
         if super::queue_judges::worth_logging(&curation) {
             log_value("deep-dream judge_curation", &Value::Object(curation));
         }
@@ -200,11 +209,10 @@ pub async fn sweep(
     let Some(asked) = next_step(svc) else {
         return Ok(());
     };
-    let at = Instant::now();
-    let paused = failures.paused("candidate", &asked, at);
+    let paused = failures.paused("candidate", &asked, Instant::now());
     if !paused.judge() {
         let candidates = super::candidates::deep_dream_judge_candidates(svc, &asked, stop).await;
-        failures.record("candidate", &candidates, &asked, paused, at);
+        failures.record("candidate", &candidates, &asked, paused);
         if super::queue_judges::worth_logging(&candidates) {
             log_value("deep-dream judge_candidates", &Value::Object(candidates));
         }

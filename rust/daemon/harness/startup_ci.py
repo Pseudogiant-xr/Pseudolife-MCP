@@ -385,6 +385,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::votes::a_third_judge_set_to_the_first_model_is_never_called",
     "dream::judge::merge_queue_tests::votes::a_failed_later_opinion_is_asked_again_and_holds_nothing_up",
     "dream::judge::merge_queue_tests::votes::a_judge_that_keeps_failing_waits_and_one_answer_ends_the_pause",
+    "dream::judge::merge_queue_tests::votes::a_setting_changed_and_changed_back_ends_a_judges_pause",
     "dream::judge::merge_queue_tests::votes::a_second_opinion_that_keeps_failing_waits_without_the_first",
     "dream::judge::merge_queue_tests::votes::new_evidence_reopens_an_automatic_reject",
     "dream::judge::merge_queue_tests::votes::votes_of_a_replaced_second_model_are_cleared_and_asked_again",

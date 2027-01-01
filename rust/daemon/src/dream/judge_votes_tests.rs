@@ -1575,6 +1575,40 @@ async fn a_judge_that_keeps_failing_waits_and_one_answer_ends_the_pause() {
     .await;
 }
 
+/// Switching dreams off and on again ends the pause, as it does for the
+/// extractor: the settings are then the ones the judge failed under. A save
+/// of something else does not.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_setting_changed_and_changed_back_ends_a_judges_pause() {
+    let script = vec![("first", vec![Reply::Down(500)])];
+    let set = Judges {
+        second: "",
+        ..judges("shadow")
+    };
+    scenario("judge-pause-save", set, script, async |b| {
+        b.propose(&["A"]).await;
+        for _ in 1..=3 {
+            b.sweep(&["first A"]).await;
+        }
+        let save = |b: &Bench, edit: fn(&mut Config)| {
+            let svc = &b.fixture().svc;
+            let mut config = (*svc.runtime_config()).clone();
+            edit(&mut config);
+            svc.publish_config(config);
+        };
+        save(b, |c| c.memory.top_k += 1);
+        b.sweep(&[]).await;
+        b.fails(&["merge 3 Some(20.0)"]);
+        save(b, |c| c.dream.enabled = false);
+        save(b, |c| c.dream.enabled = true);
+        b.fails(&[]);
+        b.sweep(&["first A"]).await;
+        b.fails(&["merge 1 None"]);
+    })
+    .await;
+}
+
 /// A second model that is down pauses alone: the first is asked in every
 /// sweep about what is new.
 #[tokio::test]

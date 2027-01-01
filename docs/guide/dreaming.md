@@ -2022,8 +2022,8 @@ Step C drains. It carries:
   log. The error's full text is only in the daemon log. A second or third
   opinion that fails counts for its judge, and `last_error` says which.
   After three failures in a row the sweeps leave the call that fails out
-  until `retry_at`: for two sweep intervals, then twice as long after each
-  further failure, up to an hour. Every other judge is still asked in each
+  until `retry_at`: for two sweep intervals from the end of the sweep, then
+  twice as long after each further failure, up to an hour. Every other judge is still asked in each
   sweep, and so is the first opinion of a judge whose second or third one
   waits. A sweep that asks without an error clears it, and so does a daemon
   restart. A saved change of an Extractor, Dream or Deep dream setting starts the count again

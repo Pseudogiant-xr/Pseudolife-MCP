@@ -10,7 +10,7 @@
 //!
 //! From then on the sweep leaves out the call that fails, for twice its
 //! interval and then twice as long after each failure, up to an hour
-//! (#2610). A judge's second and third opinion pause on their own: one whose
+//! (#2610). The pause begins when the sweep ends. A judge's second and third opinion pause on their own: one whose
 //! model is down does not stop the first.
 
 use std::collections::BTreeMap;
@@ -72,6 +72,8 @@ impl Paused {
 struct Run {
     failure: Failure,
     retry: Option<Retry>,
+    /// It failed in the sweep that is still going.
+    new: bool,
 }
 
 /// What a judge's call failed with, as far as the status says it. A closed
@@ -164,8 +166,7 @@ impl JudgeFailures {
         )
     }
 
-    /// Take one sweep's `answer` of `judge`, asked at `at` without what was
-    /// `paused`. Any answer without an error ends the run of failures of each
+    /// Take one sweep's `answer` of `judge`, asked without what was `paused`. Any answer without an error ends the run of failures of each
     /// call it did not leave out, one that called no model included: a row
     /// the endpoint could not judge stays unjudged and is asked again, so a
     /// judge with nothing to ask has nothing it fails at, and one that was
@@ -181,7 +182,6 @@ impl JudgeFailures {
         answer: &Map<String, Value>,
         config: &Arc<Config>,
         paused: Paused,
-        at: Instant,
     ) {
         if answer.get("skipped").and_then(Value::as_str) == Some("stopping") {
             return;
@@ -200,7 +200,7 @@ impl JudgeFailures {
         };
         for (i, (run, error)) in runs.iter_mut().zip(errors).enumerate() {
             if let Some(text) = error {
-                *run = Some(Run::after(run.take(), &text, config, at));
+                *run = Some(Run::after(run.take(), &text));
             } else if !(paused.0[i] || failed && i > 0) {
                 *run = None;
             }
@@ -208,6 +208,25 @@ impl JudgeFailures {
         if runs.iter().any(Option::is_some) {
             failures.insert(judge, (config.clone(), runs));
         }
+    }
+
+    /// A sweep ended at `at`: what failed in it, and too often, waits from
+    /// now. First for two intervals: with one the next sweep would ask again.
+    pub(crate) fn sweep_ended(&self, at: Instant) {
+        let mut failures = self.0.lock().expect("judge failures lock");
+        for (config, runs) in failures.values_mut() {
+            for run in runs.iter_mut().flatten() {
+                if std::mem::take(&mut run.new) && run.failure.consecutive >= ALERT_AFTER {
+                    run.retry = Some(Retry::after(run.retry.as_ref(), &config.dream, 2.0, at));
+                }
+            }
+        }
+    }
+
+    /// A changed setting starts the count again, also when it is changed
+    /// back before the next sweep.
+    pub(crate) fn forget(&self) {
+        self.0.lock().expect("judge failures lock").clear();
     }
 
     /// The judges that fail under `config`, the running settings, in the
@@ -245,16 +264,12 @@ impl JudgeFailures {
 }
 
 impl Run {
-    /// One more failure after `last`, of a call made at `at`. From
-    /// [`ALERT_AFTER`] on it is paused, first for two intervals: with one the
-    /// next sweep would ask again.
-    fn after(last: Option<Self>, error: &str, config: &Config, at: Instant) -> Self {
+    /// One more failure after `last`.
+    fn after(last: Option<Self>, error: &str) -> Self {
         let cause = Cause::of(error);
-        let consecutive = last.as_ref().map_or(0, |r| r.failure.consecutive) + 1;
-        let last = last.and_then(|r| r.retry);
         Self {
             failure: Failure {
-                consecutive,
+                consecutive: last.as_ref().map_or(0, |r| r.failure.consecutive) + 1,
                 last_error: cause.words(),
                 last_error_at: crate::episodes::now(),
                 next_step: (cause == Cause::NotOnlyJson)
@@ -262,8 +277,8 @@ impl Run {
                     .flatten(),
                 retry_at: None,
             },
-            retry: (consecutive >= ALERT_AFTER)
-                .then(|| Retry::after(last.as_ref(), &config.dream, 2.0, at)),
+            retry: last.and_then(|r| r.retry),
+            new: true,
         }
     }
 
@@ -342,7 +357,18 @@ mod tests {
     /// One sweep with nothing left out.
     impl JudgeFailures {
         fn take(&self, judge: &'static str, answer: &Map<String, Value>, config: &Arc<Config>) {
-            self.record(judge, answer, config, Paused::default(), Instant::now());
+            self.take_at(judge, answer, config, Instant::now());
+        }
+
+        fn take_at(
+            &self,
+            judge: &'static str,
+            answer: &Map<String, Value>,
+            config: &Arc<Config>,
+            at: Instant,
+        ) {
+            self.record(judge, answer, config, Paused::default());
+            self.sweep_ended(at);
         }
     }
 
@@ -583,7 +609,7 @@ mod tests {
         let out = |at| f.paused("merge", &config, at).judge();
         for n in 1..=3 {
             assert!(!out(at), "sweep {n}");
-            f.record("merge", &failed(), &config, Paused::default(), at);
+            f.take_at("merge", &failed(), &config, at);
             at += asked(1.0);
         }
         at -= asked(1.0);
@@ -593,14 +619,34 @@ mod tests {
             assert!(!f.paused("link", &config, at).judge(), "another judge");
             at += asked(sweeps);
             assert!(!out(at), "{sweeps}: over");
-            f.record("merge", &failed(), &config, Paused::default(), at);
+            f.take_at("merge", &failed(), &config, at);
         }
+        // A sweep that leaves it out does not prolong the pause.
+        f.sweep_ended(at + asked(5.0));
+        assert!(!out(at + asked(6.0)));
         // One answer ends it, and the count begins again.
         f.take("merge", &answer(json!({"judged": 1})), &config);
         assert!(!out(at));
-        f.record("merge", &failed(), &config, Paused::default(), at);
+        f.take_at("merge", &failed(), &config, at);
         assert!(!out(at));
         assert_eq!(f.failing(&config)[0].1.consecutive, 1);
+    }
+
+    /// A model that hangs can keep a sweep busy for longer than the pause: it
+    /// counts from the sweep's end, as the wait for the next sweep does.
+    #[test]
+    fn a_long_sweep_does_not_use_the_pause_up() {
+        let (f, config, asked) = (JudgeFailures::default(), running(), Instant::now());
+        for _ in 1..=3 {
+            f.take_at("merge", &failed(), &config, asked);
+        }
+        f.record("merge", &failed(), &config, Paused::default());
+        let minutes = |n: u64| std::time::Duration::from_secs(60 * n);
+        let ended = asked + minutes(50);
+        f.sweep_ended(ended);
+        let out = |at| f.paused("merge", &config, at).judge();
+        assert!(out(ended + minutes(10)), "the next sweep");
+        assert!(!out(ended + minutes(40)));
     }
 
     #[test]
@@ -630,10 +676,10 @@ mod tests {
         }
         let paused = f.paused("merge", &config, now);
         assert_eq!(paused, Paused([false, true, false]));
-        f.record("merge", &answer(json!({"judged": 5})), &config, paused, now);
+        f.record("merge", &answer(json!({"judged": 5})), &config, paused);
         assert_eq!(f.paused("merge", &config, now), paused);
         // A failure of the judge itself hides what the others did.
-        f.record("merge", &failed(), &config, paused, now);
+        f.record("merge", &failed(), &config, paused);
         let (_, failure) = f.failing(&config).remove(0);
         assert_eq!(
             (failure.consecutive, failure.last_error.as_str()),
