@@ -47,7 +47,12 @@ fn a_lock_left_to_a_child_is_held_until_the_child_ends() {
     original.leave_to_children();
     assert!(matches!(contender.acquire(), Ok(false)));
     drop(inherited);
-    assert!(matches!(contender.acquire(), Ok(true)));
+    // A program that another test is starting has a copy until its exec.
+    let started = std::time::Instant::now();
+    while !matches!(contender.acquire(), Ok(true)) {
+        assert!(started.elapsed() < std::time::Duration::from_secs(15));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     contender.release();
     fs::remove_file(path).unwrap();
 }

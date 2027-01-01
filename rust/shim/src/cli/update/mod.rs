@@ -1412,11 +1412,10 @@ impl Update {
         let args = self.maintainer_command(&exe, &container, false);
         let mut command = std::process::Command::new(&args[0]);
         command.args(&args[1..]);
-        let status = command.status();
-        if status.as_ref().is_ok_and(|status| status.code().is_none()) {
+        if !command.status().is_ok_and(|status| status.success()) {
+            // It may have cut off its own `docker restart`, and its exit
+            // code does not say so.
             seams::set_cut_off(true);
-        }
-        if !status.is_ok_and(|status| status.success()) {
             self.warn("pseudolife-mcp maintainer setup failed; the update itself succeeded");
         }
     }

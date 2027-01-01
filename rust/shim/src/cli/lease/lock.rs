@@ -208,8 +208,11 @@ impl Lock {
         }
     }
     /// Closes this process's copy only, as its death would: a child that
-    /// inherited the open file keeps the lock (Unix).
+    /// inherited the open file keeps the lock. On Windows no child has it,
+    /// so this is [`Lock::release`].
     pub fn leave_to_children(&mut self) {
+        #[cfg(windows)]
+        self.release();
         self.file = None;
     }
 }

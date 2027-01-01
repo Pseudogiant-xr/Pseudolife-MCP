@@ -4,6 +4,8 @@
   background could keep the update lock after `pseudolife-mcp update` had
   ended. Every later update, restore, backup and move, also the daily backup,
   then stopped with "another pseudolife-mcp update, restore, backup or move is
-  running (pid unknown)" until that program ended. An update now frees the lock
-  when it ends. The lock stays held, as before, while a command that was cut off
-  (by its time limit, an interrupt or a kill) is still working.
+  running (pid unknown)" until that program ended. An update that this release
+  or a later one starts now frees the lock when it ends; the update that
+  installs this release is still started by the older client. The lock stays
+  held, as before, while a command that was cut off (by its time limit, an
+  interrupt or a kill) is still working.

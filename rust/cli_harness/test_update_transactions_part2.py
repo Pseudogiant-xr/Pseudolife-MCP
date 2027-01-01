@@ -2161,11 +2161,12 @@ if cfg.get("prompt"):
     record["answer"] = sys.stdin.readline().strip()
 if cfg.get("leaves"):
     # A program that stays, as a detached helper of a real one does: it has
-    # every descriptor that this process inherited.
+    # every descriptor that this process inherited. It ends by itself once
+    # the file `leaves` is there, or after some minutes, and says so beside it.
     import subprocess
-    left = subprocess.Popen(["/bin/sleep", "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, start_new_session=True, close_fds=False)
-    record["left"] = left.pid
+    subprocess.Popen(["/bin/sh", "-c", 'n=0; while [ ! -e "$0" ] && [ $n -lt 2400 ]; do sleep 0.1; n=$((n+1)); done; '
+                      ': > "$0.ended"', cfg["leaves"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True, close_fds=False)
 save()
 if cfg.get("killed"):
     os.kill(os.getpid(), signal.SIGKILL)
@@ -2664,16 +2665,17 @@ def test_a_program_the_target_updater_left_keeps_the_lock_only_after_a_cut(tmp_p
         report = {"mode": "release", "steps": ["fixture step"], "ok": code == 0, "exit_code": code}
         if end == "cut-off":
             report["command_cut_off"] = True
-        _newer_release(env, state_path, code=code, report=report, leaves=True, killed=end == "killed")
-        result = run_arm(repo, env, binary, ["--tag", NEWER, "--daemon-only", "--json"])
-        run, = _child_runs(env)
+        stop = tmp_path / "stop"
+        _newer_release(env, state_path, code=code, report=report, leaves=str(stop), killed=end == "killed")
         try:
-            os.kill(run["left"], 0)
+            result = run_arm(repo, env, binary, ["--tag", NEWER, "--daemon-only", "--json"])
+            assert len(_child_runs(env)) == 1
             assert result.returncode == (128 + signal.SIGKILL if end == "killed" else code), result.stdout
             assert "command_cut_off" not in result.stdout
             assert _update_lock_is_free(env) == free
+            assert not stop.with_name("stop.ended").exists()
         finally:
-            os.kill(run["left"], signal.SIGKILL)
+            stop.touch()
         deadline = time.monotonic() + 15
         while not _update_lock_is_free(env) and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -2727,7 +2729,8 @@ def test_a_killed_updaters_docker_command_keeps_the_lock_until_it_ends(tmp_path,
         docker.write_text("import os, pathlib, sys, time\n"
                           "if 'up' in sys.argv:\n"
                           f" pathlib.Path({str(working)!r}).touch()\n"
-                          f" while not os.path.exists({str(gate)!r}): time.sleep(0.02)\n"
+                          " end = time.monotonic() + 60\n"
+                          f" while not os.path.exists({str(gate)!r}) and time.monotonic() < end: time.sleep(0.02)\n"
                           " sys.exit(0)\n" + docker.read_text())
         started, inherited = {}, None
         if handed:
