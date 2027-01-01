@@ -13128,8 +13128,10 @@ embedding model.
 empty bank** in one transaction. It refuses:
 
 - a non-empty bank;
-- while any other connection holds the database. Stop the daemon first
-  (`docker stop pseudolife-mcp-daemon`); `--force` overrides for
+- while any other connection holds the database. Stop what holds it first.
+  Only if this is the bank of this computer's Docker daemon, that is
+  `docker stop pseudolife-mcp-daemon`, and after the import, also after a
+  failed one, `docker start pseudolife-mcp-daemon`. `--force` overrides for
   connections you know are inert;
 - an export whose format version or embedding dimension it cannot honor.
 

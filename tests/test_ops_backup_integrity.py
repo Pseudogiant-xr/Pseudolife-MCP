@@ -1504,6 +1504,7 @@ def test_a_wipe_holds_rotation_and_deletes_nothing(gate, name):
     # That command only rehearses, and the dump can be of another database
     # in the same folder, so the message promises no restore (#2750).
     said = " ".join(out.split())
+    assert f"{good}' If this backup had" in said, out  # no full stop to copy with the command
     assert "without changing a bank (a rehearsal): ops" in said and "which one this dump is of" in said, out
     assert "To restore" not in said and "-apply" not in said.lower(), out
 

@@ -75,7 +75,7 @@ def _texts() -> dict[str, str]:
 
 
 SCRIPT = re.compile(r"\bops[/\\]([A-Za-z][\w-]*)\.(\*|(?:sh|ps1)(?:\|\.(?:sh|ps1))?)")
-OPTION = re.compile(r"(?<![\w-])(--?[A-Za-z][A-Za-z0-9-]+)")
+OPTION = re.compile(r"(?<![\w-])(--?[A-Za-z][A-Za-z0-9-]*)")
 # Where a command ends inside a sentence or a string.
 COMMAND_END = re.compile(r"[`;|)\"]|\.\s|,\s|\n\s*\n|\bops[/\\]|\bpseudolife-mcp\b")
 
@@ -171,7 +171,7 @@ def client_faults(texts: dict[str, str]) -> list[str]:
                 faults.append(f"{where}: `pseudolife-mcp {match.group(1)}` is no command")
                 continue
             for option in _options(text, match.end()):
-                if f'"{option}' not in literals:
+                if f'"{option}"' not in literals and f'"{option}=' not in literals:
                     faults.append(f"{where}: `pseudolife-mcp {match.group(1)}` takes no {option}")
     return faults
 
@@ -224,5 +224,11 @@ def test_the_checks_see_each_kind_of_fault():
                           "rust/shim/a.rs": '"--out"'})
     assert not client_faults({"x": "run `pseudolife-mcp backup --out <folder>`",
                               "rust/shim/a.rs": '"--out"'})
+    # The beginning of an option, and an option of one letter.
+    assert client_faults({"x": "run `pseudolife-mcp backup --ou x`", "rust/shim/a.rs": '"--out"'})
+    assert client_faults({"x": "run `pseudolife-mcp backup -z`", "rust/shim/a.rs": '"-h"'})
+    assert not client_faults({"x": "run `pseudolife-mcp backup -h`", "rust/shim/a.rs": '"-h"'})
+    assert script_faults({"x": "ops/backup.sh -z"})
+    assert not script_faults({"x": "ops/install.sh -h"})
     assert file_faults({"x": "(evals/digest_sidecar_probe.py)"})
     assert not file_faults({"x": "(evals/claude_shim.py)"})

@@ -264,8 +264,10 @@ if ($drops) {
     # restore.ps1 skips held dumps when no file is named; naming the last
     # good one is still the unambiguous way back. Only the rehearsal is named:
     # no manifest says which database a dump is of, and two can share a folder.
-    $restoreHint = (" To try the last good dump without changing a bank (a rehearsal): ops\restore.ps1 " +
-                    "-BackupFile '$(Join-Path $baseline.Dir $goodDump)'. If this backup had its own -Container, " +
+    # The command has a line of its own, so that no full stop is copied with it.
+    $restoreHint = ("`nTo try the last good dump without changing a bank (a rehearsal):`n" +
+                    "    ops\restore.ps1 -BackupFile '$(Join-Path $baseline.Dir $goodDump)'`n" +
+                    "If this backup had its own -Container, " +
                     "-Db or -User, the rehearsal needs them too. If dumps of several databases share that folder, " +
                     "check first which one this dump is of.")
 } elseif ($blind) {
@@ -283,8 +285,8 @@ if ($drops) {
 } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $manifestOut -Encoding utf8NoBOM
 if ($rotation -eq "held") {
     Write-Warning ("ROW-COUNT GATE: $note. Rotation and mirror pruning are HELD: " +
-        "nothing older is deleted and the new dump is kept.$restoreHint If this " +
-        "is intended, re-run with -AcceptRowDrop; until then every backup holds.")
+        "nothing older is deleted and the new dump is kept. If this " +
+        "is intended, re-run with -AcceptRowDrop; until then every backup holds.$restoreHint")
 } elseif ($rotation -eq "accepted") {
     Write-Warning ("ROW-COUNT GATE: $note. Accepted (-AcceptRowDrop): rotating, " +
         "and this backup is the new baseline.")
