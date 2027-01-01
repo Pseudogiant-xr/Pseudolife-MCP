@@ -684,15 +684,19 @@ fn lite_data_dirs(host: &dyn Host) -> Vec<PathBuf> {
 
 /// `preflight_lite.refusal`: an initialized lite bank the Docker install
 /// would not migrate.
-fn lite_refusal(
+fn check_lite(
     host: &dyn Host,
     containers: &[Value],
     configured: bool,
     recorded_volumes: bool,
-) -> Option<String> {
-    let bank = lite_data_dirs(host)
+    ports: &mut Ports,
+) -> Result<()> {
+    let Some(bank) = lite_data_dirs(host)
         .into_iter()
-        .find(|p| host.is_file(&p.join("embedded_pg/PG_VERSION")))?;
+        .find(|p| host.is_file(&p.join("embedded_pg/PG_VERSION")))
+    else {
+        return Ok(());
+    };
     let own_daemons: Vec<&Value> = containers
         .iter()
         .filter(|c| {
@@ -707,12 +711,12 @@ fn lite_refusal(
     // port check's own refusal.
     if configured
         && (!own_daemons.is_empty() || recorded_volumes)
-        && (own_listener || host.port_use(8765) != PortUse::Listener)
+        && (own_listener || ports.usage(host, 8765)? != PortUse::Listener)
     {
-        return None;
+        return Ok(());
     }
     let bank = bank.display();
-    Some(format!(
+    refuse(format!(
         "An initialized lite bank exists at {bank}. Docker installation would not migrate it. Migrate it first with \"Move a lite bank to Docker\" (docs/guide/configuration.md#move-a-lite-bank-to-docker, https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/configuration.md#move-a-lite-bank-to-docker): stop the lite daemon and clients, back the stopped bank up with the pip release that still opens it (pseudolife-mcp 0.23.x, installed into its own virtualenv as the guide shows, because the native client refuses a lite bank): run that virtualenv's pseudolife-mcp backup --data-dir \"{bank}\" --out <new-backup-dir-outside-lite-data>, verify its Postgres is stopped, move only embedded_pg to a preserved sibling, install Docker, then explicitly restore both artifacts. Keep the lite bank and its backups until the Docker bank is verified. Nothing changed."
     ))
 }
@@ -727,7 +731,12 @@ fn mounted_volumes(container: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-fn check_resources(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<Vec<Value>> {
+fn check_resources(
+    host: &dyn Host,
+    repo: &Path,
+    env_file: &Path,
+    ports: &mut Ports,
+) -> Result<Vec<Value>> {
     let ids_text = host.docker(&["ps", "-a", "--format", "{{.ID}}"], None, None)?;
     let ids: Vec<&str> = ids_text.split_whitespace().collect();
     let containers: Vec<Value> = if ids.is_empty() {
@@ -861,19 +870,42 @@ fn check_resources(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<Vec<
             ));
         }
     }
-    if let Some(message) = lite_refusal(
+    check_lite(
         host,
         &containers,
         host.is_file(env_file),
         managed && volumes.contains(&bank) && volumes.contains(&state),
-    ) {
-        return refuse(message);
-    }
+        ports,
+    )?;
     Ok(containers)
 }
 
+/// One observation per port per round. A Docker refresh can change which
+/// ports we own, but neither it nor the lite check needs a second connect.
+#[derive(Default)]
+struct Ports {
+    deadline: Option<Instant>,
+    observed: BTreeMap<u16, PortUse>,
+}
+
+impl Ports {
+    fn usage(&mut self, host: &dyn Host, port: u16) -> Result<PortUse> {
+        if let Some(&usage) = self.observed.get(&port) {
+            return Ok(usage);
+        }
+        if self.deadline.is_some_and(|end| host.now() >= end) {
+            return refuse(format!(
+                "Timed out before checking port {port}. Rerun in about a minute. Nothing changed."
+            ));
+        }
+        let usage = host.port_use(port);
+        self.observed.insert(port, usage);
+        Ok(usage)
+    }
+}
+
 /// Check both ports even if one needs time. A listener on either wins.
-fn waiting_port(host: &dyn Host, containers: &[Value], deadline: Instant) -> Result<Option<u16>> {
+fn waiting_port(host: &dyn Host, containers: &[Value], ports: &mut Ports) -> Result<Option<u16>> {
     let mut waiting = None;
     for port in [8765u16, 5433] {
         let text = port.to_string();
@@ -883,17 +915,7 @@ fn waiting_port(host: &dyn Host, containers: &[Value], deadline: Instant) -> Res
         if bound_by_us {
             continue;
         }
-        // A refused connect can take seconds on Windows. Check the
-        // deadline between ports as well as between rounds.
-        if host.now() >= deadline {
-            if waiting.is_some() {
-                break;
-            }
-            return refuse(format!(
-                "Timed out before checking port {port}. Rerun in about a minute. Nothing changed."
-            ));
-        }
-        match host.port_use(port) {
+        match ports.usage(host, port)? {
             PortUse::Free => {}
             PortUse::Listener => {
                 return refuse(format!(
@@ -909,9 +931,11 @@ fn waiting_port(host: &dyn Host, containers: &[Value], deadline: Instant) -> Res
 }
 
 pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()> {
-    let mut containers = check_resources(host, repo, env_file)?;
+    let mut ports = Ports::default();
+    let mut containers = check_resources(host, repo, env_file, &mut ports)?;
     let deadline = host.now() + Duration::from_secs(65);
-    let mut waiting = waiting_port(host, &containers, deadline)?;
+    ports.deadline = Some(deadline);
+    let mut waiting = waiting_port(host, &containers, &mut ports)?;
     let Some(first) = waiting else {
         return Ok(());
     };
@@ -928,13 +952,14 @@ pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()>
                 "Port {port} cannot be bound yet, and no service answered on it. Rerun in about a minute. Nothing changed."
             ));
         }
+        ports.observed.clear();
         // The old snapshot is good enough to keep waiting, but never
         // to accept a port or blame a listener. Our stack may have restarted.
-        waiting = match waiting_port(host, &containers, deadline) {
+        waiting = match waiting_port(host, &containers, &mut ports) {
             Ok(Some(pending)) => Some(pending),
             Ok(None) | Err(_) => {
-                containers = check_resources(host, repo, env_file)?;
-                waiting_port(host, &containers, deadline)?
+                containers = check_resources(host, repo, env_file, &mut ports)?;
+                waiting_port(host, &containers, &mut ports)?
             }
         };
     }

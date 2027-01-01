@@ -26,7 +26,8 @@ struct Fake {
     elapsed: Cell<Duration>,
     changes: BTreeMap<u16, (Duration, PortUse)>,
     probe_time: Duration,
-    stack_starts: bool,
+    stack_after_wait: Option<bool>,
+    refresh_time: Duration,
     /// A checked port answered by the real host on another port (the tests
     /// cannot use the real 8765 and 5433).
     real: BTreeMap<u16, u16>,
@@ -54,7 +55,8 @@ impl Fake {
             elapsed: Cell::default(),
             changes: BTreeMap::new(),
             probe_time: Duration::ZERO,
-            stack_starts: false,
+            stack_after_wait: None,
+            refresh_time: Duration::ZERO,
             real: BTreeMap::new(),
             env: BTreeMap::new(),
             calls: RefCell::new(vec![]),
@@ -157,8 +159,13 @@ impl Host for Fake {
         if self.docker_fails {
             return refuse(failure.unwrap_or(DOCKER_UNSAFE));
         }
+        if args.starts_with(&["ps", "-a"]) && !self.elapsed.get().is_zero() {
+            self.elapsed.set(self.elapsed.get() + self.refresh_time);
+        }
         Ok(match args {
-            ["ps", "-a", ..] if self.stack_starts && self.elapsed.get().is_zero() => String::new(),
+            ["ps", "-a", ..] if self.stack_after_wait == Some(self.elapsed.get().is_zero()) => {
+                String::new()
+            }
             ["ps", "-a", ..] => self
                 .containers
                 .iter()
@@ -201,10 +208,8 @@ impl Host for Fake {
         assert!(self.elapsed.get() <= Duration::from_secs(65));
     }
     fn port_use(&self, port: u16) -> PortUse {
-        if !self.probe_time.is_zero() {
-            assert!(self.elapsed.get() < Duration::from_secs(65), "late probe");
-            self.elapsed.set(self.elapsed.get() + self.probe_time);
-        }
+        assert!(self.elapsed.get() < Duration::from_secs(65), "late probe");
+        self.elapsed.set(self.elapsed.get() + self.probe_time);
         if let Some(&(after, usage)) = self.changes.get(&port)
             && self.elapsed.get() >= after
         {
@@ -726,7 +731,7 @@ fn own_udp_publication_does_not_excuse_a_busy_tcp_lite_bank() {
     fake.containers.push(daemon);
     fake.busy.insert(8765);
     assert!(fake.refused().contains(LITE_REFUSED));
-    assert!(lite_refusal(&fake, &fake.containers, true, false).is_some());
+    assert!(check_lite(&fake, &fake.containers, true, false, &mut Ports::default()).is_err());
 }
 
 #[test]
@@ -1108,12 +1113,64 @@ fn a_stack_that_restarts_during_the_wait_can_reclaim_its_port() {
         "{BEGIN_LINE}\n{END_LINE}\nPOSTGRES_PASSWORD=fixture-password\n"
     ));
     fake.containers.push(ours("daemon"));
-    fake.stack_starts = true;
+    fake.stack_after_wait = Some(true);
     fake.unbindable.insert(8765);
     fake.changes
         .insert(8765, (Duration::from_secs(2), PortUse::Listener));
     fake.check().unwrap();
     assert_eq!(fake.elapsed.get(), Duration::from_secs(2));
+}
+
+#[test]
+fn a_slow_ownership_refresh_keeps_the_last_port_result() {
+    for usage in [PortUse::Free, PortUse::Listener] {
+        let mut fake = Fake::new();
+        fake.unbindable.insert(8765);
+        fake.changes.insert(8765, (Duration::from_secs(64), usage));
+        fake.refresh_time = Duration::from_secs(2);
+        if usage == PortUse::Free {
+            fake.check().unwrap();
+        } else {
+            assert!(fake.refused().contains("service listening on 8765"));
+        }
+        assert_eq!(fake.elapsed.get(), Duration::from_secs(66));
+    }
+}
+
+#[test]
+fn a_port_no_longer_published_by_our_stack_needs_its_own_check() {
+    for (delay, expected) in [
+        (0, "service listening on 8765"),
+        (2, "Timed out before checking port 8765"),
+    ] {
+        let mut fake = Fake::new();
+        fake.write_env(&format!(
+            "{BEGIN_LINE}\n{END_LINE}\nPOSTGRES_PASSWORD=fixture-password\n"
+        ));
+        fake.containers.push(ours("daemon"));
+        fake.stack_after_wait = Some(false);
+        fake.busy.insert(8765);
+        fake.unbindable.insert(5433);
+        fake.changes
+            .insert(5433, (Duration::from_secs(64), PortUse::Free));
+        fake.refresh_time = Duration::from_secs(delay);
+        let message = fake.refused();
+        assert!(message.contains(expected), "{message}");
+    }
+}
+
+#[test]
+fn a_migrated_lite_bank_uses_the_same_probe_when_ownership_is_refreshed() {
+    let mut fake = lite_fake();
+    initialized_bank(&first_lite_dir(&fake));
+    fake.write_env(&format!("{BEGIN_LINE}\n{END_LINE}\n"));
+    fake.volumes
+        .extend(["pseudolife-mcp-bank".into(), "pseudolife-mcp-state".into()]);
+    fake.unbindable.insert(8765);
+    fake.changes
+        .insert(8765, (Duration::from_secs(64), PortUse::Listener));
+    fake.refresh_time = Duration::from_secs(2);
+    assert!(fake.refused().contains(LITE_REFUSED));
 }
 
 #[test]
