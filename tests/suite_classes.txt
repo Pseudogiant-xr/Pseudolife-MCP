@@ -90,6 +90,7 @@ live test_installer_env_file.py
 live test_installer_existing_upgrade_native.py
 live test_installer_extractor_modes_native.py
 live test_installer_extractor_modes_ps_native.py
+live test_installer_extractor_service.py
 live test_installer_legacy_hooks.py
 live test_installer_legacy_hooks_native.py
 live test_installer_lite.py

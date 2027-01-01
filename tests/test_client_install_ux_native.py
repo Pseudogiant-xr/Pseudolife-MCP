@@ -496,7 +496,7 @@ def _run_extractor_fixture(runner, *, mode="", answer=None, locked=False, macos=
             registrar_output += "exit 19\n"
         _stub(launcher, registrar_output)
         _stub(runner.bin / "systemctl", "exit 1\n")
-        system = "Darwin" if macos else "Linux"
+        system = "Darwin" if macos else "MINGW64_NT-10.0-26300" if locked else "Linux"
         setup = (
             f"uname() {{ printf '%s\\n' '{system}'; }}\n"
             # A shim whose app is signed out answers, with an error status: -f makes that a failure.
