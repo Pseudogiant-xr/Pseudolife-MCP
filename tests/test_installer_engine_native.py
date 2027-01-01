@@ -682,7 +682,8 @@ def test_the_container_probe_uses_what_the_daemon_image_has(tmp_path, script, en
                          + "container_http_probe http://host.docker.internal:11434/v1\n")
         calls, output = shell.logged(), proc.stdout + proc.stderr
     [probe] = [call for call in calls if call.startswith("docker|exec")]
-    assert (" curl " in probe) == (engine == "rust"), output
+    # The daemon asks a server on this computer without a proxy.
+    assert (" curl --noproxy * " in probe) == (engine == "rust"), output
     assert (" python " in probe) == (engine == "python"), output
 
 

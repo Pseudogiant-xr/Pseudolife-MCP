@@ -993,12 +993,12 @@ def test_mirror_keep_retains_newest_n_by_name(backup):
     res, out_dir, mirror = backup("mirror_keep_2")
     assert res.returncode == 0, res.detail()
     names = _mirror_names(mirror)
-    # The just-created backup (today's stamp) sorts newest; next is the
-    # newest pre-seeded file. The two older pre-seeds are gone.
+    # The just-created backup sorts newest; next is the newest pre-seeded
+    # file. The two older pre-seeds are gone.
     assert len(names) == 2, str(names) + res.detail()
     assert names[0] == "pseudolife_memory-20260712-225543.sql.gz", names
-    assert names[1].startswith("pseudolife_memory-2026"), names
     assert names[1] not in OLD_MIRROR_FILES, names
+    assert [names[1]] == _mirror_names(out_dir), names
 
 
 def test_mirror_keep_env_var_is_honored(backup):
