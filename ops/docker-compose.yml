@@ -261,10 +261,114 @@ services:
   # when none is configured). Internal-only — the daemon reaches it by service
   # name on the compose network; never published to host (no `ports:`).
   pseudolife-extractor:
-    build:
-      context: ..
-      dockerfile: ops/Dockerfile.extractor
-    image: pseudolife-extractor:gemma4-e4b
+    # The model server as its project publishes it, pinned by digest. The model
+    # is not in the image: it is downloaded once, into a volume of its own.
+    image: ghcr.io/ggml-org/llama.cpp:server-b12767@sha256:b24873ae66a4732e0b4b66dd7dc658066ccad6e8c63524278e92eebc767aacbe
+    init: true
+    environment:
+      # Pseudolife's own extractor fine-tune (Gemma 4 E4B, 5.3 GB), pinned by
+      # repository revision and SHA-256. For another model set both in
+      # ops/.env; docs/guide/dreaming.md has a lighter one.
+      PSEUDOLIFE_EXTRACTOR_MODEL_URL: ${PSEUDOLIFE_EXTRACTOR_MODEL_URL:-https://huggingface.co/Pseudogiant-xr/pseudolife-extractor-gemma-4-e4b/resolve/71a25593469b1cbd1aacf1a299df58b3b37c8946/pseudolife-extractor-e4b-v3-Q4_K_M.gguf}
+      PSEUDOLIFE_EXTRACTOR_MODEL_SHA256: ${PSEUDOLIFE_EXTRACTOR_MODEL_SHA256:-3d5930dd81308fadd4f461437d353abacce9c161d9e1dbb70d14c54c1e575980}
+    volumes:
+      - pseudolife_extractor_model:/extractor-model
+    # Gets the model where the volume has none, then starts the server with the
+    # arguments under `command:`. A file at /models/extractor.gguf, mounted or
+    # in the image, is used as it is and nothing is downloaded. The installer
+    # and `update` also run it as `fetch` (download only) and, in the image of
+    # an older release that has the model inside, as `copy`: exit 10 says that
+    # it is another model, 11 that the disk is too small.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        store=/extractor-model
+        own=/models/extractor.gguf
+        url=$$PSEUDOLIFE_EXTRACTOR_MODEL_URL
+        sha=$$PSEUDOLIFE_EXTRACTOR_MODEL_SHA256
+        model=$$store/$$sha.gguf
+        part=$$model.part
+        say() { echo "extractor model: $$*" >&2; }
+        bytes() { stat -c %s "$$1" 2>/dev/null || echo 0; }
+        gb() { echo "$$(($$1 / 100000000))" | sed 's/^.$$/0&/; s/.$$/.&/'; }
+        is_it() { echo "$$sha  $$1" | sha256sum -c --status; }
+        room_for() {
+          free=$$(($$(df -Pk "$$store" | sed -n '2s/^[^ ]*  *[0-9]*  *[0-9]*  *\([0-9]*\) .*/\1/p') * 1024))
+          [ "$$free" -ge "$$(($$1 + 2000000000))" ] && return
+          say "$$(gb "$$(($$1 + 2000000000))") GB of free disk are needed where Docker keeps its volumes, and $$(gb "$$free") GB are free"
+          exit 11
+        }
+        case "$$sha" in *[!0-9a-f]* | "") say "PSEUDOLIFE_EXTRACTOR_MODEL_SHA256 is not a SHA-256 in lower case"; exit 1 ;; esac
+        if [ -d "$$own" ]; then
+          say "$$own is a folder: the file that docker-compose.override.yml mounts there does not exist"
+          exit 1
+        fi
+        if [ "$${1:-}" != copy ] && [ -s "$$own" ] && [ ! -L "$$own" ]; then
+          [ "$${1:-}" != fetch ] || exit 0
+          exec /app/llama-server "$$@"
+        fi
+        exec 9>"$$store/lock"
+        flock 9
+        if [ "$${1:-}" = copy ]; then
+          has=$$(sha256sum "$$own" | cut -d' ' -f1)
+          if [ "$$has" != "$$sha" ]; then echo "$$has"; exit 10; fi
+          [ ! -f "$$model" ] || exit 0
+          # What a copy that was cut short left is not needed.
+          rm -f "$$part"
+          room_for "$$(bytes "$$own")"
+          cp "$$own" "$$part"
+        elif [ ! -f "$$model" ]; then
+          # The address can hold a key, so it is neither shown nor kept. What
+          # curl says can show it, so only its error number is repeated.
+          source=$$(echo "$$url $$sha" | sha256sum)
+          if [ "$${1:-}" != fetch ] && [ "$$(cat "$$store/refused" 2>/dev/null)" = "$$source" ]; then
+            say "the file at PSEUDOLIFE_EXTRACTOR_MODEL_URL does not have the SHA-256 $$sha, so it is not downloaded again. Correct PSEUDOLIFE_EXTRACTOR_MODEL_URL or PSEUDOLIFE_EXTRACTOR_MODEL_SHA256"
+            sleep 60
+            exit 1
+          fi
+          size=$$(curl -gfsIL --retry 3 "$$url" 2>/dev/null | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: *//p' | tail -1)
+          size=$${size:-0}
+          say "downloading $$(gb "$$size") GB, once: it stays in a Docker volume"
+          room_for "$$((size - $$(bytes "$$part")))"
+          curl -gfsL --retry 5 --retry-delay 5 -C - "$$url" -o "$$part" 2>/dev/null &
+          got=0
+          while kill -0 $$! 2>/dev/null; do
+            sleep 1
+            now=$$(bytes "$$part")
+            [ "$$((now - got))" -lt 500000000 ] || { got=$$now; say "$$(gb "$$now") GB of $$(gb "$$size") GB"; }
+          done
+          # A file that was complete already makes curl fail too.
+          failed=0
+          wait $$! || failed=$$?
+          if [ "$$failed" != 0 ] && { [ "$$size" = 0 ] || [ "$$(bytes "$$part")" != "$$size" ]; }; then
+            if [ "$$failed" = 33 ]; then
+              rm -f "$$part"
+              say "this server cannot go on with a download that stopped, so the next start begins it again"
+              exit 1
+            fi
+            say "the download stopped at $$(gb "$$(bytes "$$part")") GB (curl error $$failed), and goes on from there at the next start"
+            exit 1
+          fi
+        fi
+        if [ ! -f "$$model" ]; then
+          if ! is_it "$$part"; then
+            : >"$$part"
+            [ "$${1:-}" != copy ] || { say "the copy is damaged and was thrown away"; exit 1; }
+            echo "$$source" >"$$store/refused"
+            say "the file at PSEUDOLIFE_EXTRACTOR_MODEL_URL does not have the SHA-256 $$sha and was thrown away"
+            exit 1
+          fi
+          sync "$$part"
+          mv "$$part" "$$model"
+          say "ready"
+        fi
+        case "$${1:-}" in copy | fetch) exit 0 ;; esac
+        mkdir -p /models
+        ln -sfn "$$model" "$$own"
+        exec /app/llama-server "$$@" 9>&-
+      - extractor
     container_name: pseudolife-mcp-extractor
     restart: unless-stopped
     logging: *default-logging
@@ -279,10 +383,9 @@ services:
       timeout: 5s
       retries: 5
       start_period: 90s
-    # llama-server args. This REPLACES the image CMD (keep the two lists in
-    # step — ops/Dockerfile.extractor documents each flag; a guard test pins
-    # the match) so the idle-sleep window is tunable via ops/.env without a
-    # rebuild. --sleep-idle-seconds: after that many idle seconds the server
+    # llama-server args (ops/Dockerfile.extractor documents each flag, and a
+    # guard test keeps the two lists in step). The idle-sleep window is tunable
+    # via ops/.env. --sleep-idle-seconds: after that many idle seconds the server
     # unloads the model and frees its ~7 GB — the sidecar is typically only
     # the FALLBACK dreamer, so the weights otherwise sit resident against a
     # rare failure path. GET /health still answers 200 while sleeping without
@@ -305,7 +408,7 @@ services:
       - "1"
       - "--sleep-idle-seconds"
       - "${PSEUDOLIFE_EXTRACTOR_SLEEP_IDLE_SECONDS:-300}"
-    # Swap in a different GGUF without a rebuild: put the mount in a
+    # Use a GGUF file of your own instead of the download: put the mount in a
     # machine-local ops/docker-compose.override.yml (gitignored — never
     # reference files here that aren't in the repo, or fresh clones get an
     # empty directory mounted over the model and the sidecar crash-loops):
@@ -317,7 +420,7 @@ services:
     #
     # ops/update.ps1|.sh add the override automatically when the file exists;
     # for manual compose commands append `-f ops/docker-compose.override.yml`.
-    # Without an override the baked base model (Dockerfile.extractor) serves.
+    # Without an override the downloaded model serves.
 
 volumes:
   # External so `docker compose down -v` cannot remove them — the bank survives
@@ -333,3 +436,6 @@ volumes:
   pseudolife_data:
     external: true
     name: ${PSEUDOLIFE_STATE_VOLUME:-pseudolife-mcp-state}
+  # The local extractor's model, 5.3 GB. It can be downloaded again, so it is
+  # not external and in no backup.
+  pseudolife_extractor_model: {}

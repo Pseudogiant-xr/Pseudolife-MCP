@@ -261,6 +261,8 @@ POSTGRES_STEP_PS = (
 @pytest.mark.parametrize("plan", ["unchanged", "start", "build"])
 @pytest.mark.parametrize("fails", [False, True], ids=["ok", "refused"])
 def test_compose_runs_only_the_needed_step(tmp_path, script, plan, fails):
+    # In a mode without the local extractor; with it, its model comes first
+    # (tests/test_installer_engine_native.py).
     source = (ROOT / "ops" / script).read_text(encoding="utf-8")
     extra = {"FAKE_POSTGRES_EXIT": "1" if fails else "0"}
     if script.endswith(".ps1"):
@@ -270,6 +272,7 @@ def test_compose_runs_only_the_needed_step(tmp_path, script, plan, fails):
         proc = ps.run("$ClientOnly=$false\n$envFile='fixture.env'\n$composeFile='fixture.yml'\n$overrideFile='missing.yml'\n"
                       "$repo='fixture-repo'\n"
                       + f"function Invoke-InstallerState {{ '{{\"action\":\"{plan}\"}}' }}\n" + ps.stub_function("docker")
+                      + "function Test-ExtractorDisablesSidecar { $true }\n"
                       + POSTGRES_STEP_PS + stage, extra_env=extra)
         calls, output = ps.logged(), _output(proc)
     else:
@@ -280,6 +283,7 @@ def test_compose_runs_only_the_needed_step(tmp_path, script, plan, fails):
         stage = source[source.index("# ── 7. bring the stack up"):source.index("# ── 8b. Claude Code plugin")]
         proc = shell.run(HELPER_SH + POSTGRES_STEP_SH
                          + "CLIENT_ONLY=''\nenv_file=fixture.env\ncompose_file=fixture.yml\noverride_file=missing.yml\n"
+                         + "extractor_disables_sidecar() { return 0; }\n"
                          + f"installer_state() {{ echo '{{\"action\":\"{plan}\"}}'; }}\n" + stage, extra_env=extra)
         calls, output = shell.logged(), proc.stdout + proc.stderr
     # The shell itself never runs docker compose here: the native step does.

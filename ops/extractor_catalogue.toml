@@ -42,27 +42,27 @@ codex-fallback = "openai-fallback"
 
 [[extractor.mode]]
 id = "sidecar"
-menu = "bundled local CPU model (no Claude plan needed, works for everyone; ~11.8 GB image)"
+menu = "bundled local CPU model (no Claude plan needed, works for everyone; 6.5 GB)"
 guide_primary = "the bundled CPU sidecar"
-guide_sidecar = "built and run"
+guide_sidecar = "downloaded and run"
 
 [[extractor.mode]]
 id = "claude-only"
-menu = "lightest: Claude CLI shim only; sidecar never built (~11.8 GB lighter; needs logged-in Max-plan CLI; dreams pause when the shim is down)"
+menu = "lightest: Claude CLI shim only; no sidecar (6.5 GB lighter; needs logged-in Max-plan CLI; dreams pause when the shim is down)"
 guide_primary = "a Claude model through the Claude CLI shim (Max plan)"
-guide_sidecar = "never built"
+guide_sidecar = "not installed"
 
 [[extractor.mode]]
 id = "claude-fallback"
-menu = "Claude CLI shim primary, sidecar auto-fallback (Max-plan CLI plus the ~11.8 GB image)"
+menu = "Claude CLI shim primary, sidecar auto-fallback (Max-plan CLI plus a 5.6 GB download)"
 guide_primary = "a Claude model through the Claude CLI shim (Max plan)"
 guide_sidecar = "automatic fallback"
 
 [[extractor.mode]]
 id = "openai-only"
-menu = "Codex CLI shim only; sidecar never built (not yet measured on the extraction ladder; dreams pause when the shim is down)"
+menu = "Codex CLI shim only; no sidecar (not yet measured on the extraction ladder; dreams pause when the shim is down)"
 guide_primary = "a GPT model through the Codex CLI shim (ChatGPT plan)"
-guide_sidecar = "never built"
+guide_sidecar = "not installed"
 
 [[extractor.mode]]
 id = "openai-fallback"
@@ -72,13 +72,13 @@ guide_sidecar = "automatic fallback"
 
 [[extractor.mode]]
 id = "endpoint"
-menu = "any OpenAI-compatible server you name (LM Studio, Ollama, vLLM, a hosted API); sidecar never built"
+menu = "any OpenAI-compatible server you name (LM Studio, Ollama, vLLM, a hosted API); no sidecar"
 guide_primary = "any OpenAI-compatible server you name"
-guide_sidecar = "never built"
+guide_sidecar = "not installed"
 
 [[extractor.mode]]
 id = "endpoint-fallback"
-menu = "that server primary, sidecar auto-fallback (~11.8 GB image)"
+menu = "that server primary, sidecar auto-fallback (6.5 GB)"
 guide_primary = "any OpenAI-compatible server you name"
 guide_sidecar = "automatic fallback"
 

@@ -1162,8 +1162,34 @@ impl Update {
             self.o.handoff.from.as_deref(),
         )?);
         let result = self.update();
+        if result.is_ok() {
+            self.extractor_model();
+        }
         self.lock = None;
         result
+    }
+    /// The model of an extractor image that an older install built moves to
+    /// its Docker volume (`extractor_model`). It never fails the update.
+    pub(super) fn extractor_model(&mut self) {
+        let data = data_dir();
+        if self.o.clients_only
+            || !(super::extractor_model::cut_short(&data)
+                || super::extractor_model::old_image(self))
+        {
+            return;
+        }
+        // A run that found the daemon current has not looked at its project.
+        let project = self.maintainer_context.clone();
+        let Some((compose, env)) = project.or_else(|| self.current_compose()) else {
+            return;
+        };
+        let step = super::extractor_model::Move {
+            compose: &compose,
+            env: &env,
+            data: &data,
+            installer: false,
+        };
+        let _ = step.run(self);
     }
     pub fn update(&mut self) -> Result<()> {
         if self.o.checkout.is_none()

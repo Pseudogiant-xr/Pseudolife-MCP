@@ -674,6 +674,9 @@ pub(crate) fn engine_overlay(path: &Path) -> bool {
             "docker-compose.rust-ghcr.yml"
                 | "docker-compose.rust-daemon.yml"
                 | "docker-compose.rust-shadow.yml"
+                // The installers' answer on the day they ran; the update asks again.
+                | "docker-compose.keep-extractor.yml"
+                | "docker-compose.keep-extractor-build.yml"
         )
 }
 
@@ -1551,6 +1554,15 @@ impl Update {
             self.postgres_retire(plan);
         }
         Ok(())
+    }
+
+    /// The target release's Compose files and settings for this host.
+    pub(super) fn current_compose(&self) -> Option<(Vec<String>, Environment)> {
+        let target = self.report.target.as_deref()?;
+        let context = self.release_context(target, "rust").ok()?;
+        let tag = [("PSEUDOLIFE_IMAGE_TAG".into(), target.to_owned())];
+        let env = compose_environment(&context.env_files, &tag.into_iter().collect());
+        Some((context.args, env))
     }
 
     /// The daemon already runs the target release: still bring PostgreSQL

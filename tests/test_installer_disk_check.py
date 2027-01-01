@@ -2,11 +2,10 @@
 needs at its peak, against the free space where Docker keeps its data, before
 anything is pulled or built. A host with too little is refused with both
 numbers and the modes that need less; what is already there is not asked for
-again, and an extractor image of an older release is kept; where the need or the free space is not known exactly, the
-need is said and the install goes on. Each case runs the installer's real check
+again, the model in an older release's image included; where the need or the
+free space is not known exactly, the need is said and the install goes on. Each case runs the installer's real check
 with stand-ins for Docker, containerd, ``ps`` and ``df``.
 """
-import json
 from pathlib import Path
 import platform
 import re
@@ -26,8 +25,7 @@ SCRIPTS = pytest.mark.parametrize("script", ["install-native.sh", "install-nativ
 # reached by the need: an absurd one for a full disk, none for an empty one.
 FULL, EMPTY = 1, 900
 CONTAINERD = "[[driver-type io.containerd.snapshotter.v1]]"
-RECIPE = re.search(r'^LABEL pseudolife\.extractor\.recipe="(\d+)"$',
-                   (ROOT / "ops/Dockerfile.extractor").read_text(encoding="utf-8"), re.M)[1]
+MODEL = "pseudolife-mcp_pseudolife_extractor_model"
 
 
 def _between(source, start, end):
@@ -35,13 +33,8 @@ def _between(source, start, end):
     return source[source.index(start):source.index(end)]
 
 
-def _labels(recipe):
-    return json.dumps({"org.example.version": "1", **({"pseudolife.extractor.recipe": recipe} if recipe else {})},
-                      separators=(",", ":"))
-
-
 def _run(tmp_path, script, *, extractor="sidecar", free=EMPTY, has=(), name=HOST, system="Ubuntu 24.04.3 LTS",
-         root=None, client_only=False, staged=False, recipe=RECIPE, store=CONTAINERD, override=None, two_disks=False,
+         root=None, client_only=False, staged=False, store=CONTAINERD, override=None, two_disks=False,
          address="/run/containerd/containerd.sock", containerd="/usr/bin/containerd", quote="'", under=None):
     source = (ROOT / "ops" / script).read_text(encoding="utf-8")
     check = _between(source, "# >>> disk check >>>", "# <<< disk check <<<")
@@ -64,25 +57,24 @@ def _run(tmp_path, script, *, extractor="sidecar", free=EMPTY, has=(), name=HOST
             ps.pwsh = str(tmp_path / "pwsh-under")
         if free == FULL:
             check = check.replace("$DiskDaemonGb = 6", "$DiskDaemonGb = 600000").replace(
-                "$DiskSidecarGb = 18", "$DiskSidecarGb = 1800000").replace(
-                "$DiskSidecarOnceGb = 7", "$DiskSidecarOnceGb = 700000")
+                "$DiskSidecarGb = 7", "$DiskSidecarGb = 700000")
         else:
             check = check.replace("$DiskDaemonGb = 6", "$DiskDaemonGb = 0.001").replace(
-                "$DiskSidecarGb = 18", "$DiskSidecarGb = 0.002")
+                "$DiskSidecarGb = 7", "$DiskSidecarGb = 0.002")
         stubs = ("function Step($msg) { Write-Host \"==> $msg\" }\n"
                  "function docker { Add-Content -LiteralPath '" + _q(ps.calls) + "' -Value ('docker|' + ($args -join ' '))\n"
                  "  $global:LASTEXITCODE = 0\n"
                  f"  if ($args[-1] -eq '{{{{.Containerd.Address}}}}') {{ '{address}' }}\n"
                  f"  elseif ($args[0] -eq 'info') {{ '{name}|{system}|{_q(root)}|{store}' }}\n"
-                 f"  elseif ('{' '.join(has)}' -split ' ' -cnotcontains $args[0]) {{ $global:LASTEXITCODE = 1 }}\n"
-                 f"  else {{ '{_labels(recipe)}' }} }}\n"
+                 f"  elseif ('{' '.join(has)}' -split ' ' -cnotcontains $(if ($args[0] -eq 'volume') {{ $args[-1] }} else {{ $args[0] }})) {{ $global:LASTEXITCODE = 1 }}\n"
+                 "  else { 'here' } }\n"
                  "Remove-Item Alias:ps -Force -ErrorAction Ignore\n"  # on Windows it hides the function
                  f"function ps {{ '{containerd}' }}\n"
                  f"function containerd {{ 'version = 3'; ('root = {{0}}{_q(images)}{{0}}' -f [char]{ord(quote)}); \"  root = '/of/a/plugin'\" }}\n")
         prelude = (f"$overrideFile='{_q(override_file)}'\n$Extractor='{extractor}'\n$ExtractorUrl=''\n$Model=''\n$ClientOnly=${str(client_only).lower()}\n"
                    + (f"$script:nativeStaged='x'\n$script:nativeDownloads='{_q(tmp_path / 'downloads')}'\n" if staged
                       else "$script:nativeStaged=$null\n$script:nativeDownloads=$null\n"))
-        proc = ps.run(prelude + stubs + modes + check + '\n"AFTER$(if ($diskKeepExtractor) { " KEEP" })"\n')
+        proc = ps.run(prelude + stubs + modes + check + '\n"AFTER"\n')
         return proc, _output(proc), ps.logged()
     variants = _bash_variants()
     if not variants:
@@ -91,7 +83,7 @@ def _run(tmp_path, script, *, extractor="sidecar", free=EMPTY, has=(), name=HOST
     _stub(shell.bin / "docker",
           "printf 'docker|%s\\n' \"$*\" >>\"$CALL_LOG\"\n"
           "case \"$*\" in *Containerd.Address*) echo \"$FAKE_ADDRESS\"; exit ;; esac\n"
-          "case \"$1\" in info) printf '%s\\n' \"$FAKE_INFO\" ;; *) case \" $FAKE_HAS \" in *\" $1 \"*) echo \"$FAKE_RECIPE\" ;; *) exit 1 ;; esac ;; esac\n")
+          "case \"$1\" in info) printf '%s\\n' \"$FAKE_INFO\" ;; *) what=$1; [ \"$1\" != volume ] || what=$3; case \" $FAKE_HAS \" in *\" $what \"*) echo here ;; *) exit 1 ;; esac ;; esac\n")
     _stub(shell.bin / "df", "size=1; case \"$FAKE_DISKS $*\" in two*images) size=2 ;; esac\n"
           "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/x %s 1 %s 1%% /\\n' \"$size\" \"$FAKE_FREE\"\n")
     _stub(shell.bin / "uname", f"echo '{HOST}'\n")
@@ -100,9 +92,9 @@ def _run(tmp_path, script, *, extractor="sidecar", free=EMPTY, has=(), name=HOST
     prelude = (f"step() {{ echo \"==> $*\"; }}\noverride_file='{shell.path(override_file)}'\nEXTRACTOR='{extractor}'\nEXTRACTOR_URL=''\nMODEL=''\nCLIENT_ONLY='{'1' if client_only else ''}'\n"
                + (f"NATIVE_STAGED=/x\nnative_dir='{shell.path(tmp_path / 'downloads')}'\n" if staged else "NATIVE_STAGED=''\n"))
     where = shell.path(data) if root == str(data) else root
-    proc = shell.run(prelude + modes + check + "\necho \"AFTER${DISK_KEEP_EXTRACTOR:+ KEEP}\"\n", strict="set -euo pipefail",
+    proc = shell.run(prelude + modes + check + "\necho AFTER\n", strict="set -euo pipefail",
                      extra_env={"FAKE_ADDRESS": address, "FAKE_ROOT": f"{quote}{shell.path(images)}{quote}",
-                                "FAKE_DISKS": "two" if two_disks else "one", "FAKE_INFO": f"{name}|{system}|{where}|{store}", "FAKE_HAS": " ".join(has), "FAKE_RECIPE": _labels(recipe),
+                                "FAKE_DISKS": "two" if two_disks else "one", "FAKE_INFO": f"{name}|{system}|{where}|{store}", "FAKE_HAS": " ".join(has),
                                 "FAKE_FREE": str(free * 1000**3 // 1024 + 1)})
     return proc, proc.stdout + proc.stderr, shell.logged()
 
@@ -112,7 +104,7 @@ def _run(tmp_path, script, *, extractor="sidecar", free=EMPTY, has=(), name=HOST
 def test_too_little_disk_for_the_sidecar_is_refused_before_anything_is_pulled(tmp_path, script, staged):
     proc, output, calls = _run(tmp_path, script, free=FULL, staged=staged)
     assert proc.returncode == 2 and "AFTER" not in output, output
-    needed = "2400000 GB" if script.endswith(".ps1") else "24 GB"
+    needed = "1300000 GB" if script.endswith(".ps1") else "13 GB"
     assert f"Extractor mode sidecar needs about {needed} of free disk while it installs, and " in output, output
     assert "images, where Docker keeps its data." in output, output
     for mode in ("claude-only", "openai-only", "endpoint"):
@@ -140,69 +132,35 @@ def test_enough_disk_goes_on_without_a_word(tmp_path, script, extractor):
 
 @SCRIPTS
 @pytest.mark.parametrize("extractor, has", [
-    ("sidecar", ("container", "image")), ("claude-only", ("container",)),
-])
+    ("sidecar", ("container", MODEL)), ("sidecar", ("container", "image")), ("claude-only", ("container",)),
+], ids=["model-in-its-volume", "model-in-an-older-image", "no-model"])
 def test_a_rerun_on_a_full_installed_host_is_not_refused(tmp_path, script, extractor, has):
     proc, output, _ = _run(tmp_path, script, extractor=extractor, free=FULL, has=has)
     assert proc.returncode == 0 and output.strip() == "AFTER", output
 
 
 @SCRIPTS
-def test_a_switch_to_the_sidecar_asks_for_the_backup_after_it_too(tmp_path, script):
-    """The build keeps what it took, and then the installer backs the bank up
-    before it replaces PostgreSQL's container, which asks for 8 GiB more."""
-    proc, output, _ = _run(tmp_path, script, free=20, has=("container",))
-    if script.endswith(".sh"):
-        assert proc.returncode == 2 and "needs about 27 GB of free disk while it installs, and 20 GB are free" in output, output
-    (tmp_path / "full").mkdir()
-    proc, output, _ = _run(tmp_path / "full", script, free=FULL, has=("container",))
+@pytest.mark.parametrize("store", [CONTAINERD, "[[Backing Filesystem extfs]]"], ids=["containerd", "older-store"])
+def test_a_switch_to_the_sidecar_asks_for_its_model_alone(tmp_path, script, store):
+    proc, output, _ = _run(tmp_path, script, free=FULL, has=("container",), store=store)
     assert proc.returncode == 2, output
-    assert f"needs about {'1800009' if script.endswith('.ps1') else '27'} GB" in output, output
+    # Not 7 GB: the installer's later steps refuse below 8 GiB.
+    assert f"needs about {'700000' if script.endswith('.ps1') else '9'} GB" in output, output
     assert "claude-only" in output, output
 
 
-@SCRIPTS
-def test_dockers_older_image_store_needs_less(tmp_path, script):
-    proc, output, _ = _run(tmp_path, script, free=FULL, has=("container",), store="[[Backing Filesystem extfs]]")
-    assert proc.returncode == 2, output
-    assert f"needs about {'700000' if script.endswith('.ps1') else '9'} GB" in output, output
-
-
-KEPT = "==> The local extractor stays as it is: "
 # What a user's own ops/docker-compose.override.yml may hold.
 PORT = "# mine\nservices:\n  pseudolife-daemon:\n    ports: ['192.168.1.20:8765:8765']\n"
 MOUNT = "# mine\nservices:\n  pseudolife-extractor:\n    volumes: ['./my.gguf:/models/extractor.gguf:ro']\n"
 BUILD = "# mine\nservices:\n  pseudolife-extractor:\n    build:\n      args: {MODEL_URL: 'https://example.com/small.gguf'}\n"
-OTHER_BUILD = "# mine\nservices:\n  pseudolife-daemon:\n    build: !reset null\n" + MOUNT.split("services:\n", 1)[1]
 MANAGED = ("# pseudolife-mcp install: managed override (sidecar disabled) \u2014 do not edit\n"
            "services:\n  pseudolife-extractor:\n    profiles: [\"disabled\"]\n")
 
 
-def _documented_mount() -> str:
-    """The example in ops/docker-compose.yml, copied with its heading, which
-    says "without a rebuild:"."""
-    compose = (ROOT / "ops/docker-compose.yml").read_text(encoding="utf-8")
-    text = compose.split("    # Swap in a different GGUF", 1)[1].split("    # ops/update.ps1", 1)[0]
-    head, example = ("    # Swap in a different GGUF" + text).split("    #\n", 1)
-    assert "rebuild:" in head and "pseudolife-extractor:" in example
-    return head + "".join(line.removeprefix("    #   ") for line in example.splitlines(keepends=True))
-
-
-@SCRIPTS
-@pytest.mark.parametrize("free", [FULL, EMPTY], ids=["full", "room"])
-@pytest.mark.parametrize("override", [None, PORT, MOUNT, MANAGED, _documented_mount(), OTHER_BUILD, BUILD],
-                         ids=["no-override", "a-port", "a-mount", "the-installers", "the-documented-mount",
-                              "another-services-build", "own-build"])
-def test_a_working_extractor_of_an_older_release_is_never_built_again(tmp_path, script, free, override):
-    proc, output, _ = _run(tmp_path, script, free=free, has=("container", "image"), recipe="", override=override)
-    assert proc.returncode == 0, output
-    assert KEPT in output and output.count("==>") == 1 and output.strip().endswith("AFTER KEEP"), output
-
-
 @SCRIPTS
 def test_an_older_image_alone_asks_for_the_daemon_and_names_no_smaller_mode(tmp_path, script):
-    proc, output, _ = _run(tmp_path, script, free=FULL, has=("image",), recipe="")
-    assert proc.returncode == 2 and KEPT in output, output
+    proc, output, _ = _run(tmp_path, script, free=FULL, has=("image",))
+    assert proc.returncode == 2, output
     assert f"needs about {'600000' if script.endswith('.ps1') else '9'} GB" in output, output
     assert "rerun with a mode" not in output, output
 
@@ -212,7 +170,8 @@ def test_an_older_image_alone_asks_for_the_daemon_and_names_no_smaller_mode(tmp_
 def test_a_rerun_after_an_install_that_broke_off_goes_on(tmp_path, script, extractor):
     """The models' volume is there and no daemon: the download was cut short,
     or the stack was taken down with everything still here."""
-    proc, output, _ = _run(tmp_path, script, extractor=extractor, free=FULL, has=("volume",))
+    proc, output, _ = _run(tmp_path, script, extractor=extractor, free=FULL,
+                           has=("pseudolife-mcp_pseudolife_rust_models",))
     assert proc.returncode == 0 and "AFTER" in output, output
     assert "Part of that may be here already, so the install goes on." in output, output
 
@@ -293,8 +252,7 @@ def test_a_client_only_install_asks_docker_nothing(tmp_path, script):
 def test_both_installers_name_the_same_sizes():
     sh = (ROOT / "ops/install-native.sh").read_text(encoding="utf-8")
     ps = (ROOT / "ops/install-native.ps1").read_text(encoding="utf-8")
-    assert f"\nEXTRACTOR_RECIPE={RECIPE}\n" in sh and f'$ExtractorRecipe = "{RECIPE}"' in ps
     for bash, powershell in (("DISK_DAEMON_GB=", "$DiskDaemonGb = "), ("DISK_SIDECAR_GB=", "$DiskSidecarGb = "),
-                             ("DISK_SIDECAR_ONCE_GB=", "$DiskSidecarOnceGb = "), ("DISK_LEAST_GB=", "$DiskLeastGb = ")):
+                             ("DISK_LEAST_GB=", "$DiskLeastGb = ")):
         value = sh.split(bash, 1)[1].split("\n", 1)[0]
         assert f"{powershell}{value}\n" in ps.replace("\r\n", "\n"), bash

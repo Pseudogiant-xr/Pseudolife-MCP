@@ -956,11 +956,11 @@
    "y": 1290,
    "t": "extractor sidecar",
    "s": "llama.cpp · Gemma-4 E4B QLoRA",
-   "p": "ops/Dockerfile.extractor",
+   "p": "ops/docker-compose.yml",
    "d": [
     "OpenAI-compatible :8081 — compose-internal only, no host port",
-    "~5.3 GB Q4_K_M GGUF baked at build; --jinja --parallel 1",
-    "Swap weights via gitignored compose override — no rebuild",
+    "~5.3 GB Q4_K_M GGUF, downloaded once into its own Docker volume; --jinja --parallel 1",
+    "Swap weights via ops/.env (URL + SHA-256) or a file mounted by the gitignored compose override",
     "Disabled entirely in claude-only / openai-only / endpoint installs (profiles: disabled)"
    ]
   },
@@ -1153,7 +1153,7 @@
     "providers (multi-select + capability matrix) → preflight → extractor mode",
     "Volumes → managed .env → Compose startup → hooks → MCP registration. For an existing managed PostgreSQL container, the installer checks whether it needs replacement. Before recreating it, the installer checks the definition and image compatibility, backs up the bank and tags the running image for rollback. It checks the cluster identity and reports how to restore the previous image under the current definition (cli/installer/postgres.rs).",
     "Providers: claude / claude-desktop / codex / gemini / antigravity / generic; per-provider writer ids",
-    "Modes: sidecar / claude-* / openai-* / endpoint[-fallback] (-only and endpoint = ~11.8 GB lighter)",
+    "Modes: sidecar / claude-* / openai-* / endpoint[-fallback] (-only and endpoint = ~6.5 GB lighter)",
     "Ends with a per-agent [x]/[-]/[!] wiring ladder; /health poll",
     "Client-only mode: -DaemonUrl with -TokenFile / -ReadToken / -PairingCode wires clients to a remote daemon, no Docker, volumes or token minting",
     "-TestLogin / --test-login: also runs test-login create in the Postgres container (a failure warns, the install stands); a client-only install refuses it (exit 2)",
@@ -2263,7 +2263,7 @@
   {
    "f": "distill",
    "t": "extractor",
-   "l": "fine-tuned GGUF baked into image",
+   "l": "fine-tuned GGUF, downloaded into a volume",
    "k": "dev"
   },
   {

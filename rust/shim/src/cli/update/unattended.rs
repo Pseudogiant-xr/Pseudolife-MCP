@@ -524,6 +524,13 @@ fn run_inner(
         update.step(format!(
             "current: {current} is the newest release; nothing to do"
         ));
+        if crate::cli::extractor_model::cut_short(&seams::data_dir())
+            && let Ok(lock) = super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref())
+        {
+            update.lock = Some(lock);
+            update.extractor_model();
+            update.lock = None;
+        }
         logins_alone(update);
         return Ok(3);
     }
@@ -634,6 +641,7 @@ fn run_inner(
         notice(update, &text);
         return Err(error);
     }
+    update.extractor_model();
     let clients = update
         .report
         .clients

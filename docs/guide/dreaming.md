@@ -313,11 +313,11 @@ artifact).
 
 ## The CPU extractor sidecar (batteries-included default)
 
-The stack ships a llama.cpp sidecar with a model baked in (the bespoke
-Gemma 4 E4B extractor fine-tune, ~5.3 GB — multi-task since the v3 bake:
+The stack runs a llama.cpp sidecar with a model of its own (the bespoke
+Gemma 4 E4B extractor fine-tune, ~5.3 GB — multi-task since v3:
 one adapter serves both the claims pass and the chronicle events pass —
-see "Upgrading the extractor"
-below for the lighter E2B bake), and `ops/docker-compose.yml` starts it by
+see [the sidecar's model](#the-sidecars-model) for the lighter E2B), and
+`ops/docker-compose.yml` starts it by
 default and routes dream consolidation to it. It's internal-only (never
 published to the host). Single-writer cortex relies on it: with no
 extractor configured, the cortex is populated only by `memory_fact_set` and
@@ -437,18 +437,63 @@ Per-runtime defaults (all serve the same `/v1/chat/completions` shape):
 
 The unused sidecar can be stopped (`docker compose -f ops/docker-compose.yml
 stop pseudolife-extractor`) or left running as a fallback to switch back to.
-The default bake is the bespoke
-[Pseudolife extractor fine-tune](https://huggingface.co/Pseudogiant-xr/pseudolife-extractor-gemma-4-e4b)
-(Gemma 4 E4B QLoRA — the v3 bake is multi-task, claims + dated events;
-the v2 claims-only GGUF stays published on the same repo for rollback);
-constrained machines can bake the lighter **Gemma 4 E2B QAT** instead (also
-ladder-verified) — see the `MODEL_URL` and `MODEL_SHA256` build-args in
-`ops/Dockerfile.extractor` (the build checks the GGUF against that hash, so
-a different model needs both), or mount any GGUF over
-`/models/extractor.gguf` via a machine-local
-`ops/docker-compose.override.yml` (gitignored; example in the compose
-file). A local or LAN model keeps all memory text on your network; the same
+A local or LAN model keeps all memory text on your network; the same
 env triple pointed at a hosted endpoint does not.
+
+## The sidecar's model
+
+The default is the bespoke
+[Pseudolife extractor fine-tune](https://huggingface.co/Pseudogiant-xr/pseudolife-extractor-gemma-4-e4b)
+(Gemma 4 E4B QLoRA — v3 is multi-task, claims + dated events;
+the v2 claims-only GGUF stays published on the same repo for rollback).
+The sidecar downloads it once, checks its SHA-256 and keeps it in the Docker
+volume `pseudolife-mcp_pseudolife_extractor_model`. A download that stops goes
+on where it was. If the volume is gone, the next start downloads the model
+again and the container's log says so (`docker logs pseudolife-mcp-extractor`);
+notes are kept meanwhile, and dreams wait.
+
+**Another model.** Put both lines into `ops/.env` and rerun the installer (or
+recreate the `pseudolife-extractor` service). This is the lighter
+**Gemma 4 E2B QAT** (2.4 GB, also ladder-verified), for constrained machines:
+
+```
+PSEUDOLIFE_EXTRACTOR_MODEL_URL=https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/66a399f68ddd113b06dff02fca9523e55465d11d/gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf
+PSEUDOLIFE_EXTRACTOR_MODEL_SHA256=e531007218dfab990486a5de7676a6932d6ea8dea233d1f698d7c21cf8a16889
+```
+
+The earlier model's file stays in the volume, which makes switching back quick.
+Or mount a GGUF file of your own over `/models/extractor.gguf` in a
+machine-local `ops/docker-compose.override.yml` (gitignored; example in the
+compose file): it is used as it is, and nothing is downloaded.
+
+**From a release up to 0.35.0**, whose image was built on your computer with
+the model inside: `pseudolife-mcp update` and the installer move the model into
+the volume. They copy it out of the old image instead of downloading it again,
+start the sidecar on the new image, ask it for one real extraction, and only
+then remove the old image. The old sidecar works on until the new one starts.
+Docker's build cache may still hold 10 GB or more from building the old image,
+so the disk space comes back only when you clear it with
+`docker builder prune -a`. Pseudolife leaves that to you, because Docker does
+not say whose a cache entry is, and the command clears this computer's whole
+unused build cache, also what other projects left there.
+
+An image from a release up to 0.12.0 holds an earlier model; there the current
+one is downloaded. Nothing moves, and the run says why, when the disk has no
+room for a second copy (7.3 GB free), when the new sidecar does not answer (the
+old one is started again), or when the image holds any other model, such as one
+of your own. A `build:` for `pseudolife-extractor` in your override file keeps
+working while the image it built is there.
+
+**An image of your own.** For another model alone use the two lines above. To
+run a recipe of your own, give the image a name beside the `build:`
+(`image: my-extractor:1`), or name a finished one with `image:`. The Compose
+file sets an `entrypoint:` for this service that starts `/app/llama-server`, as
+the llama.cpp image has it. An image that starts in another way needs its own
+`entrypoint:` in your override file too, or it does not start.
+
+If another model cannot be downloaded while a sidecar works, that sidecar
+stays as it is and the run says so. Once it runs on the new image, the installer
+also stops there, before it starts or replaces anything.
 
 ## Extractor modes and dreamer models
 
@@ -459,25 +504,25 @@ re-running with another mode switches it.
 <!-- >>> extractor catalogue: mode table >>> -->
 | Mode | Primary extractor | Bundled sidecar |
 |---|---|---|
-| `sidecar` | the bundled CPU sidecar | built and run |
-| `claude-only` | a Claude model through the Claude CLI shim (Max plan) | never built |
+| `sidecar` | the bundled CPU sidecar | downloaded and run |
+| `claude-only` | a Claude model through the Claude CLI shim (Max plan) | not installed |
 | `claude-fallback` | a Claude model through the Claude CLI shim (Max plan) | automatic fallback |
-| `openai-only` | a GPT model through the Codex CLI shim (ChatGPT plan) | never built |
+| `openai-only` | a GPT model through the Codex CLI shim (ChatGPT plan) | not installed |
 | `openai-fallback` | a GPT model through the Codex CLI shim (ChatGPT plan) | automatic fallback |
-| `endpoint` | any OpenAI-compatible server you name | never built |
+| `endpoint` | any OpenAI-compatible server you name | not installed |
 | `endpoint-fallback` | any OpenAI-compatible server you name | automatic fallback |
 <!-- <<< extractor catalogue: mode table <<< -->
 
 What each choice costs:
 
-- **The sidecar** is a local CPU model: its image is ~11.8 GB
+- **The sidecar** is a local CPU model: it takes 6.5 GB of disk
   ([What it takes on disk](install-and-move.md#what-it-takes-on-disk)), and
   it needs the memory for a local model
   ([memory](install-and-move.md#daemon-engine)). It keeps every note on the
   machine and needs no plan.
-- **An `-only` mode** never builds or pulls the sidecar. Its dreams pause
+- **An `-only` mode** downloads no sidecar. Its dreams pause
   while the CLI shim or the endpoint is down.
-- **A `-fallback` mode** builds the sidecar too and falls back to it.
+- **A `-fallback` mode** installs the sidecar too and falls back to it.
 
 The earlier mode names `sonnet-*` and `codex-*` still work as deprecated
 spellings.
