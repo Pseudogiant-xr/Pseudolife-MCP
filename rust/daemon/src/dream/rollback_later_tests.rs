@@ -1081,7 +1081,7 @@ async fn an_undo_does_not_bring_back_a_deleted_slot_a_newer_dream_filled() {
     left(&ready, "Dana", "team", &[], &newer).await;
     let older = rollback(&app, None).await;
     left(&ready, "Dana", "team", &[], &older).await;
-    assert_eq!(outcome(&older, "team"), "skipped:deleted_later");
+    assert_eq!(older["details"], json!([]), "{older}");
 }
 
 /// An agent's parked value which a dream made current, a newer dream
@@ -2743,7 +2743,7 @@ async fn a_dream_waits_for_an_earlier_hand_edit_before_reading_notes() {
     let before = ready.cortex.snapshot().dream_cursor;
     let who = caller();
     let config = svc.runtime_config();
-    let extractor = Extractor::NoOp;
+    let extractor = super::super::storable_claims::finds_nothing();
     let start = || {
         let flight = ready.dream_run.flight.begin(Trigger::Sweep, 1.0).unwrap();
         Box::pin(dream_run(
@@ -2843,4 +2843,125 @@ async fn a_dream_never_saves_an_older_history_over_an_unanswered_commit() {
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_dream_never_saves_an_older_slot_over_an_unanswered_commit() {
     Box::pin(dream_after_an_unanswered_commit("desk")).await;
+}
+
+/// A Python list under the old spelling survived a forget. On upgrade
+/// it stands beside the newer single value. Neither it nor its sources
+/// may replace what the user wrote, even if the text happens to match.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn undoing_a_conversion_keeps_a_later_value_beside_the_list() {
+    let f = crate::store::gate_tests::open(
+        "later-scalar",
+        "memory:\n  cortex:\n    dream_slot_match_threshold: 0.0\ndream:\n  quarantine_low_trust: false\n",
+    ).await;
+    let attrs = ["latency µs", "delay µs", "control"];
+    for attr in attrs {
+        fact(&f.app, "Sample", attr, "granite", None).await;
+    }
+    let changes = attrs.map(|a| (claim("Sample", a, "violin", Some("add")), None));
+    let id = pass_over(&f.svc, &f.ready, &[], &changes, &[]).await;
+
+    // Python folded U+00B5 to U+03BC. The old delete missed those rows.
+    sql(
+        &f.ready,
+        "UPDATE facts SET attribute_norm = replace(attribute_norm, 'µ', 'μ') \
+                   WHERE kind = 'member' AND attribute IN ('latency µs', 'delay µs')",
+    )
+    .await;
+    // Up to 0.35.0 a forget left the dream's undo record of the fact.
+    sql(
+        &f.ready,
+        "CREATE TABLE kept_slots AS SELECT * FROM dream_run_slots",
+    )
+    .await;
+    for (attr, value) in [("latency µs", "harbor"), ("delay µs", "granite")] {
+        let args = json!({"scope":"fact","entity":"Sample","attribute":attr});
+        let out = tool(&f.app, "memory_forget", args).await;
+        assert!(out["removed"].as_u64().unwrap() >= 2, "{out}");
+        fact(&f.app, "Sample", attr, value, Some("user")).await;
+    }
+    sql(
+        &f.ready,
+        "INSERT INTO dream_run_slots SELECT * FROM kept_slots ON CONFLICT DO NOTHING",
+    )
+    .await;
+    sql(&f.ready, "DROP TABLE kept_slots").await;
+    let f = Box::pin(f.reopen()).await;
+    let before = attrs.map(|a| resident(&f.ready, "Sample", a));
+    for rows in &before[..2] {
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(
+            rows.iter().any(|r| r.2 == "scalar" && r.3 == ["user"]),
+            "{rows:?}"
+        );
+    }
+    let rolled = rollback(&f.app, Some(json!(id))).await;
+    for (attr, rows) in attrs.iter().zip(&before).take(2) {
+        holds(&f.ready, "Sample", attr, rows.clone(), &rolled).await;
+        assert_eq!(outcome(&rolled, attr), "skipped:superseded_by_later");
+    }
+    assert_eq!(outcome(&rolled, "control"), "reverted");
+    let f = Box::pin(f.reopen()).await;
+    for (attr, rows) in attrs.iter().zip(&before).take(2) {
+        holds(&f.ready, "Sample", attr, rows.clone(), &rolled).await;
+    }
+    holds(
+        &f.ready,
+        "Sample",
+        "control",
+        vec![scalar("granite", &["agent"], &[])],
+        &rolled,
+    )
+    .await;
+}
+
+/// A total is never turned into an entry. One that a Python bank kept under
+/// its old name comes back beside the list a dream made of its replacement.
+/// It is older than the dream, so the undo puts the replacement back, unless
+/// somebody has confirmed the total since.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn undoing_a_conversion_is_not_held_up_by_an_older_value_that_came_back() {
+    let f = crate::store::gate_tests::open(
+        "older-scalar",
+        "memory:\n  cortex:\n    dream_slot_match_threshold: 0.0\ndream:\n  quarantine_low_trust: false\n",
+    )
+    .await;
+    let attrs = ["latency µs", "delay µs"];
+    for attr in attrs {
+        fact(&f.app, "Sample", attr, "27 species", Some("user")).await;
+    }
+    sql(
+        &f.ready,
+        "UPDATE facts SET attribute_norm = replace(attribute_norm, 'µ', 'μ')",
+    )
+    .await;
+    for attr in attrs {
+        let args = json!({"scope":"fact","entity":"Sample","attribute":attr});
+        tool(&f.app, "memory_forget", args).await;
+        fact(&f.app, "Sample", attr, "granite", None).await;
+    }
+    let changes = attrs.map(|a| (claim("Sample", a, "violin", Some("add")), None));
+    let id = pass_over(&f.svc, &f.ready, &[], &changes, &[]).await;
+    let f = Box::pin(f.reopen()).await;
+    let confirm = json!({"entity":"Sample","attribute":"delay µs","member":"27 species"});
+    let out = tool(&f.app, "memory_set_add", confirm).await;
+    assert_eq!(out["action"], "confirmed", "{out}");
+    let both = attrs.map(|a| resident(&f.ready, "Sample", a));
+    for rows in &both {
+        assert_eq!(rows.len(), 3, "the total beside the list: {rows:?}");
+    }
+
+    let rolled = rollback(&f.app, Some(json!(id))).await;
+    assert_eq!(outcome(&rolled, attrs[0]), "reverted", "{rolled}");
+    assert_eq!(outcome(&rolled, attrs[1]), "skipped:superseded_by_later");
+    let want = [vec![scalar("granite", &["agent"], &[])], both[1].clone()];
+    for (attr, rows) in attrs.iter().zip(&want) {
+        holds(&f.ready, "Sample", attr, rows.clone(), &rolled).await;
+    }
+    let f = Box::pin(f.reopen()).await;
+    for (attr, rows) in attrs.iter().zip(&want) {
+        holds(&f.ready, "Sample", attr, rows.clone(), &rolled).await;
+    }
 }

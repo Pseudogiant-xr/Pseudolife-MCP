@@ -87,6 +87,9 @@ pub struct RunState {
     /// `_dream_run_guard`: one pass at a time, non-blocking, with the
     /// running pass's progress and how the last one ended.
     pub flight: super::flight::Flights,
+    /// Keep a fact deletion out until the claim, journal and trace are written.
+    /// Take this before the service write lock, never under it.
+    pub(crate) claim_journal: tokio::sync::Mutex<()>,
     /// `_dream_batch_failures`, keyed by the batch's entry ids.
     batch_failures: Mutex<HashMap<Vec<i64>, u32>>,
     /// Shared by all batches and both automatic triggers. Updated while
@@ -1411,15 +1414,26 @@ async fn add_chronicle_event(
     .map_err(internal)
 }
 
-/// `has_trace` (`storage/postgres.py:3150-3160`).
-async fn has_trace(ready: &Ready, en: &str, an: &str, entry: i64) -> Result<bool, ToolError> {
+/// One note may supply several list members. Only a hard delete
+/// suppresses the rest of that note's claims on the list.
+async fn has_trace(
+    ready: &Ready,
+    en: &str,
+    an: &str,
+    entry: i64,
+    scalar: bool,
+) -> Result<bool, ToolError> {
     encodable(&[en, an])?;
-    let _ws = ready.write.lock().await;
+    // The caller holds claim_journal against a fact forget. Lists must
+    // still embed before waiting for the writer, which checks the source
+    // and the current membership again.
     crate::txn::with_client(ready.storage.client(), |c| async move {
         c.query_opt(
             "SELECT 1 FROM memory_traces WHERE entity_norm=$1 AND attribute_norm=$2 \
-             AND entry_id=$3",
-            &[&en, &an, &entry],
+             AND entry_id=$3 AND $4 UNION ALL \
+             SELECT 1 FROM memory_trace_invalidations WHERE entity_norm=$1 AND attribute_norm=$2 \
+             AND source_entry_id=$3 AND cause='slot_forgotten' LIMIT 1",
+            &[&en, &an, &entry, &scalar],
         )
         .await
         .map(|r| r.is_some())
@@ -2212,10 +2226,10 @@ impl Pass<'_> {
             }
         }
         let attr_norm = norm_key(&attr);
-        if op.is_none()
-            && self.svc.config.memory.traces_enabled
+        let _journal = self.ready.dream_run.claim_journal.lock().await;
+        if self.svc.config.memory.traces_enabled
             && let Some(sid) = src_id
-            && has_trace(self.ready, &ent_norm, &attr_norm, sid).await?
+            && has_trace(self.ready, &ent_norm, &attr_norm, sid, op.is_none()).await?
         {
             self.mark_carried(claim, src);
             return Ok(());
@@ -3438,7 +3452,7 @@ mod stall_probe_tests;
 
 #[cfg(test)]
 #[path = "preimage_tests.rs"]
-pub(super) mod preimage_tests;
+pub(crate) mod preimage_tests;
 
 #[cfg(test)]
 #[path = "members_hint_tests.rs"]

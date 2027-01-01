@@ -339,8 +339,10 @@ impl Model {
     }
 
     fn erase(&mut self, slot: Name) {
-        // Also when nothing is left at the slot: deleted later is deleted.
-        self.touch(slot, None, false);
+        // The run stays even if it has no changes left to undo.
+        for run in &mut self.runs {
+            run.changes.retain(|change| change.slot != slot);
+        }
         self.slots.remove(slot);
         if slot == CHOICE {
             self.contender = false;
@@ -667,6 +669,17 @@ impl Model {
             Save | Restart | Legacy => {}
         }
         vec![m]
+    }
+
+    /// After its note was forgotten beside a dream that had already read it:
+    /// the dream writes nothing and is on record as a finished, empty run.
+    pub fn overtaken(&self) -> Model {
+        let mut m = self.clone();
+        m.runs.push(Run {
+            failed: false,
+            changes: Vec::new(),
+        });
+        m
     }
 
     /// The states after a dream that was answered although a write of it was

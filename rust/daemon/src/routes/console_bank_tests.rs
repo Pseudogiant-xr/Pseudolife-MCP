@@ -6,8 +6,8 @@
 //! bank are ordinary tests (`routes::writes::dream_run_route_tests`,
 //! `read::graph::tests`).
 //!
-//! No extractor is configured, so a pass that pulls a memory extracts
-//! nothing and nothing is dialled. Run by `startup_ci.py`
+//! The dreams read with a loopback model that finds nothing, because
+//! without one a pass takes no memory (#2503). Run by `startup_ci.py`
 //! (`BANK_IDENTITY_CHECKS`) on a disposable bank with the offline
 //! embedder.
 
@@ -70,6 +70,17 @@ pub(crate) async fn bank(tweak: impl FnOnce(&mut Config)) -> (Arc<Service>, Arc<
         .await;
     let ready = service.ensure_init().await.unwrap();
     (service, ready)
+}
+
+/// [`bank`] whose dreams read with a model that finds nothing.
+async fn dreaming_bank() -> (Arc<Service>, Arc<Ready>) {
+    let model = crate::dream::run::preimage_tests::storable_claims::finds_nothing();
+    bank(|c| {
+        c.dream.extractor_base_url = Some(model.as_compat().unwrap().base_url.clone());
+        c.dream.extractor_model = Some("m".into());
+        c.dream.extractor_mode = "primary".into();
+    })
+    .await
 }
 
 /// The daemon's app over `svc`: tokenless, or with a configured bearer.
@@ -170,7 +181,7 @@ async fn store(svc: &Arc<Service>, ready: &Arc<Ready>, text: &str) {
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn the_dream_route_accepts_each_recorded_body_shape() {
-    let (svc, _ready) = bank(|_| {}).await;
+    let (svc, _ready) = dreaming_bank().await;
     let open = app(&svc, None);
     let mut bodies: Vec<String> = vec![String::new(), "{}".into()];
     for limit in [
@@ -221,7 +232,7 @@ async fn the_dream_route_accepts_each_recorded_body_shape() {
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn the_dream_route_limit_bounds_the_pull_as_python_int_reads_it() {
-    let (svc, ready) = bank(|_| {}).await;
+    let (svc, ready) = dreaming_bank().await;
     let open = app(&svc, None);
     store(&svc, &ready, "The Console limit fixture has a first note.").await;
     store(&svc, &ready, "The Console limit fixture has a second note.").await;
@@ -247,7 +258,7 @@ async fn the_dream_route_limit_bounds_the_pull_as_python_int_reads_it() {
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_dream_request_while_one_runs_is_skipped_not_queued() {
-    let (svc, ready) = bank(|_| {}).await;
+    let (svc, ready) = dreaming_bank().await;
     let open = app(&svc, None);
     store(
         &svc,

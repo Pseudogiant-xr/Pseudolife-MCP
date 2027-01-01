@@ -124,6 +124,9 @@ BANK_IDENTITY_CHECKS = (
     "store::lost_answer_tests::a_restored_duplicate_whose_session_ends_is_whole",
     "dream::stages::tests::inference_reads_outcomes_once_and_takes_the_oldest_eight_sessions",
     "dream::stages::tests::a_digest_that_cannot_be_saved_drops_no_older_note",
+    # A replaced note whose text is live again is found through the live one.
+    "search::live_copy_tests::a_note_corrected_there_and_back_is_found_again",
+    "search::live_copy_tests::a_replaced_note_saved_again_is_found_again",
     # Issue #2559: a search after any change answers like a fresh bank.
     "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
     # Issue #2437: every memory tool takes the session handle.
@@ -177,6 +180,17 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forgetting_a_traced_note_keeps_the_members_it_never_supplied",
     "dream::run::preimage_tests::forgetting_the_only_source_of_dreamed_members_retires_them",
     "dream::run::preimage_tests::forgetting_a_traced_note_keeps_a_scalar_rewritten_by_hand",
+    "dream::run::preimage_tests::forget_sources::fact_copies::an_uncited_confirmation_does_not_block_a_later_add_after_forget",
+    "dream::run::preimage_tests::forget_sources::fact_copies::forgetting_oak_keeps_another_entitys_records",
+    "dream::run::preimage_tests::forget_sources::fact_copies::forgetting_oak_keeps_maples_records",
+    "dream::run::preimage_tests::forget_sources::fact_copies::the_journal_uses_the_same_slot_name_as_undo_after_an_upgrade",
+    "dream::run::preimage_tests::forget_sources::fact_copies::only_surviving_facts_block_reinstating_a_corrected_source",
+    "dream::run::preimage_tests::forget_sources::fact_copies::fact_forget_erases_matching_corrections_including_identical_signals",
+    "dream::run::preimage_tests::forget_sources::fact_copies::a_reused_slot_has_no_old_evidence_but_the_dream_remembers_the_read",
+    "dream::run::preimage_tests::forget_sources::fact_copies::a_refused_signal_delete_keeps_the_fact_and_log",
+    "dream::run::preimage_tests::forget_sources::fact_copies::a_trace_waiting_to_be_written_cannot_attach_to_a_reused_slot",
+    "dream::run::preimage_tests::forget_sources::fact_copies::forgetting_a_list_blocks_replay_without_losing_a_second_member",
+    "dream::run::preimage_tests::forget_sources::fact_copies::an_undo_cannot_apply_a_forgotten_journal_to_a_new_value",
     "dream::run::preimage_tests::forget_sources::copies::forget_removes_the_event_and_undo_tolerates_its_absence",
     "dream::run::preimage_tests::forget_sources::copies::correction_invalidates_the_date_and_blocks_late_events",
     "dream::run::preimage_tests::forget_sources::copies::forgetting_a_replacement_keeps_its_predecessor_retired_without_a_preview",
@@ -213,6 +227,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::a_rollback_is_refused_behind_a_newer_failed_or_running_run",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_reports_a_failed_save_or_delete_and_the_next_one_finishes_it",
     # Issue #2721: an undo keeps what came after the dream.
+    "dream::run::preimage_tests::rollback_recorded::later::undoing_a_conversion_keeps_a_later_value_beside_the_list",
+    "dream::run::preimage_tests::rollback_recorded::later::undoing_a_conversion_is_not_held_up_by_an_older_value_that_came_back",
     "dream::run::preimage_tests::rollback_recorded::later::a_skip_never_quotes_a_forgotten_value_with_an_older_copy",
     "dream::run::preimage_tests::rollback_recorded::later::a_direct_removal_counts_even_when_undo_takes_the_last_member",
     "dream::run::preimage_tests::rollback_recorded::later::only_a_recorded_direct_removal_here_after_the_replacement_counts",

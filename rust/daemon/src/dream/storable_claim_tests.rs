@@ -23,6 +23,11 @@ fn model(claims: Value, lessons: Value) -> Extractor {
     model_with(move |_| (200, claims.clone()), lessons)
 }
 
+/// A model that reads every memory and finds nothing to keep.
+pub(crate) fn finds_nothing() -> Extractor {
+    model(json!({"claims": []}), json!({"lessons": []}))
+}
+
 #[path = "retry_tests.rs"]
 mod retry;
 
