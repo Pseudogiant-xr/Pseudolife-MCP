@@ -1111,10 +1111,15 @@ fn stops_for_backups(home: &Home, folder: &Path) {
 /// nothing of. Its backups are recognised by their names.
 #[test]
 fn backups_that_no_variable_names_stop_it_first() {
-    for place in 0..7 {
+    for place in 0..9 {
         let home = Home::new();
         home.install();
-        let data = in_what_goes(&home).swap_remove(place);
+        let mut places = in_what_goes(&home);
+        // Names like those of the program, which go on Windows.
+        let layout = home.layout();
+        places.push(layout.launcher.with_file_name(".native-launcher-mine"));
+        places.push(layout.root.join(".removing-mine"));
+        let data = places.swap_remove(place);
         std::fs::create_dir_all(data.join("backups")).unwrap();
         std::fs::write(data.join("backups").join(DUMP), "mine").unwrap();
         std::fs::create_dir_all(data.join("documents")).unwrap();
