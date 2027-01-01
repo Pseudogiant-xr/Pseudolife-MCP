@@ -260,9 +260,12 @@ fn a_task_is_ours_as_long_as_it_runs_what_we_wrote() {
     // The daily backup, as it is and with settings of its own.
     let script = |set: &str| {
         use crate::cli::update::schedules::backup_job::encoded;
-        encoded(&format!("{set}& '{launcher}' 'backup' '--due';exit $LASTEXITCODE"))
+        encoded(&format!(
+            "{set}& '{launcher}' 'backup' '--due';exit $LASTEXITCODE"
+        ))
     };
-    let shell = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+    let shell = format!(r"C:\Windows\{}", crate::windows_powershell::PROGRAM);
+    let shell = shell.as_str();
     let set = "$env:PSEUDOLIFE_MCP_DATA_DIR='C:\\d';$env:DOCKER_HOST='h';$env:PSEUDOLIFE_DOCKER='C:\\docker.exe';";
     for (program, arguments, want) in [
         (launcher, "\"backup\" \"--due\"".into(), Task::Scheduled),

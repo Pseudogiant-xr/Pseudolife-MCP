@@ -29,8 +29,8 @@ pub(crate) mod backup_job;
 mod reschedule;
 pub(crate) use reschedule::{
     Blocker, Definition, Installed, Stop, TARGET, Task, installed, installed_kind, load_units,
-    one_action, own_backup, own_launcher, preflight, reschedule, retoken, task, task_again, task_text,
-    windows_tasks,
+    one_action, own_backup, own_launcher, preflight, reschedule, retoken, task, task_again,
+    task_text, windows_tasks,
 };
 
 const LAYOUT: &[&str] = &[
