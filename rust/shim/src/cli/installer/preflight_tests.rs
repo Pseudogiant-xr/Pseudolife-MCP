@@ -5,7 +5,7 @@
 use super::*;
 use crate::cli::restore_cli::keeper;
 use serde_json::json;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 const BEGIN_LINE: &str = BEGIN;
 const END_LINE: &str = END;
@@ -22,6 +22,12 @@ struct Fake {
     busy: BTreeSet<u16>,
     /// Ports that cannot be bound while no service answers on them.
     unbindable: BTreeSet<u16>,
+    start: Instant,
+    elapsed: Cell<Duration>,
+    changes: BTreeMap<u16, (Duration, PortUse)>,
+    probe_time: Duration,
+    stack_after_wait: Option<bool>,
+    refresh_time: Duration,
     /// A checked port answered by the real host on another port (the tests
     /// cannot use the real 8765 and 5433).
     real: BTreeMap<u16, u16>,
@@ -45,6 +51,12 @@ impl Fake {
             volumes: vec![],
             busy: BTreeSet::new(),
             unbindable: BTreeSet::new(),
+            start: Instant::now(),
+            elapsed: Cell::default(),
+            changes: BTreeMap::new(),
+            probe_time: Duration::ZERO,
+            stack_after_wait: None,
+            refresh_time: Duration::ZERO,
             real: BTreeMap::new(),
             env: BTreeMap::new(),
             calls: RefCell::new(vec![]),
@@ -147,7 +159,13 @@ impl Host for Fake {
         if self.docker_fails {
             return refuse(failure.unwrap_or(DOCKER_UNSAFE));
         }
+        if args.starts_with(&["ps", "-a"]) && !self.elapsed.get().is_zero() {
+            self.elapsed.set(self.elapsed.get() + self.refresh_time);
+        }
         Ok(match args {
+            ["ps", "-a", ..] if self.stack_after_wait == Some(self.elapsed.get().is_zero()) => {
+                String::new()
+            }
             ["ps", "-a", ..] => self
                 .containers
                 .iter()
@@ -181,13 +199,28 @@ impl Host for Fake {
             other => panic!("unexpected Docker operation: {other:?}"),
         })
     }
+    fn now(&self) -> Instant {
+        self.start + self.elapsed.get()
+    }
+    fn sleep(&self, duration: Duration) {
+        assert!(!duration.is_zero());
+        self.elapsed.set(self.elapsed.get() + duration);
+        assert!(self.elapsed.get() <= Duration::from_secs(70));
+    }
     fn port_use(&self, port: u16) -> PortUse {
+        assert!(self.elapsed.get() < Duration::from_secs(70), "late probe");
+        if let Some(&(after, usage)) = self.changes.get(&port)
+            && self.elapsed.get() >= after
+        {
+            return usage;
+        }
         if let Some(real) = self.real.get(&port) {
             return RealHost::default().port_use(*real);
         }
         if self.busy.contains(&port) {
             PortUse::Listener
         } else if self.unbindable.contains(&port) {
+            self.elapsed.set(self.elapsed.get() + self.probe_time);
             PortUse::Unbindable
         } else {
             PortUse::Free
@@ -698,7 +731,7 @@ fn own_udp_publication_does_not_excuse_a_busy_tcp_lite_bank() {
     fake.containers.push(daemon);
     fake.busy.insert(8765);
     assert!(fake.refused().contains(LITE_REFUSED));
-    assert!(lite_refusal(&fake, &fake.containers, true, false).is_some());
+    assert!(check_lite(&fake, &fake.containers, true, false, &mut Ports::default()).is_err());
 }
 
 #[test]
@@ -955,17 +988,19 @@ fn the_port_decision_for_every_platform_row() {
         // Only an address-in-use refusal can be TIME-WAIT.
         (linux, probes(Failed, Some(Failed), Some(true)), Listener),
         // macOS and other Unix: a refused plain bind is never a pass, even
-        // were a reuse bind to succeed; only the wording follows the connect.
+        // were a reuse bind to succeed. A refusal can trigger a wait.
         (other, probes(InUse, None, Some(false)), Listener),
         (other, probes(InUse, None, None), Listener),
         (other, probes(InUse, None, Some(true)), Unbindable),
         (other, probes(InUse, Some(Bound), Some(false)), Listener),
         (other, probes(InUse, Some(Bound), Some(true)), Unbindable),
         (other, probes(Failed, None, Some(true)), Listener),
-        // Windows: a refused bind is a service, as before #1905.
+        // Mirrored WSL can leave the Windows port unavailable too.
+        (windows, probes(InUse, None, Some(true)), Unbindable),
+        (windows, probes(InUse, None, Some(false)), Listener),
         (windows, probes(InUse, None, None), Listener),
         (windows, probes(Failed, None, None), Listener),
-        (windows, probes(InUse, Some(Bound), Some(true)), Listener),
+        (windows, probes(InUse, Some(Bound), Some(true)), Unbindable),
     ];
     for (platform, probe, expected) in rows {
         assert_eq!(decide(platform, probe), expected, "{platform:?} {probe:?}");
@@ -992,17 +1027,16 @@ fn only_linux_turns_a_refused_plain_bind_into_a_pass() {
 }
 
 #[test]
-fn only_an_address_in_use_refused_connect_names_the_rerun() {
+fn only_an_address_in_use_refused_connect_earns_a_wait() {
     for platform in PLATFORMS {
         for plain in [Bind::InUse, Bind::Failed] {
             for reuse in BINDS {
                 for refused in CONNECTS {
                     let probe = probes(plain, reuse, refused);
-                    let rerun = decide(platform, probe) == PortUse::Unbindable;
+                    let wait = decide(platform, probe) == PortUse::Unbindable;
                     assert_eq!(
-                        rerun,
-                        platform != Platform::Windows
-                            && plain == Bind::InUse
+                        wait,
+                        plain == Bind::InUse
                             && refused == Some(true)
                             && !(platform == Platform::Linux && reuse == Some(Bind::Bound)),
                         "{platform:?} {probe:?}"
@@ -1014,17 +1048,142 @@ fn only_an_address_in_use_refused_connect_names_the_rerun() {
 }
 
 #[test]
-fn a_port_no_service_answers_on_names_the_rerun_not_a_service() {
+fn a_stopped_publisher_can_release_either_port_during_preflight() {
     for port in [8765, 5433] {
         let mut fake = Fake::new();
         fake.unbindable.insert(port);
-        assert_eq!(
-            fake.refused(),
-            format!(
-                "Port {port} cannot be bound yet, and no service answered on it: it was most likely used a moment ago by a service that has stopped. Rerun in about a minute. Nothing changed."
-            )
-        );
+        let after = Duration::from_secs(61);
+        fake.changes.insert(port, (after, PortUse::Free));
+        fake.check().unwrap();
+        assert!(fake.elapsed.get() >= after);
+        let warnings = fake.warnings.borrow();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains(&format!("Waiting for port {port}")));
+        assert!(!fake.env_file().exists());
+        // The pre-wait view of Docker is too old to authorise the install.
+        let calls = fake.calls.borrow();
+        assert_eq!(calls.iter().filter(|args| args[0] == "ps").count(), 2);
     }
+}
+
+#[test]
+fn a_slow_windows_refusal_leaves_time_to_retry_after_time_wait() {
+    let mut fake = Fake::new();
+    fake.unbindable.insert(8765);
+    fake.probe_time = Duration::from_millis(2100);
+    fake.changes
+        .insert(8765, (Duration::from_secs(64), PortUse::Free));
+    fake.check().unwrap();
+    assert_eq!(fake.warnings.borrow().len(), 1);
+}
+
+#[test]
+fn both_ports_share_one_wait_and_the_refusal_names_the_remaining_port() {
+    let mut fake = Fake::new();
+    fake.unbindable.extend([8765, 5433]);
+    fake.changes
+        .insert(8765, (Duration::from_secs(60), PortUse::Free));
+    let message = fake.refused();
+    assert!(message.contains("Port 5433 cannot be bound"), "{message}");
+    assert!(!message.contains("another service"), "{message}");
+    assert!(message.contains("Rerun in about a minute"), "{message}");
+    assert_eq!(fake.elapsed.get(), Duration::from_secs(70));
+    assert_eq!(fake.warnings.borrow().len(), 1);
+}
+
+#[test]
+fn a_listener_on_either_port_ends_the_wait_immediately() {
+    for port in [8765, 5433] {
+        for delay in [0, 4] {
+            let mut fake = Fake::new();
+            fake.unbindable.insert(8765);
+            let after = Duration::from_secs(delay);
+            fake.changes.insert(port, (after, PortUse::Listener));
+            let message = fake.refused();
+            assert!(message.contains(&format!("service listening on {port}")));
+            assert_eq!(fake.elapsed.get(), after);
+            assert_eq!(fake.warnings.borrow().len(), usize::from(delay != 0));
+        }
+    }
+}
+
+#[test]
+fn a_probe_can_finish_after_the_deadline_but_no_more_start() {
+    let mut fake = Fake::new();
+    fake.unbindable.extend([8765, 5433]);
+    // 7.5 seconds per round. The first probe at 67.5 s ends at 70.25 s.
+    fake.probe_time = Duration::from_millis(2750);
+    let message = fake.refused();
+    assert!(message.contains("Port 8765 cannot be bound"), "{message}");
+    assert!(message.contains("Rerun in about a minute"));
+    assert_eq!(fake.elapsed.get(), Duration::from_millis(70_250));
+}
+
+#[test]
+fn a_stack_that_restarts_during_the_wait_can_reclaim_its_port() {
+    let mut fake = Fake::new();
+    fake.write_env(&format!(
+        "{BEGIN_LINE}\n{END_LINE}\nPOSTGRES_PASSWORD=fixture-password\n"
+    ));
+    fake.containers.push(ours("daemon"));
+    fake.stack_after_wait = Some(true);
+    fake.unbindable.insert(8765);
+    fake.changes
+        .insert(8765, (Duration::from_secs(2), PortUse::Listener));
+    fake.check().unwrap();
+    assert_eq!(fake.elapsed.get(), Duration::from_secs(2));
+}
+
+#[test]
+fn a_slow_ownership_refresh_keeps_the_last_port_result() {
+    for usage in [PortUse::Free, PortUse::Listener] {
+        let mut fake = Fake::new();
+        fake.unbindable.insert(8765);
+        fake.changes.insert(8765, (Duration::from_secs(68), usage));
+        fake.refresh_time = Duration::from_secs(2);
+        if usage == PortUse::Free {
+            fake.check().unwrap();
+        } else {
+            assert!(fake.refused().contains("service listening on 8765"));
+        }
+        assert_eq!(fake.elapsed.get(), Duration::from_secs(70));
+    }
+}
+
+#[test]
+fn a_port_no_longer_published_by_our_stack_needs_its_own_check() {
+    for (delay, expected) in [
+        (0, "service listening on 8765"),
+        (2, "Timed out before checking port 8765"),
+    ] {
+        let mut fake = Fake::new();
+        fake.write_env(&format!(
+            "{BEGIN_LINE}\n{END_LINE}\nPOSTGRES_PASSWORD=fixture-password\n"
+        ));
+        fake.containers.push(ours("daemon"));
+        fake.stack_after_wait = Some(false);
+        fake.busy.insert(8765);
+        fake.unbindable.insert(5433);
+        fake.changes
+            .insert(5433, (Duration::from_secs(68), PortUse::Free));
+        fake.refresh_time = Duration::from_secs(delay);
+        let message = fake.refused();
+        assert!(message.contains(expected), "{message}");
+    }
+}
+
+#[test]
+fn a_migrated_lite_bank_uses_the_same_probe_when_ownership_is_refreshed() {
+    let mut fake = lite_fake();
+    initialized_bank(&first_lite_dir(&fake));
+    fake.write_env(&format!("{BEGIN_LINE}\n{END_LINE}\n"));
+    fake.volumes
+        .extend(["pseudolife-mcp-bank".into(), "pseudolife-mcp-state".into()]);
+    fake.unbindable.insert(8765);
+    fake.changes
+        .insert(8765, (Duration::from_secs(68), PortUse::Listener));
+    fake.refresh_time = Duration::from_secs(2);
+    assert!(fake.refused().contains(LITE_REFUSED));
 }
 
 #[test]
@@ -1038,6 +1197,7 @@ fn our_own_publication_is_not_refused_when_unbindable() {
     fake.containers.push(ours("daemon"));
     fake.unbindable.insert(8765);
     fake.check().unwrap();
+    assert!(fake.elapsed.get().is_zero());
 }
 
 #[test]
@@ -1057,9 +1217,8 @@ fn leftovers_on_the_lite_port_are_not_an_active_lite_bank() {
 
 // -- #1905: a stopped service's closed connections are not a service in use ---
 //
-// These open real sockets, so they are compiled for Unix only: on Windows a
-// connection in TIME-WAIT never blocks a bind of its port (measured on the
-// Windows dev VM, 24 November 2026), and that branch is unchanged.
+// These reproduce native Unix TIME-WAIT. The Windows case needs a
+// publisher inside WSL with mirrored networking.
 
 /// 127.0.0.1:`port` as a `sockaddr_in`.
 #[cfg(unix)]
