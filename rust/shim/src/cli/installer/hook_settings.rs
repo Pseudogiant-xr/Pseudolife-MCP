@@ -1,4 +1,4 @@
-//! `pseudolife-mcp installer hook-settings install|remove-legacy`: the
+//! `pseudolife-mcp installer hook-settings install|remove-legacy|plugin-active`: the
 //! settings.json / hooks.json edits `ops/install-hook.sh` made with python3.
 //!
 //! The script keeps its arguments, messages and backups, and passes what it
@@ -197,7 +197,8 @@ fn plugin_active(settings: &J, path: &Path) -> bool {
 }
 
 /// `plugin-active`: 0 when the plugin gives every Claude Code session its
-/// rules, 3 when it is missing, switched off or there for one project only.
+/// rules, 3 when it is missing, switched off or there for one project only,
+/// and when Claude Code runs no hooks at all.
 fn plugin_state() -> Result<u8, String> {
     let path = PathBuf::from(env("SETTINGS_PATH")?);
     let settings = fs::read_to_string(&path)
@@ -205,9 +206,13 @@ fn plugin_state() -> Result<u8, String> {
         .and_then(|text| pyjson::loads(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok())
         .flatten();
     Ok(match settings {
-        Some(settings) if plugin_active(&settings, &path) => 0,
+        Some(settings) if plugin_active(&settings, &path) && !hooks_off(&settings) => 0,
         _ => 3,
     })
+}
+
+fn hooks_off(settings: &J) -> bool {
+    matches!(settings, J::Dict(settings) if matches!(raw(settings, "disableAllHooks"), Some(J::Bool(true))))
 }
 
 fn groups_of(groups: &J) -> &[J] {

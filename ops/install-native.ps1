@@ -3227,7 +3227,8 @@ $claudeBlockWanted = $false
 if ($claudePluginInstalled -and ($clients -contains "claude")) {
     if ($instructionChoice -eq "append") {
         # As in ops/install-native.sh: a plugin that is switched off, or
-        # installed for one project, gives the other sessions no rules.
+        # installed for one project, and a Claude Code that runs no hooks give
+        # sessions no rules.
         $savedSettingsPath = $env:SETTINGS_PATH
         try {
             $env:SETTINGS_PATH = Join-Path $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE ".claude" }) "settings.json"
@@ -3237,9 +3238,9 @@ if ($claudePluginInstalled -and ($clients -contains "claude")) {
     }
     Step "pseudolife-memory Claude Code plugin detected - skipping Claude"
     if ($claudeBlockWanted) {
-        Write-Host "    hook. The plugin is not switched on for all projects, so the full"
-        Write-Host "    CLAUDE.md block is added, as requested. The plugin no longer"
-        Write-Host "    bundles an MCP server, so the transport is still wired below."
+        Write-Host "    hook. It is not certain that the plugin gives its rules to every"
+        Write-Host "    session here, so the full CLAUDE.md block is added, as requested. The"
+        Write-Host "    plugin bundles no MCP server, so the transport is still wired below."
     } else {
         Write-Host "    hook and CLAUDE.md block (the plugin provides the hook, which serves a"
         Write-Host "    compact memory core; the full block stays optional). The plugin no"

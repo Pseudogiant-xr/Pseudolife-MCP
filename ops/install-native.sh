@@ -241,7 +241,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 if [ -n "$NO_TOKEN" ] && [ -n "$NO_TOKEN_CLEARED" ]; then
-    echo "--no-token and --no-token=0 contradict each other: pass --no-token to install without a bearer token, or --no-token=0 to clear a recorded one. Nothing was changed." >&2
+    echo "--no-token and --no-token=0 contradict each other. The daemon needs a bearer token: pass only --no-token=0, which clears a recorded --no-token. Nothing was changed." >&2
     exit 2
 fi
 if [ -n "$TUNNEL" ]; then
@@ -3358,8 +3358,9 @@ CLAUDE_BLOCK_WANTED=""
 if [ -f "$plugin_registry" ] && grep -q "pseudolife-memory@pseudolife-mcp" "$plugin_registry" 2>/dev/null; then
     CLAUDE_PLUGIN_INSTALLED=1
     case " $CLIENTS " in *" claude "*)
-        # A plugin that is switched off, or installed for one project, gives
-        # the other sessions no rules, so there a requested append is written.
+        # A plugin that is switched off, or installed for one project, and a
+        # Claude Code that runs no hooks give sessions no rules, so there a
+        # requested append is written.
         if [ "$instruction_choice" = append ] &&
             ! SETTINGS_PATH="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" \
                 native_helper hook-settings plugin-active >/dev/null 2>&1; then
@@ -3367,9 +3368,9 @@ if [ -f "$plugin_registry" ] && grep -q "pseudolife-memory@pseudolife-mcp" "$plu
         fi
         step "pseudolife-memory Claude Code plugin detected — skipping Claude"
         if [ -n "$CLAUDE_BLOCK_WANTED" ]; then
-            echo "    hook. The plugin is not switched on for all projects, so the full"
-            echo "    CLAUDE.md block is added, as requested. The plugin no longer"
-            echo "    bundles an MCP server, so the transport is still wired below."
+            echo "    hook. It is not certain that the plugin gives its rules to every"
+            echo "    session here, so the full CLAUDE.md block is added, as requested. The"
+            echo "    plugin bundles no MCP server, so the transport is still wired below."
         else
             echo "    hook and CLAUDE.md block (the plugin provides the hook, which serves a"
             echo "    compact memory core; the full block stays optional). The plugin no"

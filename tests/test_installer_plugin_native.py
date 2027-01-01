@@ -474,7 +474,7 @@ def test_other_clients_do_not_touch_the_plugin(variant, tmp_path):
     assert state == ""
 
 
-ON, OFF, ONE_PROJECT = "on", "switched-off", "one-project"
+ON, OFF, ONE_PROJECT, NO_HOOKS = "on", "switched-off", "one-project", "no-hooks"
 
 
 def _run_instructions(variant, tmp_path: Path, *, choice: str, plugin: str | None,
@@ -494,7 +494,8 @@ def _run_instructions(variant, tmp_path: Path, *, choice: str, plugin: str | Non
     if plugin:
         _record_plugin(home, scope="project" if plugin == ONE_PROJECT else "user")
         (home / ".claude" / "settings.json").write_text(
-            json.dumps({"enabledPlugins": {PLUGIN_ID: plugin != OFF}}), encoding="utf-8")
+            json.dumps({"enabledPlugins": {PLUGIN_ID: plugin != OFF}, "disableAllHooks": plugin == NO_HOOKS}),
+            encoding="utf-8")
     client = require_native_binary() if choice == "append" and plugin else None
     if kind == "bash":
         read = _between("ops/install-native.sh", 'instruction_choice="${INSTRUCTIONS:', '\nHOOK_CLAUDE=""')
@@ -571,17 +572,17 @@ def test_claude_md_stays_as_it_is_beside_the_plugin(variant, tmp_path, choice):
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-@pytest.mark.parametrize("plugin", [OFF, ONE_PROJECT])
+@pytest.mark.parametrize("plugin", [OFF, ONE_PROJECT, NO_HOOKS])
 def test_an_append_is_written_where_the_plugin_gives_no_rules(variant, tmp_path, plugin):
     """Claude Code runs the hooks of a plugin that is switched on, and those
-    of a project's plugin in that project only. Without this the option is
+    of a project's plugin in that project only, and none with disableAllHooks. Without this the option is
     dropped for users who have the rules from nowhere else."""
     state, line, claude_md, out = _run_instructions(variant, tmp_path, choice="append", plugin=plugin)
     assert (ROOT / "examples" / "CLAUDE.memory.md").read_text(encoding="utf-8").strip() in (
         claude_md.read_text(encoding="utf-8"))
     assert state.startswith("appended:")
     assert line.startswith("[x] Standing file")
-    assert "not switched on for all projects" in out and "hook and CLAUDE.md block" not in out
+    assert "It is not certain that the plugin" in out and "hook and CLAUDE.md block" not in out
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
