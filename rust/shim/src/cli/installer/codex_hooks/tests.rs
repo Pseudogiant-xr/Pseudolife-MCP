@@ -2354,35 +2354,44 @@ async fn hooks_awaiting_approval_name_the_trust_flag() {
 }
 
 /// The installers end a run with what still needs the user. A no is no such
-/// thing, in the run that gave it and in every later one.
+/// thing, in the run that gave it and later while there are no hooks. Hooks
+/// that are there and lost their approval are.
 #[test]
 fn hooks_that_the_user_declined_are_not_missing() {
     use crate::setup::codex_hook_consent::write;
     let world = World::new();
     let home = world.home.clone();
-    let pending = || Report {
-        status: "pending".into(),
-        recovery: Some("PseudoLife hooks await approval.".into()),
+    const AWAIT: &str = "PseudoLife hooks await approval.";
+    const DECLINED: &str = "PseudoLife hooks stay off in Codex, as the user chose";
+    let report = |status: &str, recovery: &str| Report {
+        status: status.into(),
+        recovery: Some(recovery.into()),
         ..Report::default()
     };
-    let recovery = |report: &mut Report| {
-        as_chosen(&home, report);
-        report.recovery.clone().unwrap()
+    let said = |mut report: Report, answer| {
+        as_chosen(&home, answer, &mut report);
+        report.recovery.unwrap()
     };
-    assert!(recovery(&mut pending()).starts_with("PseudoLife hooks await approval."));
+    for recovery in [NOT_INSTALLED, AWAIT] {
+        assert_eq!(said(report("pending", recovery), None), recovery);
+    }
     write(&home, Consent::Yes).unwrap();
-    assert!(recovery(&mut pending()).starts_with("PseudoLife hooks await approval."));
+    for recovery in [NOT_INSTALLED, AWAIT] {
+        assert_eq!(said(report("pending", recovery), None), recovery);
+    }
     write(&home, Consent::No).unwrap();
-    assert!(
-        recovery(&mut pending())
-            .starts_with("PseudoLife hooks stay off in Codex, as the user chose")
-    );
-    // A failure stays one.
-    let mut failed = Report {
-        status: "unavailable".into(),
-        ..pending()
-    };
-    assert!(recovery(&mut failed).starts_with("PseudoLife hooks await approval."));
+    for recovery in [NOT_INSTALLED, AWAIT] {
+        let no = Some(Consent::No);
+        assert!(said(report("pending", recovery), no).starts_with(DECLINED));
+        // A failure stays one.
+        assert_eq!(said(report("unavailable", recovery), no), recovery);
+    }
+    assert!(said(report("pending", NOT_INSTALLED), None).starts_with(DECLINED));
+    assert_eq!(said(report("pending", AWAIT), None), AWAIT);
+    // Instructions that could not be written are still said.
+    let mut unwritten = report("pending", NOT_INSTALLED);
+    unwritten.instructions_error = Some((home.join("AGENTS.md"), "the cause".into()));
+    assert!(said(unwritten, None).ends_with("could not be written: the cause"));
 }
 
 /// A git runner answering by subcommand: `(code, output)` for `rev-parse`

@@ -163,8 +163,9 @@ and no terminal on stdin. A pseudo-terminal does not identify an agent: set
 that environment variable or pass the flag when no person can answer. The
 header says "Unattended install", and each default choice is reported.
 
-**How it ends.** The last lines name the connected apps and then either
-"Done." or what still needs you, one line for each point. The exit status
+**How it ends.** The last lines name the connected apps, what the
+installer cannot check for you, and then either "Done." or what still needs
+you, one line for each point. The exit status
 says the same:
 
 | Status | Meaning |
@@ -172,7 +173,7 @@ says the same:
 | 0 | Everything is set up |
 | 5 | It is set up, and the list at the end says what still needs you |
 | 2 | Refused; nothing was changed |
-| 1 | It stopped part way; a rerun finishes it |
+| 1 | It failed after something may have changed, for example during a download; run it again after the fix that it names |
 
 **What it does not grant.** These options take documented defaults; they do
 not grant consent to an optional firewall rule, exposure, hook trust or
@@ -577,7 +578,7 @@ refuses, changing nothing, when:
 - `PSEUDOLIFE_SHIM_ENGINE=python` is set (exit 2): unset it, or set it to
   `native`, and rerun;
 - an earlier install recorded a Python client choice in
-  `~/.pseudolife-mcp/client-engine` (exit 1): rerun with
+  `~/.pseudolife-mcp/client-engine` (exit 2): rerun with
   `PSEUDOLIFE_SHIM_ENGINE=native` (`$env:PSEUDOLIFE_SHIM_ENGINE = 'native'`
   in PowerShell), which moves the machine to the native client and removes
   the record.
@@ -623,7 +624,7 @@ start by itself blocks the move until that autostart is removed; [the tunnel
 guide](tunnels.md#autostart-and-private-storage) gives the commands and the
 rest of the cleanup.
 
-The tunnel was retired, so `--tunnel` (`-Tunnel`) is refused with exit 1
+The tunnel was retired, so `--tunnel` (`-Tunnel`) is refused with exit 2
 before the host changes.
 
 When the native installer sets up Codex with a daemon token (the local
@@ -633,16 +634,13 @@ while the daemon starts. A rejected token (HTTP 401 or 403) stops the check
 immediately. If the check fails, the installer completes the rest of the
 setup and skips Codex registration.
 
-If the native installer records a setup failure for a requested client (its
-connection, its plugin or hooks, or an unreadable Claude Code plugin
-registry), or native shim autostart fails for an extractor chosen by flag or
-typed at the prompt, it completes the remaining setup and exits with status 5.
-Its final summary names each failure and how to retry. Hooks awaiting approval
-and platforms without native shim autostart produce warnings. Clients selected
-by flag or at the prompt count as requested, including the default accepted
-with Enter. A rerun treats a restored list as requested only when the saved
-request matches the list. A detected-client failure produces a warning and
-allows a successful exit.
+If a part of the setup fails, the native installer completes the rest and
+exits with status 5. Its last lines name each open point and what to do about
+it: an app that could not be connected (named by you or detected), its plugin
+or hooks, Codex hooks that await approval, a model that the daemon cannot
+reach or that wants a key, and an extractor shim that does not start by
+itself. What the installer cannot check, such as the login in a registration
+of your own, stands above that list and does not change the exit status.
 
 On reruns, the native installer can check a client without changing its
 registration. It uses read-only helpers to inspect the Pseudolife entry in

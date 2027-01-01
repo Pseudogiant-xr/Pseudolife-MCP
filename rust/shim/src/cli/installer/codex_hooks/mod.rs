@@ -718,7 +718,7 @@ async fn hook_setup<H: Host>(
     let chosen: Vec<&Hook> = selected.iter().collect();
     if !manual::complete_set(&chosen, &source) {
         report.recovery = Some(format!(
-            "Hooks are not installed. The user decides: rerun the installer with {TRUST_YES}; --instructions append adds written instructions instead."
+            "{NOT_INSTALLED} The user decides: rerun the installer with {TRUST_YES}; --instructions append adds written instructions instead."
         ));
         return Ok(());
     }
@@ -887,13 +887,30 @@ pub(super) fn release_checkout_with(
     }
 }
 
-/// Hooks that the user said no to, in this run or an earlier one, are not
-/// missing. The installers match the first words and ask for nothing then.
-fn as_chosen(home: &Path, report: &mut Report) {
+/// The first words of the report for hooks that are not there.
+const NOT_INSTALLED: &str = "Hooks are not installed.";
+
+/// Hooks that the user said no to are not missing: in the run that said it,
+/// and later as long as they are not installed. Installed hooks that await
+/// approval after an earlier no are open all the same, because that no was to
+/// the installer's approval, not to reviewing them in Codex. The installers
+/// match the first words and ask for nothing then.
+fn as_chosen(home: &Path, answer: Option<Consent>, report: &mut Report) {
     use crate::setup::codex_hook_consent::{Recorded, read};
-    if report.status == "pending" && read(home) == Recorded::Answer(Consent::No) {
+    let missing = report
+        .recovery
+        .as_deref()
+        .is_some_and(|why| why.starts_with(NOT_INSTALLED));
+    if report.status == "pending"
+        && (answer == Some(Consent::No) || (missing && read(home) == Recorded::Answer(Consent::No)))
+    {
+        let instructions = report
+            .instructions_error
+            .as_ref()
+            .map(|(_, error)| format!(" Standing instructions could not be written: {error}"))
+            .unwrap_or_default();
         report.recovery = Some(format!(
-            "PseudoLife hooks stay off in Codex, as the user chose, so its sessions start without a memory briefing. To turn them on, review them in Codex /hooks, or rerun the installer with {TRUST_YES}."
+            "PseudoLife hooks stay off in Codex, as the user chose, so its sessions start without a memory briefing. To turn them on, review them in Codex /hooks, or rerun the installer with {TRUST_YES}.{instructions}"
         ));
     }
 }
@@ -931,7 +948,7 @@ pub(super) fn run(arguments: &[String]) -> u8 {
                 approved,
                 fallback_allowed,
             ));
-            as_chosen(&home, &mut report);
+            as_chosen(&home, answer, &mut report);
             report
         }
         (Err(error), _) => Report {

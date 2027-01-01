@@ -347,7 +347,7 @@ def baseline(release, path, scratch, output):
                                                              or "default Rust daemon is unavailable" in line)]
         receipt = {
             "platform": "linux-arm64",
-            "command": f"{installer()} --yes --client codex --extractor openai-only --firewall-rule no",
+            "command": " ".join([installer(), *DOCKER_FLAGS]),
             "exit_code": result.code, "seconds": result.seconds,
             "last_lines_sanitized": installer_tail(result.output),
             "installer_engine_lines": selected_engine,

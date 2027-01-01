@@ -14,8 +14,9 @@
 # MCP registration -> health. Re-running is safe; re-running with a different
 # -Extractor is the supported way to switch modes.
 # Exit status: 0 everything is set up; 5 it is set up, and the list at the end
-# says what still needs you; 2 refused, nothing was changed; 1 it stopped part
-# way, and a rerun finishes it.
+# says what still needs you; 2 refused, nothing was changed; 1 it failed after
+# something may have changed: run it again after the fix that it names.
+# (That of ops\install.ps1. This file started by itself ends some refusals with 1.)
 #
 #   ops\install.ps1                                    # interactive
 #   ops\install.ps1 -Extractor sidecar -Client codex   # non-interactive
@@ -191,7 +192,7 @@ $interactive = ([Environment]::UserInteractive -and -not [Console]::IsInputRedir
 # Redirected stdin alone chooses nothing: a first install then stops at "the
 # user's answers".
 $installerUnasked = -not $interactive -and -not $Yes -and $env:PSEUDOLIFE_UNATTENDED -ne '1' -and
-    -not $Extractor -and -not $ClientOnly -and -not $DaemonUrl -and -not $env:PSEUDOLIFE_MCP_DAEMON_URL
+    -not $Extractor -and -not $ClientOnly
 if (-not $interactive -and -not $installerUnasked) {
     Write-Host "Unattended install: no prompts; documented defaults apply (explicit flags override)."
 }
@@ -392,8 +393,11 @@ $script:nativeProbed = $false
 # Set at this run's first change to the host (a write or a container): from
 # then on an exit is told as a run that stopped part way, never "nothing
 # changed" (the try/finally at the end). nativeInstalledAt names the native
-# client once it is installed.
+# client once it is installed. nativeMayHaveChanged is set before a step that
+# can change the host and still fail without a word about it: such a failure is
+# no refusal either.
 $script:nativeHostChanging = $false
+$script:nativeMayHaveChanged = $false
 $script:nativeInstalledAt = $null
 $script:nativePartWaySaid = $false
 $script:nativeRunDone = $false
@@ -854,6 +858,52 @@ public static extern uint GetConsoleOutputCP();
     }
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 } catch { }
+# >>> the user's answers >>>
+# No terminal to ask on, and no choice made: the defaults would decide about
+# many GB of disk and about where the user's notes go. Asked before anything is
+# downloaded. A rerun has its answers in the managed block of ops\.env, and so
+# has an install from before they were recorded there. An address of another
+# computer makes a client-only install; one of this computer does not.
+function Test-NamesThisComputer([string]$Url) {
+    return ($Url -replace '^.*?://', '') -match '^((.*\.)?localhost([:/].*)?|127\..*|\[::1\].*|\[::ffff:127\..*)$'
+}
+function Show-QuestionsForTheUser {
+    $found = @("claude", "codex", "gemini" | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }) -join ","
+    Write-Host "Nothing was changed: there is no terminal to ask on, and no choice on the command line."
+    Write-Host "If you are a coding agent, put these questions to the user, then run the installer with the answers."
+    Write-Host ""
+    Write-Host "  1. Where does the memory bank live?"
+    Write-Host "     On this computer: no flag. It needs Docker; on Linux, members of the docker group can become root."
+    Write-Host "     On another computer that already runs it: -ClientOnly -DaemonUrl <url> -PairingCode <code>, and questions 3 and 4 only."
+    Write-Host "  2. Which model reads the notes and turns them into facts?"
+    # >>> extractor catalogue: mode question >>>
+    Write-Host "     -Extractor sidecar: a local model on this computer. The notes stay here. Needs 13 GB of free disk, and 10 GB of memory for Docker."
+    Write-Host "     -Extractor claude-only: Claude, through this computer's Claude Code login (Max plan). The notes go to Anthropic. Needs 9 GB of free disk, and 4 GB of memory for Docker. No dreams while Claude does not answer."
+    Write-Host "     -Extractor claude-fallback: Claude as above, and the local model when Claude does not answer. Disk and memory as for sidecar."
+    Write-Host "     -Extractor openai-only: a GPT model, through this computer's Codex login (ChatGPT plan). The notes go to OpenAI. Needs 9 GB of free disk, and 4 GB of memory for Docker. No dreams while OpenAI does not answer."
+    Write-Host "     -Extractor openai-fallback: a GPT model as above, and the local model when OpenAI does not answer. Disk and memory as for sidecar."
+    Write-Host "     -Extractor endpoint -ExtractorUrl <url> -Model <name>: a model server you name (LM Studio, Ollama, vLLM, a hosted one). The notes go to that server. Needs 9 GB of free disk, and 4 GB of memory for Docker."
+    Write-Host "     -Extractor endpoint-fallback -ExtractorUrl <url> -Model <name>: that server, and the local model when it does not answer. Disk and memory as for sidecar."
+    # <<< extractor catalogue: mode question <<<
+    Write-Host "  3. Which apps share the memory? -Client <list>: claude, codex, gemini, claude-desktop, antigravity (found here: $(if ($found) { $found } else { 'none' }))."
+    Write-Host "  4. Only with codex: may Pseudolife's hooks run outside Codex's sandbox, and may Codex handle mail from other agents without asking?"
+    Write-Host "     Yes: -CodexHookTrust yes. Later updates then approve the hooks of each release too."
+    Write-Host "     No: -CodexHooks skip -Instructions append. Codex gets written instructions instead."
+    Write-Host ""
+    Write-Host "For example: ops\install.ps1 -Yes -Client $(if ($found) { "'$found'" } else { 'claude' }) -Extractor sidecar"
+    Write-Host "If the user leaves all of it to the defaults: ops\install.ps1 -Yes (the local model, every app found here, no Codex hooks)."
+}
+if ($installerUnasked) {
+    $askedUrl = if ($DaemonUrl) { $DaemonUrl } else { "$env:PSEUDOLIFE_MCP_DAEMON_URL" }
+    if ((-not $askedUrl -or (Test-NamesThisComputer $askedUrl)) -and
+            -not ((Test-Path -LiteralPath $envFile) -and @(Get-Content -LiteralPath $envFile) -ccontains $EnvBegin)) {
+        Show-QuestionsForTheUser
+        exit 2
+    }
+    Write-Host "Unattended install: no prompts; the recorded choices and documented defaults apply (explicit flags override)."
+}
+# <<< the user's answers <<<
+
 # >>> native client stage >>>
 # Fetched and verified before anything here changes: a refusal leaves the
 # host as it was. A rerun reads its recorded choices through it, so it is
@@ -922,45 +972,6 @@ if (-not $ClientOnly -and -not $DaemonUrl -and -not $env:PSEUDOLIFE_MCP_DAEMON_U
     if ($restoredExtractor) { Assert-ExtractorArgs }
 }
 # <<< recorded choices <<<
-# >>> the user's answers >>>
-# No terminal to ask on, and no choice made: the defaults would decide about
-# many GB of disk and about where the user's notes go. A rerun has its answers
-# in ops\.env, and so has an install from before they were recorded there.
-function Show-QuestionsForTheUser {
-    $found = @("claude", "codex", "gemini" | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }) -join ","
-    Write-Host "Nothing was changed: there is no terminal to ask on, and no choice on the command line."
-    Write-Host "If you are a coding agent, put these questions to the user, then run the installer with the answers."
-    Write-Host ""
-    Write-Host "  1. Where does the memory bank live?"
-    Write-Host "     On this computer: no flag. It needs Docker; on Linux, members of the docker group can become root."
-    Write-Host "     On another computer that already runs it: -ClientOnly -DaemonUrl <url> -PairingCode <code>, and questions 3 and 4 only."
-    Write-Host "  2. Which model reads the notes and turns them into facts?"
-    # >>> extractor catalogue: mode question >>>
-    Write-Host "     -Extractor sidecar: a local model on this computer. The notes stay here. About 11 GB of disk in all, and 7 GB of memory."
-    Write-Host "     -Extractor claude-only: Claude, through this computer's Claude Code login (Max plan). The notes go to Anthropic. About 5 GB of disk in all, and 2 GB of memory. No dreams while Claude does not answer."
-    Write-Host "     -Extractor claude-fallback: Claude as above, and the local model when Claude does not answer. Disk and memory as for sidecar."
-    Write-Host "     -Extractor openai-only: a GPT model, through this computer's Codex login (ChatGPT plan). The notes go to OpenAI. About 5 GB of disk in all, and 2 GB of memory. No dreams while OpenAI does not answer."
-    Write-Host "     -Extractor openai-fallback: a GPT model as above, and the local model when OpenAI does not answer. Disk and memory as for sidecar."
-    Write-Host "     -Extractor endpoint -ExtractorUrl <url> -Model <name>: a model server you name (LM Studio, Ollama, vLLM, a hosted one). The notes go to that server. About 5 GB of disk in all, and 2 GB of memory."
-    Write-Host "     -Extractor endpoint-fallback -ExtractorUrl <url> -Model <name>: that server, and the local model when it does not answer. Disk and memory as for sidecar."
-    # <<< extractor catalogue: mode question <<<
-    Write-Host "  3. Which apps share the memory? -Client <list>: claude, codex, gemini, claude-desktop, antigravity (found here: $(if ($found) { $found } else { 'none' }))."
-    Write-Host "  4. Only with codex: may Pseudolife's hooks run outside Codex's sandbox, and may Codex handle mail from other agents without asking?"
-    Write-Host "     Yes: -CodexHookTrust yes. Later updates then approve the hooks of each release too."
-    Write-Host "     No: -CodexHooks skip -Instructions append. Codex gets written instructions instead."
-    Write-Host ""
-    Write-Host "For example: ops\install.ps1 -Yes -Client $(if ($found) { "'$found'" } else { 'claude' }) -Extractor sidecar"
-    Write-Host "If the user leaves all of it to the defaults: ops\install.ps1 -Yes (the local model, every app found here, no Codex hooks)."
-}
-if ($installerUnasked) {
-    if (-not $script:installerRerun -and -not $Extractor -and
-            -not ((Test-Path -LiteralPath $envFile) -and @(Get-Content -LiteralPath $envFile) -ccontains $EnvBegin)) {
-        Show-QuestionsForTheUser
-        exit 2
-    }
-    Write-Host "Unattended install: no prompts; the recorded choices and documented defaults apply (explicit flags override)."
-}
-# <<< the user's answers <<<
 
 # -- presentation helpers -------------------------------------------------------
 # Art and color are interactive sugar only: NO_COLOR unset, no -NoArt, and an
@@ -2005,6 +2016,7 @@ function Invoke-EndpointPreflight {
         # it serves the daemon there, not PowerShell's own request headers.
         Step "An extractor shim answered at $ExtractorUrl/models; it serves the daemon at this address."
     } elseif ($code -in 401, 403) {
+        $script:endpointWantsKey = $true
         Write-Warning "$ExtractorUrl/models answered HTTP $($code): the server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env (outside the installer's managed block) before the first dream."
     } elseif ($code -ge 100) {
         Write-Warning "$ExtractorUrl/models answered HTTP $($code). The server is reachable; if dreams fail, check that the URL is its OpenAI-compatible base (usually ending in /v1)."
@@ -2314,7 +2326,9 @@ if (-not $ClientOnly) {
         exit 2
     }
     # An unavailable Rust image or models refuse here with the helper's own
-    # cause and fix; nothing falls back to Python.
+    # cause and fix; nothing falls back to Python. By then the image, the model
+    # volume or a part of the models can be there.
+    $script:nativeMayHaveChanged = $true
     $engineFiles = @(Invoke-EngineHelper prepare --repo $repo --engine $composeEngine @defaultArgs | Where-Object { $_ })
     if ($LASTEXITCODE -ne 0) { exit 1 }
     # A Rust engine always comes with its overlay; without one the base file
@@ -2490,7 +2504,7 @@ if ($ClientOnly) {
 # predicted (a mint can still fail).
 if ($composeEngine -eq 'rust' -and $tokenState -notin 'minted', 'present') {
     [Console]::Error.WriteLine("The Rust daemon needs its bearer token, and this install has none ($tokenState): set PSEUDOLIFE_MCP_TOKEN in ops/.env, or rerun with -NoToken:`$false -Transport shim so the installer mints one. Nothing was started; any Rust image and models already downloaded stay for the rerun.")
-    exit 2
+    exit 1
 }
 # <<< engine token <<<
 
@@ -3696,6 +3710,12 @@ function Install-SelectedClient([string]$selectedClient) {
         } else {
             $agWhy = "$($agReport.recovery)"
             if (-not $agWhy) { $agWhy = "The native client stopped before it could report. Check ~/.gemini/config/mcp_config.json, then rerun." }
+            if ($agWhy.StartsWith("Custom entry preserved. Nothing to do if ", [StringComparison]::Ordinal)) {
+                # An entry of the user's own, which may well work.
+                $script:antigravityNote = $agWhy
+                Write-Warning "Google Antigravity: $agWhy"
+                return
+            }
             Write-ClientSetupFailure antigravity $agWhy
         }
         return
@@ -4408,8 +4428,10 @@ if ($shimAutostartFamily) {
             $autostartCode = $LASTEXITCODE
         } catch { $autostartCode = 1 }
         if ($autostartCode -eq 3) {
-            # The native client has already printed the task and its repair.
-            if ($extractorRequested -and -not $restoredExtractor) {
+            # The native client has already printed the task and its repair. A
+            # rerun has nothing to add while that task's shim answers.
+            $shimListens = try { [bool](Get-NetTCPConnection -LocalPort $ShimPort -State Listen -ErrorAction Stop) } catch { $false }
+            if (($extractorRequested -and -not $restoredExtractor) -or -not $shimListens) {
                 $script:extractorAutostartFailure = "An existing Windows scheduled task was left unchanged because it was registered from an elevated shell, belongs to another account, or its run-as account could not be verified. Ask the task owner or a Windows administrator to remove it before rerunning the installer with the same extractor mode."
             }
         } elseif ($autostartCode -ne 0) {
@@ -4916,8 +4938,12 @@ function Get-CodexHookCompletionReason {
         }
     }
 }
-function Get-ClientSetupWarnings {
+# What the installer cannot see for itself: said, but not counted as open.
+function Get-ClientSetupNotes {
     $script:httpCredentialWarnings
+    if ($script:antigravityNote) { "Google Antigravity: $script:antigravityNote" }
+}
+function Get-ClientSetupWarnings {
     if ($script:legacyClaude -eq "error") { "Claude Code legacy hook cleanup failed. See the repair above." }
     if ($script:codexRuntimeDefaults -eq "failed") { "Codex runtime defaults were not confirmed. $script:codexRuntimeRecovery" }
     if ($script:geminiGuardWarning) { "Gemini CLI stdio guard was not verified. Check the pseudolife-memory entry in $($script:geminiSettingsFile)." }
@@ -4928,6 +4954,12 @@ function Get-ClientSetupWarnings {
     }
     if ($script:extractorAutostartFailure) {
         "The model that reads the notes (${Extractor}): $script:extractorAutostartFailure"
+    } elseif ($script:endpointContainer -eq "unreachable") {
+        $state = if ($Extractor -like "*-fallback") { "the local model does its work" } else { "no notes are turned into facts" }
+        "The model that reads the notes (${Extractor}): The daemon's container cannot reach it, and until it can, $state. Make the server listen where the container can reach it, not only on 127.0.0.1; the warning above says how."
+    }
+    if ($script:endpointWantsKey -and -not (Get-EnvValue "PSEUDOLIFE_DREAM_API_KEY")) {
+        "The model that reads the notes (${Extractor}): The server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env, outside the installer's managed block, and rerun the installer."
     }
     if ($script:clientScheduleState -eq "failed") { "Automatic client updates were not scheduled. See the scheduling command above." }
     if ($script:consoleSigninWarning) { "Console sign-in did not finish. Run pseudolife-mcp console once the reported problem is fixed." }
@@ -4949,8 +4981,14 @@ function Get-ClientCompletionReasons([string]$Provider, [string]$ConnectionFailu
         }
         "codex" {
             # Who said no to the hooks, in this run or an earlier one, misses nothing.
-            if (-not $codexCredentialBootstrapFailed -and $CodexHooks -ne "skip" -and
-                $codexSetup.recovery -cnotlike "PseudoLife hooks stay off in Codex, as the user chose*") {
+            $declined = $hookState["codex"] -eq "pending" -and ($CodexHooks -eq "skip" -or
+                $codexSetup.recovery -clike "PseudoLife hooks stay off in Codex, as the user chose*")
+            if ($codexCredentialBootstrapFailed -or $declined) {
+            } elseif ($hookState["codex"] -eq "unavailable" -and $CodexHooks -eq "skip") {
+                if ($instrState["codex"] -notin "appended", "present") {
+                    "Codex setup did not finish, so Codex has no written instructions either. Fix the problem reported above and rerun the installer."
+                }
+            } else {
                 Get-CodexHookCompletionReason
             }
         }
@@ -4967,15 +5005,21 @@ foreach ($provider in $clients) {
         "antigravity" { "Google Antigravity" }
         "gemini" { "Gemini CLI" }
     }
-    if ($label -and -not $script:clientSetupFailures[$provider]) { $connectedClients += $label }
+    $asked = $provider -eq "antigravity" -and $script:antigravityNote
+    if ($label -and -not $asked -and -not $script:clientSetupFailures[$provider]) { $connectedClients += $label }
     foreach ($reason in Get-ClientCompletionReasons $provider $script:clientSetupFailures[$provider]) {
         $unfinished += "${label}: $($reason -replace '[\r\n]+', ' ')"
     }
 }
 $unfinished += @(Get-ClientSetupWarnings)
+$notes = @(Get-ClientSetupNotes | Where-Object { $_ })
 $script:nativeRunDone = $true
 Write-Host ""
 if ($connectedClients.Count) { Write-Host "Connected to the memory: $($connectedClients -join ', ')." }
+if ($notes.Count) {
+    Write-Host "The installer cannot check this for you:"
+    foreach ($part in $notes) { Write-Host "  - $part" }
+}
 if ($unfinished.Count) {
     Write-Host "Set up, but not finished. This needs you:"
     foreach ($part in $unfinished) { Write-Host "  - $part" }
@@ -4988,7 +5032,7 @@ Write-Host "Done. First session: tell your coding agent to remember something."
     try {
         Remove-NativeStage
         # ops\install.ps1 makes the exit status of it: see the header.
-        $global:pseudolifeInstallerRefused = -not $script:nativeHostChanging
+        $global:pseudolifeInstallerRefused = -not $script:nativeHostChanging -and -not $script:nativeMayHaveChanged
         # An exit after the run's first change to the host (an exit, an error or
         # Ctrl-C) says the run stopped part way; nothing is undone.
         if ($script:nativeHostChanging -and -not $script:nativeRunDone -and -not $script:nativePartWaySaid) {

@@ -22,6 +22,7 @@ from tests.user_path_guard import user_path_unchanged
 from rust.ci import release_version
 from tests import installer_sandbox
 from tests import native_client_stub as native_stub
+from tests.installer_fragments import needs_you
 from tests.native_helper_standin import require_native_binary
 from tests.test_installer_client_only_native import BASH, ROOT, _Shell, _q, _stub
 
@@ -480,7 +481,7 @@ def _shim_probe(shell: _Shell, *, mode: str = "claude-only", port: str = "8082",
                 container: int = 1, host_up: bool = True, ufw: str = "drop",
                 uname: str = "Linux", subnet: str = SUBNET, rule: str = "ask",
                 sudo_exit: int = 0, ip_ok: bool = True,
-                networks: dict[str, str] | None = None):
+                networks: dict[str, str] | None = None, finish: bool = False):
     """The probe block with stub docker, curl, ip, sudo and uname, under the
     installer's own `set -euo pipefail`. The container's request fails
     (``container``) until the stub sudo has added a rule."""
@@ -515,7 +516,8 @@ def _shim_probe(shell: _Shell, *, mode: str = "claude-only", port: str = "8082",
         + _block("endpoint container probe") + files
         + "sleep() { :; }\n"
         + "shim_container_probe\nprintf 'STATE=%s\\n' \"$ENDPOINT_CONTAINER\"\n"
-        + "describe_endpoint_container\n",
+        + "describe_endpoint_container\n"
+        + ("CLIENTS=''\n" + _block("client setup result") if finish else ""),
         strict="set -euo pipefail",
         extra_env={"FAKE_DOCKER_EXIT": str(container), "FAKE_UNAME": uname,
                    "FAKE_CURL_EXIT": "0" if host_up else "7",
@@ -539,6 +541,20 @@ def test_a_shim_the_container_reaches_passes(bash, tmp_path):
     assert "WARNING" not in proc.stderr
     assert not _calls(shell, "sudo")
     assert re.search(r"\[x\] Extractor shim", proc.stdout)
+
+
+@BASH
+@pytest.mark.parametrize("state,fix", [
+    ({"container": 0}, None), ({"rule": "yes"}, None),
+    ({}, UFW_RULE), ({"rule": "no"}, UFW_RULE), ({"mode": "claude-fallback"}, UFW_RULE),
+    ({"host_up": False}, "systemctl --user status pseudolife-sonnet-shim.service"),
+    ({"ufw": "off"}, "172.17.0.1 port 8082/tcp in this host's firewall"),
+    ({"subnet": "0.0.0.0/0"}, "172.17.0.1 port 8082/tcp in this host's firewall")])
+def test_a_shim_behind_a_firewall_is_not_done(bash, tmp_path, state, fix):
+    proc = _shim_probe(_Shell(bash, tmp_path), finish=True, **state)
+    assert proc.returncode == (5 if fix else 0), proc.stdout + proc.stderr
+    named = needs_you(proc.stdout)
+    assert [fix in line for line in named] == ([True] if fix else []), named
 
 
 @BASH

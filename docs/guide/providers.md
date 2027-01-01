@@ -922,8 +922,8 @@ pseudolife-mcp connect <address> --read-code --client antigravity
 ```
 
 If Antigravity already works with your bank, you have nothing to do, even when
-an installer run lists a custom entry as open (exit status 5). If it does not
-work yet and `connect` leaves the entry alone:
+an installer run names a custom entry. If it does not work yet and `connect`
+leaves the entry alone:
 
 1. Remove `pseudolife-memory` from `mcpServers` in
    `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added

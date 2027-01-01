@@ -8,9 +8,11 @@
   before.
 - The installer ends with one list: the connected apps, then "Done." or what
   still needs you. It used to print "Done." after warnings on another stream,
-  also when Codex had no hooks. A line about Codex hooks now says what
-  `--codex-hook-trust yes` allows and that you decide.
+  also when Codex had no hooks or the daemon could not reach the chosen model.
+  Where Codex hooks are missing, the line says what `--codex-hook-trust yes`
+  allows and that you decide.
 - The exit status says the same: 0 everything is set up, 5 one or more points
-  need you, 2 refused and nothing was changed, 1 stopped part way. Warnings,
+  need you, 2 refused and nothing was changed, 1 failed after something may
+  have changed. Warnings,
   detected apps and Codex hooks that await approval used to end with 0, and a
   refusal with 1, so a script that checks for 0 or 1 needs a look.

@@ -9,6 +9,7 @@ the Python client goes.
 """
 from __future__ import annotations
 
+import itertools
 import os
 from pathlib import Path
 import shutil
@@ -32,6 +33,15 @@ def needs_you(out: str) -> list[str]:
     named = lines[lines.index("Set up, but not finished. This needs you:") + 1:-1]
     assert named and all(line.startswith("  - ") for line in named), out
     return [line[4:] for line in named]
+
+
+def cannot_check(out: str) -> list[str]:
+    """What a run says above its last list without counting it as open."""
+    lines = out.splitlines()
+    if "The installer cannot check this for you:" not in lines:
+        return []
+    below = lines[lines.index("The installer cannot check this for you:") + 1:]
+    return [line[4:] for line in itertools.takewhile(lambda line: line.startswith("  - "), below)]
 
 
 def _marker_block(text: str, name: str) -> list[str]:

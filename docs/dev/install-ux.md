@@ -49,6 +49,7 @@ weight (disk, privacy, permissions) joins that list in both installers.
 **The end of a run is one list on stdout**, and its exit status agrees with
 it: 0 when everything is set up; 5 when it is set up and the list names what
 still needs the user, detected clients and hooks awaiting approval included;
-2 when it refused and changed nothing; 1 when it stopped part way. What the
-user chose not to have is not on the list. `needs_you` in
+2 when it refused and changed nothing; 1 when it failed after something may
+have changed. What the user chose not to have is not on the list, and what the
+installer cannot check itself stands above it and does not count. `needs_you` in
 `tests/installer_fragments.py` reads the list for the tests.
