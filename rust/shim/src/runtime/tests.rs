@@ -1127,7 +1127,7 @@ fn an_antigravity_without_an_entry_is_named_wherever_it_came_from() {
     let said = found().unwrap();
     assert!(said.contains(&own.display().to_string()), "{said}");
     fs::write(&file, "{").unwrap();
-    assert_eq!(found(), None, "no advice to copy from a file without an entry");
+    assert_eq!(found(), None, "no advice to copy from a broken file");
     fs::write(&file, entry).unwrap();
     fs::write(&own, "").unwrap();
     assert_eq!(found(), None, "an empty file takes the entry over");
