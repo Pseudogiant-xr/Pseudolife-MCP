@@ -147,7 +147,7 @@ fn run_in(docker: Docker, installer: bool, noted: &str) -> Ran {
     let answering = docker.clone();
     update.command_script = Some(Box::new(move |args| answering.lock().unwrap().act(args)));
     let outcome = Move {
-        compose: &words("-p pseudolife-mcp -f base.yml"),
+        compose: &words("-f base.yml -p pseudolife-mcp"),
         env: &Environment::new(),
         data: &data,
         installer,
@@ -168,7 +168,7 @@ fn run_in(docker: Docker, installer: bool, noted: &str) -> Ran {
         .filter(|call| !looks.iter().any(|look| call.contains(look)))
         .map(|call| {
             // The base files and the overlay by one word each.
-            let call = call.replace("compose -p pseudolife-mcp -f base.yml", "new");
+            let call = call.replace("compose -f base.yml -p pseudolife-mcp", "new");
             match call.split_once("docker-compose.keep-extractor.yml ") {
                 Some((_, rest)) => format!("old {rest}"),
                 None => call,
