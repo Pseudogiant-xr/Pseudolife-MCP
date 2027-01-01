@@ -304,6 +304,26 @@ impl Undo<'_> {
         // The audit log is saved whole, so an edit still waiting goes first.
         save_cortex(self.svc, ready).await?;
         let mut copy = ready.cortex.snapshot().slot_copy(key);
+        // A fact forget removes all of this slot's journal rows. A
+        // replacement written since then belongs to a different history.
+        let run = self.run.id;
+        let seq = rows[0].seq;
+        let present = crate::txn::with_client(db, |c| async move {
+            c.query_opt(
+                "SELECT 1 FROM dream_run_slots WHERE run_id=$1 AND seq=$2",
+                &[&run, &seq],
+            )
+            .await
+        })
+        .await
+        .map_err(internal)?;
+        if present.is_none() {
+            return Ok(Some(
+                rows.iter()
+                    .map(|_| ("skipped:deleted_later".into(), Contender::None))
+                    .collect(),
+            ));
+        }
         let named: BTreeSet<i64> = copy
             .store
             .records
