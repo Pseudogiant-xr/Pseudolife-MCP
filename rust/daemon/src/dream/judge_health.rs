@@ -6,12 +6,14 @@
 //!
 //! It lives in the process, like the stall record: a restart starts from
 //! none, and a judge that still fails is named again after
-//! [`ALERT_AFTER`] sweeps. The sweep is its only writer.
+//! [`ALERT_AFTER`] sweeps. Only the sweep adds to it; a changed Dream or Deep
+//! dream setting empties it.
 //!
 //! From then on the sweep leaves out the call that fails, for twice its
 //! interval and then twice as long after each failure, up to an hour
-//! (#2610). The pause begins when the sweep ends. A judge's second and third opinion pause on their own: one whose
-//! model is down does not stop the first.
+//! (#2610). The pause begins when the sweep ends. A judge's second and third
+//! opinion pause on their own: one whose model is down does not stop the
+//! first.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

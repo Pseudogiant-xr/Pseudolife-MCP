@@ -295,7 +295,8 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
 }
 
 /// Two judges on one endpoint, which answers one of them: that one is asked
-/// in every sweep while the other waits (#2610).
+/// in every sweep while the other waits (#2610). In the third sweep it takes
+/// two seconds, which the pause of the other does not lose.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_judge_that_works_is_asked_while_another_waits() {
@@ -304,6 +305,7 @@ async fn a_judge_that_works_is_asked_while_another_waits() {
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = calls.clone();
+    let mut junk_calls = 0;
     serve(listener, move |body| {
         let body: Value = serde_json::from_str(body).unwrap_or_default();
         let (status, answer) = match body["messages"][0]["content"].as_str() {
@@ -313,6 +315,10 @@ async fn a_judge_that_works_is_asked_while_another_waits() {
             }
             Some(JUNK_JUDGE_SYSTEM_PROMPT) => {
                 log.lock().unwrap().push("junk");
+                junk_calls += 1;
+                if junk_calls == 3 {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
                 let keep = json!({"verdicts": [{"id": 1, "verdict": "keep", "confidence": 0.5}]});
                 let said = json!({"message": {"content": keep.to_string()}});
                 (200, json!({"model": "fixture-judge", "choices": [said]}))
@@ -366,5 +372,11 @@ async fn a_judge_that_works_is_asked_while_another_waits() {
             _ => vec!["link", "junk"],
         };
         assert_eq!(asked, want, "sweep {sweep}");
+        if sweep == 3 {
+            let failures = &ready.dream_run.judge_failures;
+            let (_, link) = failures.failing(&svc.runtime_config()).remove(0);
+            let left = link.retry_at.unwrap() - crate::episodes::now();
+            assert!((1199.0..=1200.0).contains(&left), "{left}");
+        }
     }
 }

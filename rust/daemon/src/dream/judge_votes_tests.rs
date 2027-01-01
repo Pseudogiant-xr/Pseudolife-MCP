@@ -1575,9 +1575,9 @@ async fn a_judge_that_keeps_failing_waits_and_one_answer_ends_the_pause() {
     .await;
 }
 
-/// Switching dreams off and on again ends the pause, as it does for the
-/// extractor: the settings are then the ones the judge failed under. A save
-/// of something else does not.
+/// Switching dreams off and on again ends the pause, although the settings
+/// are then the ones the judge failed under. A save of something else does
+/// not.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_setting_changed_and_changed_back_ends_a_judges_pause() {
