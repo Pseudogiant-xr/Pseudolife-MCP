@@ -44,7 +44,7 @@ and asks once. Your settings files keep everything else in them.
 const GUIDE: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/install-and-move.md#remove-pseudolife";
 
 /// What a bank's own computer can do only as long as the program is there.
-const ONLY_WITH_US: &str = "Two things need this program, so do them before it goes: a last backup (pseudolife-mcp backup --keep-days 36500, which deletes no earlier one), and closing a Tailscale forward to the bank, if you set one up (pseudolife-mcp expose off). The daily backup of the bank ends with the program.";
+const ONLY_WITH_US: &str = "Two things need this program, so do them before it goes: a last backup (pseudolife-mcp backup --keep-days 36500, which deletes no earlier one), and closing a Tailscale forward to the bank, if you set one up (pseudolife-mcp expose off). The daily backup that Pseudolife set up ends with the program; a schedule of your own that runs ops/backup goes on.";
 
 /// Finished, or there was nothing to do.
 const DONE: u8 = 0;

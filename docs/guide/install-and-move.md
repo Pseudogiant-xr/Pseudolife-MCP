@@ -1094,7 +1094,8 @@ else stays and is named, and so does a service that you built something on,
 such as a drop-in file, a link or another timer. If
 `PSEUDOLIFE_MCP_DATA_DIR` names a folder other than `~/.pseudolife-mcp`, the
 command leaves everything in it alone and names the folder; only the program
-itself goes, if that is the folder it was installed in. Where you put a link
+itself and the client's `extractor-settings` folder go, if they are in it.
+Where you put a link
 in the place of a folder of Pseudolife's, the link and what it leads to stay
 and are named. A program at a place of your own choice
 (`PSEUDOLIFE_SHIM_RUNTIMES` and `PSEUDOLIFE_SHIM_LAUNCHER`, or behind a link)
@@ -1121,10 +1122,11 @@ names other profiles that it finds beside them in your home folder
 On the machine that runs the bank, that command does not remove the bank's
 containers yet. `pseudolife-mcp uninstall --clients-only` does step 3 there,
 the extractors' autostarts, the daily backup and the scheduled update of
-step 2, the programs and the command of step 7, and the logins of step 8. A
-bank that stays has no daily backup from then on. Two things need the
-client, so do them before you run it: the backup of step 1, and
-`pseudolife-mcp expose off` of step 2. By hand remain after it:
+step 2, the programs and the command of step 7, and the logins of step 8.
+The daily backup that Pseudolife set up ends with it; a task or a cron line
+that runs a backup script from `ops` goes on. Two things need the client, so
+do them before you run it: the backup of step 1, and `pseudolife-mcp expose
+off` of step 2. By hand remain after it:
 
 - in step 2, the Console's tailnet address, and the jobs that you registered
   with the scripts in `ops`;
