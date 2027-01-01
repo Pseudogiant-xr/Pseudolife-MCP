@@ -2282,6 +2282,13 @@ async fn a_refused_journal_row_saves_neither_member_changes_nor_events() {
     .await;
 }
 
+/// The repeat of an undo says where an earlier dream's changes are seen.
+/// It is all that a caller gets who lost the first answer with its hint.
+fn names_the_run_list(answer: &Value) -> bool {
+    let detail = answer["detail"].as_str().unwrap_or_default();
+    detail.contains("memory_dream(action=\"runs\")")
+}
+
 /// A failed pass wrote the very slot an older undo could not save. A
 /// later pass only confirmed it. Each must be undone in order, and the
 /// older undo must leave a change made after its first attempt alone.
@@ -2341,9 +2348,11 @@ async fn a_failed_dream_can_be_undone_to_finish_an_older_undo() {
     let again = rollback(&app, Some(json!(later))).await;
     assert_eq!(again["error"], "already_undone", "{again}");
     assert!(again.get("earlier_run").is_none(), "{again}");
+    assert!(names_the_run_list(&again), "{again}");
     let repeat = rollback(&app, Some(json!(confirmation))).await;
     assert_eq!(repeat["error"], "already_undone", "{repeat}");
     assert!(repeat.get("earlier_run").is_none(), "{repeat}");
+    assert!(names_the_run_list(&repeat), "{repeat}");
     let stale = rollback(&app, Some(json!(older))).await;
     assert_eq!(stale["error"], "stale_run_id", "{stale}");
     assert_eq!(stale["latest"], id, "{stale}");
