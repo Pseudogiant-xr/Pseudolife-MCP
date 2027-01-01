@@ -786,7 +786,11 @@ impl Update {
             args.extend([flag.into(), value]);
         }
         self.step("backing up the bank and /data before deploying...");
-        if run_cli(&args, None, 3600, !self.o.as_json).0 != 0 {
+        let earlier = (self.backup_job.script)();
+        let code = run_cli(&args, None, 3600, !self.o.as_json).0;
+        // Also when it failed: it may have got as far as its record.
+        (self.backup_job.script_ran)(earlier);
+        if code != 0 {
             return Err(UpdateError::new(format!(
                 "the backup failed; fix the backup error{}; nothing was deployed",
                 self.no_backup_offer()
@@ -813,15 +817,27 @@ impl Update {
         }
     }
     pub fn prune_rollbacks(&mut self, repository: &str) {
+        self.retire_rollbacks(repository, false);
+    }
+    /// Removes this project's rollback tags of `repository` past the newest
+    /// `--keep-rollbacks` and returns each removed tag with its image's id.
+    /// The newest are those of the newest images or, `by_stamp`, those taken
+    /// last: after a downgrade the two differ.
+    pub(super) fn retire_rollbacks(
+        &mut self,
+        repository: &str,
+        by_stamp: bool,
+    ) -> Vec<(String, String)> {
+        let mut removed = vec![];
         let Some(scope) = &self.rollback_scope else {
             self.warn("rollback-tag retention skipped: no verified project scope");
-            return;
+            return removed;
         };
         let marker = format!("-pre-update-pl-{scope}-");
         let (code, out) = self.docker_call(&["ps", "-q"]);
         if code != 0 {
             self.warn("rollback-tag retention skipped: cannot inspect running containers");
-            return;
+            return removed;
         }
         let mut in_use = BTreeSet::new();
         let ids: Vec<_> = out.split_whitespace().collect();
@@ -831,7 +847,7 @@ impl Update {
             let (code, out) = self.docker_call(&args);
             if code != 0 {
                 self.warn("rollback-tag retention skipped: cannot inspect running images");
-                return;
+                return removed;
             }
             in_use.extend(out.lines().map(str::to_owned));
         }
@@ -844,7 +860,7 @@ impl Update {
         ]);
         if code != 0 {
             self.warn("rollback-tag retention failed (deploy continues)");
-            return;
+            return removed;
         }
         let mut candidates = vec![];
         for reference in out.lines().map(str::trim).filter(|s| {
@@ -873,12 +889,20 @@ impl Update {
             if code == 0
                 && let Some((time, id)) = out.trim().split_once('|')
             {
+                // The filter above made the last 15 bytes a timestamp.
+                let time = if by_stamp {
+                    &reference[reference.len() - 15..]
+                } else {
+                    time
+                };
                 candidates.push((time.to_owned(), reference.to_owned(), id.to_owned()));
             }
         }
         candidates.sort_by(|a, b| b.cmp(a));
         for (_, reference, id) in candidates.into_iter().skip(self.o.keep_rollbacks) {
-            if self.report.rollback["tag"] == reference {
+            if self.report.rollback["tag"] == reference
+                || self.report.rollback["postgres"]["tag"] == reference
+            {
                 continue;
             }
             if in_use.contains(&id) {
@@ -891,8 +915,11 @@ impl Update {
                 self.warn(format!(
                     "rollback retention: docker rmi {reference} failed; leaving it"
                 ));
+            } else {
+                removed.push((reference, id));
             }
         }
+        removed
     }
     pub fn prune_cache(&mut self, repo: Option<&Path>) {
         if self.o.no_cache_prune {

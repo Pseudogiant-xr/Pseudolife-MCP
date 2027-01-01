@@ -657,7 +657,7 @@ fn capacity_notice(size: usize, memory: &crate::config::MemoryConfig) -> Option<
 /// `hook_session_start`: the rejected-token notice, the notices (a newer
 /// release, else a plugin version mismatch, else a hooks mismatch), for an
 /// authorized caller the
-/// dream-stall and (fresh starts only) capacity and review-queue lines, the session's
+/// dream-stall and (fresh starts only) backup, capacity and review-queue lines, the session's
 /// registration and handle line, then the startup body, or the continued
 /// context on a resume or compaction. Never fails.
 pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
@@ -703,19 +703,28 @@ pub async fn hook_session_start(app: &App, q: SessionStartQuery<'_>) -> String {
     } else {
         app.service.ready_if_initialized().await
     };
+    if authorized && let Some(storage) = app.service.snapshot().storage {
+        prefix.extend(storage.old_names.map(str::to_string));
+    }
     if authorized && let Some(ready) = &ready {
-        let stall = crate::briefing::dream_stall_line(&crate::briefing::current_stall(ready));
+        let config = app.service.runtime_config();
+        let stall =
+            crate::briefing::dream_stall_line(&crate::briefing::current_stall(ready, &config));
         if !stall.is_empty() {
             prefix.push(stall);
         }
         if !is_continued(q.source) {
+            let backups = crate::backup_notice::line(&app.service.data_dir);
+            if !backups.is_empty() {
+                prefix.push(backups);
+            }
             let size = ready.bank.read().expect("bank lock").entries.len();
             if let Some(line) = capacity_notice(size, &app.service.config.memory) {
                 prefix.push(line);
             }
             let health = crate::dream::service::review_queue_health(
                 ready,
-                &app.service.runtime_config(),
+                &config,
                 crate::episodes::now(),
                 false,
             )
@@ -777,9 +786,9 @@ mod tests {
     #[test]
     fn capacity_notice_tracks_the_configured_limit() {
         let mut memory = crate::config::Config::default().memory;
-        assert_eq!(capacity_notice(4199, &memory), None);
-        let warning = capacity_notice(4200, &memory).unwrap();
-        assert!(warning.contains("4200/5250"));
+        assert_eq!(capacity_notice(7999, &memory), None);
+        let warning = capacity_notice(8000, &memory).unwrap();
+        assert!(warning.contains("8000/10000"));
         assert!(warning.contains("memory.miras.preset to custom"));
         assert!(warning.contains("named flat"));
         assert!(warning.contains("PSEUDOLIFE_MCP_CONFIG"));

@@ -53,9 +53,6 @@ Missing-file checks preserve pathlib's ignored OS errors: Windows 21/123/1921
 and Unix EBADF/ELOOP, in addition to missing/not-a-directory. Other errors,
 including access denial, still produce the static 500 response.
 
-The shared harness's existing trust-bind scenario uses a mutants-feature-only
-listener override after the unchanged startup guard. Both guards see the
-configured wildcard host; both actual listeners bind only `127.0.0.1`. The
-harness refuses a binary without this capability before creating banks or
-launching a listener. Default-build CI runs the override test with its switch
+A mutants build can force the listener to `127.0.0.1` after the unchanged
+startup guard. Default-build CI runs the override test with its switch
 set and proves it stays disabled. Production bind policy is unchanged.

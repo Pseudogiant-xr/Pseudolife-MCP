@@ -636,7 +636,13 @@ fn a_stamp_another_backup_already_holds_is_refused_and_left_alone() {
     for name in &names {
         fs::write(backups.join(name), "another backup").unwrap();
     }
-    let stderr = assert_refusal(&run(home.path(), &["--data-dir", &text(&bank)]));
+    let mut backup = command(home.path());
+    // Derive the child's stamp in the zone used for the occupied names.
+    if let Some(zone) = std::env::var_os("TZ") {
+        backup.env("TZ", zone);
+    }
+    let output = backup.args(["--data-dir", &text(&bank)]).output().unwrap();
+    let stderr = assert_refusal(&output);
     assert!(
         stderr.contains(&format!("already exists in {}", backups.display()))
             && stderr.contains("a backup never replaces another's files"),

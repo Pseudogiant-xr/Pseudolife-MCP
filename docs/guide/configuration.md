@@ -8,17 +8,18 @@ backups. Part of the [user guide](../../README.md#documentation).
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v62). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
+| `PSEUDOLIFE_MCP_DATABASE_URL` | _(required)_ | Postgres DSN; Postgres is the source of truth (schema v63). The daemon refuses to start without it (exit code 2, "the Rust daemon requires PSEUDOLIFE_MCP_DATABASE_URL"): there is no file mode or embedded lite Postgres any more. The Docker tier's compose file sets it. |
 | `PSEUDOLIFE_MCP_STORAGE` | _(retired)_ | Chose file mode or the lite tier's embedded Postgres; both are retired and the daemon ignores it. |
 | `PSEUDOLIFE_MCP_DAEMON_URL` | `http://127.0.0.1:8765` | Daemon the shim connects to. Docker installs wait for the container. Native host-process autostart requires `PSEUDOLIFE_MCP_SERVE_COMMAND`. Use an HTTP(S) origin with a scheme, host and optional port. Leave out the path, user information, query and fragment. |
 | `PSEUDOLIFE_MCP_NO_SPAWN` | _(unset)_ | Set `1` on the **shim** to disable its spawn-a-daemon fallback: when nothing answers at `PSEUDOLIFE_MCP_DAEMON_URL` it waits up to 5 s for an external daemon instead, then starts the session without it (the last handshake it cached for that URL, retried until the daemon answers; see [the remote bank guide](remote-bank.md#when-the-daemon-is-unreachable)). The installers set this on every shim registration: the native shim starts a daemon only when `PSEUDOLIFE_MCP_SERVE_COMMAND` names one, and this setting rules that out too, so after a reboot the shim waits for Docker instead of racing it for the port. |
+| `PSEUDOLIFE_BACKUP_JOB` | _(unset)_ | Set `off` for the installer or `pseudolife-mcp update` to leave [the daily backup](#the-daily-backup) job alone, without a line about it. To switch the job off for good, use `pseudolife-mcp backup --unschedule`. |
 | `PSEUDOLIFE_MCP_HOST` / `_PORT` | `127.0.0.1` / `8765` | Daemon bind address. |
 | `PSEUDOLIFE_MCP_TOKEN` | _(unset)_ | Bearer token; **required** to bind a non-loopback host (a `PSEUDOLIFE_MCP_TOKENS` map also satisfies this). Maps to the reserved principal `default`, which keeps the `X-PL-Writer`/`PSEUDOLIFE_WRITER_ID` writer path. |
 | `PSEUDOLIFE_MCP_TOKEN_FILE` | _(unset)_ | Client-side private file containing the bearer token. The shim reloads it for each operation, so replacing its contents does not require a client restart. An explicitly configured file takes precedence over a literal token; an unavailable, unsafe or malformed file fails closed, and the error names the fix ([When the shim refuses its token file](#when-the-shim-refuses-its-token-file)). The daemon continues to use its own token configuration. |
 | `PSEUDOLIFE_MCP_PROXY_TIMEOUT_SECONDS` | `180` | Total deadline for one upstream shim operation, including connection and initialization. Accepts finite positive seconds; invalid values use the default. Set the client's tool timeout above this value to leave time for the shim's sanitized failure response. An uncertain write is never automatically replayed. |
 | `PSEUDOLIFE_MCP_TOKENS` | _(unset)_ | Per-principal bearer tokens: `token:principal,token:principal`. A matched token's principal **is** the writer id and keys the toolset tier (the identity axis that survives the MCP 2026-07-28 stateless core). Malformed entries are logged and skipped — a skipped token does not authenticate, and a map that parses to zero entries with no singular token refuses startup rather than running open. May be set alongside `PSEUDOLIFE_MCP_TOKEN`; the map wins for its tokens. Note the singular-token holder is fully trusted and may still assert any writer via `X-PL-Writer` — mint per-principal tokens when that distinction matters. |
 | `PSEUDOLIFE_MCP_TRUST_BIND` | _(unset)_ | Set `1` to allow a non-loopback bind without a token when the boundary is external (containerized, loopback-published). The compose daemon sets this; never set it for a host daemon. |
-| `PSEUDOLIFE_MCP_DATA_DIR` | `./data` (cwd-relative) | Holds `config.yaml` and the daemon's state; pre-v57 files left here (such as a ChromaDB document store) are imported by the release update, not by the daemon. The Docker tier's compose file sets it to `/data`, the daemon's state volume. |
+| `PSEUDOLIFE_MCP_DATA_DIR` | `./data` (cwd-relative) | Holds `config.yaml` and the daemon's state; pre-v57 files left here (such as a ChromaDB document store) require a Python import before Rust can read their contents. The Docker tier's compose file sets it to `/data`, the daemon's state volume. |
 | `PSEUDOLIFE_MCP_CONFIG` | `<data_dir>/config.yaml` if present, else built-ins | Override MIRAS / embedding / memory config. |
 | `PSEUDOLIFE_WRITER_ID` | `unknown` | Identifies this writer on every canonical write (schema v11). The shim forwards it as the `X-PL-Writer` header; the compose daemon defaults to `mcp-client`, and the installer pins `claude-code` / `claude-desktop` / `codex` / `gemini` / `antigravity` / `mcp-client` in `ops/.env` per the selected `--client`. Existing installs that predate the client selector should set `PSEUDOLIFE_WRITER_ID=claude-code` in `ops/.env` to keep their writer identity (and any `PSEUDOLIFE_MCP_TIER_MAP` keyed on it) stable. |
 | `PSEUDOLIFE_MCP_SHARED_HOST` | _(unset)_ | Set `1` on a stdio shim launcher serving multiple cloud/ChatGPT/Dot conversations without a supported per-conversation binding. It registers no board address and refuses mailbox operations, while memory and awareness calls remain available. Writer IDs `claude-desktop` and `tunnel` always use this guard. The operator setting takes precedence over Codex metadata and channel mode; it does not authenticate a caller. See [Delivery and recovery](#delivery-and-recovery). |
@@ -595,6 +596,7 @@ also when it names another bank. It changes only how the entry starts the client
 (`command`, `args` and `cwd`), and only when that is an old launcher of
 Pseudolife. If the entry has no token for this computer's bank, or the file
 cannot be read, the installer leaves both as they are and names the fix.
+If an earlier installer replaced the entry, [restore it in Gemini CLI](providers.md#gemini-cli).
 
 <a name="missing-launcher"></a>
 
@@ -641,8 +643,11 @@ configured.
 Run `pseudolife-mcp doctor --host codex` (or `--host claude-code`) from the
 registered command's environment. The `coordination` snapshot separates
 daemon reachability, bearer admission, saved-instance registration, advertised
-tools and configured wake. `ok` remains the runtime/MCP check; selecting
-`--agent-state` additionally requires successful registration verification.
+tools and configured wake. `ok` covers the runtime and MCP check, an extractor
+that dreams can reach, and hooks that you allowed or installed
+([Troubleshooting](troubleshooting.md#start-here) says when a machine without
+them stays ok); selecting `--agent-state` additionally requires successful
+registration verification.
 `generic` reports unsupported idle wake and next-turn pull; `claude-desktop`
 reports no per-conversation mailbox. A healthy endpoint or configured doorbell
 does not establish enqueue, host wake, receive or ack.
@@ -1174,6 +1179,10 @@ set, unless you gave it another end) no longer counts.
 
 It exits 0 when the owner leaves the board, when `--until-lease NAME` names a
 lease the owner no longer holds, after 14 days (`--max-age`), or on `--stop`.
+`--stop --owner ID` stops only that owner's watcher, on whichever state file
+it runs. With `--state`, a watcher running on that file is stopped, whoever
+owns it. If none runs there, the watcher of the owner is stopped instead,
+also when it runs on another file.
 It exits 2 when `gh` is missing or fails five polls in a row (an answer it
 cannot read counts as a failure), when its state cannot be written (after
 telling the owner, once it has started), or when the board refuses it. A
@@ -1848,10 +1857,12 @@ prefixes the same way, resolved among the caller's own mail
 (`ambiguous_reply`, `ambiguous_message_id`), so another mailbox's ids
 neither resolve nor make a prefix ambiguous. A direct send's receipt names
 the `recipient_agent_id` it resolved to. `to: "project:<name>"` sends to
-every attached, non-idle agent in that project except the sender, and
+every attached, non-idle agent in that project except the sender (the whole
+name counts, in upper or lower case alike), and
 `to: "all"` to every attached, non-idle agent on the board except the
 sender: the peers the list shows with `adapter_available`. One request id
-covers the burst, so a retry with it sends nothing again. The answer holds
+covers the burst, so a retry with it, `to` spelled as before, sends nothing
+again. The answer holds
 `recipients` and one receipt per recipient with its `message_id`, its
 `recipient_agent_id`, a `path` (`live` for an attached peer that opted into
 wake, `pull` for any other) and the
@@ -3359,8 +3370,9 @@ Pseudolife settings, and a T3 release can change them.
       sender's `history` keeps that address, one acknowledgement settles
       it, and a retry of the same send answers with a receipt naming where
       it is now (a sender of another principal sees the address it wrote).
-      The current session's own `history` does not list moved mail, because
-      `history` goes by the address a message was sent to (#2499).
+      The current session's `history` lists the message once, keeping the
+      original recipient. A message new to this history appears at its first
+      move to this session, so a cursor past the send still finds it.
       Mail from the maintainer (its passkey signature names the earlier
       address) and the daemon's own notices stay on the earlier address,
       and a copy of a request the thread already received (a fan-out that
@@ -3392,9 +3404,10 @@ Pseudolife settings, and a T3 release can change them.
     the thread again and the newer session is no longer live, it is admitted
     and reads its own address, and the newer row becomes the earlier one.
     While the newer session is live, that attach gets `duplicate_route`
-    instead, and the board then no longer links the two addresses: the
-    session reads mail at its own address while it runs, and mail sent there
-    after it ends is accepted and waits there (#2499). A takeover is never
+    instead. The earlier address stays marked `superseded`. It can still
+    receive direct mail while attached. Once its attachment lapses, the
+    board again refuses new sends there and the current session can pick
+    up unread mail as above. A takeover is never
     inferred for a Codex session, which holds no route, or across
     principals, threads or environments. The earlier row is pruned after
     seven days like any row, and not while unmoved mail names it; after that
@@ -3971,14 +3984,15 @@ The LongMemEval measurements cited in this section came from the Python engine.
   structurally inert with one band. It only bit on a multi-band preset
   with `recency_boost_enabled = true`, and those presets are retired.
 - **MIRAS preset `flat`** (default since 2026-08-15) — one band named
-  `flat` at capacity 5,250 (the previous continuum's summed total), with
-  a `balanced` retention policy. Eviction is a retention-scored **true
-  drop** that only fires at genuine capacity: it permanently deletes the
-  entry's row (superseded entries go first), is counted
-  (`memory_stats().true_drops` since start; `true_drops_total` and
-  `last_true_drop` all-time, kept in the `meta` table) and logged as a
-  WARNING naming the entry. A bank under real pressure is visible, never
-  silent.
+  `flat` at capacity 10,000 (5,250 up to release 0.34, the previous
+  continuum's summed total), with a `balanced` retention policy. A limit
+  you set yourself with the `custom` preset stays as you set it.
+  Eviction is a retention-scored **true drop** that only fires at
+  genuine capacity: it permanently deletes the entry's row (superseded
+  entries go first), is counted (`memory_stats().true_drops` since
+  start; `true_drops_total` and `last_true_drop` all-time, kept in the
+  `meta` table) and logged as a WARNING naming the entry. A bank under
+  real pressure is visible, never silent.
 
   This is the arm the preregistered flat-band verdict measured as tying
   the 8-band continuum on every gate (ranking, forced-eviction retention
@@ -4053,9 +4067,14 @@ The LongMemEval measurements cited in this section came from the Python engine.
      eviction.
 
   IDs, timestamps, supersession, episode links and other entry fields stay
-  unchanged, including rows in unrecognized bands. Capacity is at least
-  the old total, the complete row count and 5,250; larger banks use the
-  single-band custom layout below.
+  unchanged, including rows in unrecognized bands. When the old total and
+  the row count are both at most 5,250, the bank gets the default preset
+  and its limit of 10,000. A larger one gets the single-band custom layout
+  below, with the greater of the two as its limit; raise it if that leaves
+  too little room. The `capacity>=` in the command's report is not the
+  limit. After a migration it is the least the config must hold from then
+  on; for a bank that was flat already and never migrated, nothing is
+  recorded and the config stays free.
 
   Banks that have not run this migration still accept existing presets on
   the retired Python daemon. A migrated bank must keep its matching flat
@@ -4103,7 +4122,9 @@ The LongMemEval measurements cited in this section came from the Python engine.
   (by default `<data_dir>/config.yaml`) and restart the daemon. Set
   `max_entries` above both numbers in the warning. For a custom preset,
   raise it on the existing band. For the default preset, merge this example
-  under the existing `memory:` key, keeping the band name `flat`:
+  under the existing `memory:` key, keeping the band name `flat`. A bank
+  with more notes needs more memory and disk, and its server starts a
+  little later:
 
   ```yaml
   memory:
@@ -4111,7 +4132,7 @@ The LongMemEval measurements cited in this section came from the Python engine.
       preset: custom
       bands:
         - name: flat
-          max_entries: 10000   # size to the daemon's RAM and latency budget
+          max_entries: 20000   # size to the daemon's RAM and latency budget
           update_interval: 1000000000
           promotion_access_count: 1000000000
           promotion_surprise: 1.1
@@ -4871,6 +4892,10 @@ the writable bank's fingerprint is still `null`, `bank_identity_failed` is
 cause. Memory tools can serve as soon as their own initialization finishes,
 including while the identity retries in the background.
 
+`old_names_warning` appears only when a start could not correct names that
+the retired Python daemon stored ([Troubleshooting](troubleshooting.md#the-daemon)).
+`status` stays `"ok"`: the bank is served as the version before served it.
+
 During `init`, memory requests wait on the service or fail initialization.
 During `principals`, a bearer the environment does not match is refused
 with `503 principals_unavailable`. Readiness leaves `status` and the HTTP
@@ -4902,7 +4927,7 @@ and the fix for each:
 | `credential path must not contain redirects` | A folder on the path is a link another account could change, or a Windows reparse point that is not a link. The shim's stderr and the error name the link and the one fix ([Private files behind a symlink or junction](#private-files-behind-a-symlink-or-junction)). |
 | `credential file must be a private regular file` | It is a link, a junction, a hard link or not a file: replace it with a regular file holding only the token. |
 | `credential file contains an invalid bearer token` | Write only the token: one line, no spaces or control characters, at most 4096 bytes. |
-| `the token file is stored for another address` | The file `pseudolife-bank-address` beside it names another address than `PSEUDOLIFE_MCP_DAEMON_URL` ([Token files stored for an address](#token-files-stored-for-an-address)). The message names both. To use the address in use, run `pseudolife-mcp invite <name>` on its host, then `pseudolife-mcp connect <address> --read-code` here. |
+| `the token file is stored for another address` | The file `pseudolife-bank-address` beside it names another address than `PSEUDOLIFE_MCP_DAEMON_URL` ([Token files stored for an address](#token-files-stored-for-an-address)). The message names both. If the same bank moved, [move the client to its new address](remote-bank.md#moving-a-client-to-a-new-daemon). Leave the old token file and its address record intact. For a different bank, [pair this app](remote-bank.md#troubleshooting) with that bank. |
 | `the file that names the token's address is missing or damaged` | The file `pseudolife-bank-address` beside it is gone or does not hold one address. Pair this machine again, as above. |
 
 **Repairing a token file:** fix the file by hand as the account that runs
@@ -5270,12 +5295,56 @@ volume) and one-time legacy-import staging, *not* the live bank.
 > `pseudolife-mcp backup` first.** `stop` / `start` and `up -d --build`
 > keep both volumes.
 
+#### The bank survives a clean-up of Docker
+
+`docker compose down` removes the bank's containers, and
+`docker volume prune -a` then deletes every volume that no container uses.
+So the installer and `pseudolife-mcp update` start a small container beside
+the stack, `pseudolife-mcp-keep-volumes`, that does nothing but keep the
+bank's two volumes in use. It mounts them read-only, has no network, and
+starts again with Docker. After a change of a volume or of the PostgreSQL image
+a new one takes over before the old one goes, and has a number behind the name
+if the old one had none. While it runs, `docker compose down` followed by
+`docker system prune -a --volumes` and `docker volume prune -a` leaves the
+bank in place, and the next `docker compose up -d` starts with it. The search
+models, which such a prune takes, are downloaded again.
+
+These still delete the bank:
+
+- `docker volume prune -a` while the stack is down and that container is gone.
+  A stopped one still protects the volumes, but `docker container prune` and
+  `docker system prune` remove it;
+- `docker volume rm` once no container uses the volume;
+- deleting the whole `pseudolife-mcp` group in Docker Desktop, if you then
+  prune: the group can include that container;
+- a reset of Docker itself: "Clean / Purge data" or "Factory reset" in Docker
+  Desktop, or `wsl --unregister` of its distribution.
+
+So it does not replace a backup.
+
+```bash
+pseudolife-mcp installer keep-volumes off   # remove the container; updates leave it off
+pseudolife-mcp installer keep-volumes on    # start it again, while the stack is up
+```
+
+After a plain `docker rm`, the next update starts it again. A bank that keeps
+its files in folders of the computer needs no such container and gets none.
+The container holds the volumes that the bank's two containers mount now,
+whatever `ops/.env` names. No update moves PostgreSQL to another volume, so a
+copy of the bank in a new volume has no protection until the stack runs on it.
+After such a move, see with `docker inspect` that both containers mount the
+new volumes, then run `pseudolife-mcp installer keep-volumes on`; the
+installer and the next update do the same. For an image build or a test,
+`PSEUDOLIFE_KEEP_VOLUMES=off` in the environment stops the installer and
+`update` from starting it.
+
 **File mode is retired:** the daemon needs `PSEUDOLIFE_MCP_DATABASE_URL`
 and refuses to start without it, so a `data/` directory is never the bank.
 Files a pre-v57 install left in the state volume (a ChromaDB document store,
-`weights.pt`) are import-only: a bank below schema v57 or with pending legacy
-imports takes release-mode `pseudolife-mcp update`, which imports it through
-the archived 0.23.1 image before the Rust daemon opens it.
+`weights.pt`) are import-only. On a running Python installation, release-mode
+`pseudolife-mcp update` can import them through the archived 0.23.1 image.
+For a restored Docker backup, see
+[Recover documents from an old backup](#recover-documents-from-an-old-backup).
 
 ### Documents directory
 
@@ -5416,6 +5485,104 @@ pseudolife-mcp-daemon` re-establishes it.
 
 ## Backups
 
+### The daily backup
+
+**The bank is backed up every day.** The installer, and on an existing install
+the next `pseudolife-mcp update`, sets up a job in the computer's own
+scheduler: a systemd user timer on Linux
+(`pseudolife-backup.timer`), a scheduled task on Windows
+(`Pseudolife Backup`), a LaunchAgent on macOS (`org.pseudolife.backup`).
+The job needs no checkout. Installer and update print one line about it, and
+change nothing when it is in place. Once switched off, it stays off through
+later updates, also when you disabled it in the scheduler itself. After an
+update with `--daemon-only`, a client that is too old for the job says so;
+`pseudolife-mcp update --clients-only` then updates it and sets the job up.
+
+```bash
+pseudolife-mcp backup --schedule      # set it up again
+pseudolife-mcp backup --unschedule    # stop it; the backups stay
+```
+
+- **When it runs.** The job looks every hour whether the last good backup is
+  a day old, and backs up if so. A run missed because the computer was off,
+  asleep or without Docker is therefore made up within about an hour. A
+  backup that you make by hand counts too. After a failure it waits six hours
+  before it tries again, but only one hour if another command held the update
+  lock or a container of the bank was not there.
+- **Where they go.** `~/.pseudolife-mcp/backups`, outside every Docker
+  volume. On Linux and macOS only your user can read them; on Windows they
+  have the permissions of your user folder.
+- **What is kept.** Every backup of the last seven days, before those one a
+  week for four weeks, before those one every four weeks for about six months,
+  and always the newest eight, also after days without a backup. That is about
+  17 backups; one takes about 55 to
+  70% of the size of the bank. Only their age decides, never what the bank
+  holds.
+- **Whose backup it is.** Each backup has a small file beside it that says
+  which computer and which bank it is of
+  (`pseudolife_backup-<timestamp>.json`), so several banks can share a folder.
+  A run removes only backups of its own bank.
+- **Backups from before this job stay** until you delete them, because they do
+  not say whose they are. Each run tells you how many there are. The copy that
+  `update` makes in the same folder before it deploys is another matter: as
+  before, the next updates remove such copies after seven days, except the
+  newest three.
+- **To keep every backup,** make them in a folder of their own, for example
+  `pseudolife-mcp backup --out <folder> --keep-days 36500`. In
+  `~/.pseudolife-mcp/backups` the job also thins out the ones you make by hand.
+- **Something else already does it.** Installer and update add nothing when
+  they find a cron entry, a timer, a LaunchAgent or a scheduled task of yours
+  that runs `pseudolife-mcp backup` or a checkout's `ops/backup` script, and
+  say which. They cannot look into another user's crontab. So on an existing
+  bank they also add nothing when a checkout's script backed it up within the
+  last 26 hours, and name the command for the case that this was not a daily
+  job. A backup that `update` made with that script does not count, also when
+  that update was cut short after it. An entry of yours that has the job's own name is never replaced or
+  removed either; give it another name if you want the job beside it.
+- **While you are logged out (Linux).** A user's timers stop at logout unless
+  `loginctl enable-linger` is on for that user. The installer switches it on
+  and says so, or names the command when the system does not allow it.
+  `--unschedule` switches it off again only if the job had switched it on and
+  no other Pseudolife job needs it. On Windows and macOS the job runs while
+  you are logged in.
+- **For an image build or a test,** `PSEUDOLIFE_BACKUP_JOB=off` in the
+  environment keeps installer and update away from the scheduler.
+- **A machine without a bank** (a client-only install) gets no job. When
+  `move` takes the bank to another machine, the old machine's job goes.
+
+**What the daily backup does not save.** Look at these before you rely on it:
+
+- **A loss noticed late can cost the notes between two kept backups.** Notice
+  within a week (seven new backups) that notes are gone, and yesterday's or an earlier day's backup
+  has them. After that, the newest backup from before the loss can be up to a
+  week older than the loss, and after about four weeks up to four weeks older;
+  notes written in between are gone. After a little under six months there can
+  be no backup from before the loss. To keep one for good, copy both of its files out of
+  the folder.
+- **A full disk stops new backups.** A run needs 2 GiB of free disk plus one and
+  a half times the size of the bank (8 GiB instead of 2 while the daemon is
+  stopped, because part of the bank cannot be measured then). With less it
+  fails, removes nothing and says how much the backups there take.
+
+**When the bank has shrunk, you are told.** If the notes, facts or lessons in a
+new backup are fewer by more than a quarter (and by at least ten), or gone,
+against the fullest backup of the last seven days, new sessions and
+`pseudolife-mcp doctor` say so with the numbers, for up to a week. It is
+information only: no backup is kept or removed because of it. If you did not
+delete the notes, [restore](#docker-banks-without-a-checkout) a backup from
+before.
+
+**When backups stop, you are told.** After 48 hours without a good backup, new
+sessions start with a line that says since when, and why the last try failed
+(for example, a full disk). `pseudolife-mcp doctor` shows the same and whether
+the job still stands in the scheduler. After a few days with the computer off,
+the line can show once, until the job has caught up within the hour. New
+sessions say nothing after `--unschedule`.
+
+These backups are on the same disk as the bank. For a broken disk or a lost
+computer, copy the folder elsewhere too; the checkout scripts below can keep a
+mirror.
+
 ### Docker banks without a checkout
 
 Run on the Docker host with the installed CLI and existing bank containers;
@@ -5433,10 +5600,14 @@ pair together and copy it off-disk.
 
 Options:
 
-- `--keep-days` defaults to 7. Docker rotation keeps or removes a dump and
-  its state archive together and always keeps the newest three pairs, so 0
-  leaves those three. 0 does not mean "never delete": to keep every backup,
-  pass a large number such as `36500`.
+- `--keep-days` defaults to 7. Without it, one pair for each of the four weeks
+  and the six months before stays too
+  ([what is kept](#the-daily-backup)); with it, only the days you name count.
+  Docker rotation keeps or removes a dump and
+  its state archive together and always keeps the newest eight pairs without
+  the option and the newest three with it, so 0 leaves those three. 0 does not mean "never delete": to keep every backup,
+  pass a large number such as `36500` and a folder of their own with `--out`,
+  because the daily job thins out the default one.
 - For nonstandard names, pass `--container <postgres>` and
   `--daemon-container <daemon>`.
 - `--db`, `--user` and `--db-port` override the database identity
@@ -5488,18 +5659,19 @@ again, the message names it instead of saying nothing was written.
 `pseudolife_state-…tgz`) and groups them by that timestamp:
 
 - A dump and an archive with one timestamp are a pair, kept or removed
-  together. The newest three pairs stay, and an older pair goes once both
-  of its files are older than `--keep-days`.
-- A file whose partner is missing is never removed: backup lists it as
-  `kept unpaired:` so you can delete it yourself. That covers one half
-  deleted by hand, a backup killed between its two renames, and the
-  state-only safety archive the Python restore writes when the database
-  did not exist.
+  together. The newest pairs stay (eight, or three with `--keep-days`), and
+  an older pair goes once both of its files are older than `--keep-days`.
+- A file whose partner is missing is never removed. If its small file still
+  says that it is of this bank, as after one half was deleted by hand, backup
+  lists it as `kept unpaired:` so you can delete it yourself. Other halves
+  stay without a line: one left by a backup killed between its two renames,
+  one from before this job, and the state-only safety archive the Python
+  restore writes when the database did not exist.
 - Rotation never touches restore's safety pairs or a file a restore
   journal names. A safety pair an earlier native restore wrote under the
   backup names is kept by the `pseudolife_restore-<timestamp>.txt` note
-  beside it. One the Python restore wrote has no note and the same names
-  as a backup, so it rotates like one, as it did under the Python backup.
+  beside it. One the Python restore wrote has no note, but it does not say
+  which bank it is of either, so it stays until you delete it.
 - If the data directory cannot be listed or a restore journal in it cannot
   be read, rotation is skipped for that run with a warning that says why,
   and the new backup still succeeds.
@@ -5643,8 +5815,10 @@ sees it:
 Rerunning either command after an interruption at any step is safe. Safety
 backups are never rotated.
 
-**Free space:** Docker update, backup and restore check for at least
+**Free space:** Docker update and restore check for at least
 **8 GiB free** in Docker storage and the host filesystems used for backups.
+A backup alone needs 2 GiB plus one and a half times the size of the database
+and `/data` together (8 GiB when their size cannot be read).
 
 - The `backup` and `restore` commands stage the tar stream they copy out
   of each container on the selected backup destination's filesystem (the
@@ -5755,7 +5929,13 @@ documents since v57, are in Postgres).
   current state). A rehearsal and a real restore both read the dump and the
   state archive to their end first and stop, with nothing changed, if one is
   cut off or damaged. The safety backup a real
-  restore takes removes no older backup, whatever its age.
+  restore takes removes no older backup, whatever its age. A real restore
+  stops with the bank unchanged if Docker cannot confirm that the daemon
+  has stopped. With a state archive it also saves the stopped daemon's
+  current state as `pseudolife_safety_state-<stamp>-<random>.tgz` in the
+  backup folder and prints the path. If it cannot save that copy, it stops
+  before it replaces the database or the state, and the daemon stays
+  stopped. Rotation leaves that copy alone, so it stays until you delete it.
 
 Each dump also gets a `pseudolife_manifest-<stamp>.json` beside it: the
 per-table row counts, read from the dump itself. The manifests drive a
@@ -5784,11 +5964,26 @@ per-table row counts, read from the dump itself. The manifests drive a
   passes.
 
 The manifest is also copied into the daemon, and `/health` reports it as
-`last_backup` (`at`, `age_hours`, `rotation`). The key is absent until a
-backup script has run; `pseudolife-mcp backup` does not record one yet.
+`last_backup` (`at`, `age_hours`, `rotation`), as it does for
+`pseudolife-mcp backup`. The key is absent until the first backup.
 
-Deploys back up first, but nothing else backs up on a schedule. On
-Windows, register a daily run once:
+[The daily backup](#the-daily-backup) needs no checkout and is the simpler
+choice. It does not have the row check above: its old backups go by age alone.
+To have the checkout's script run every day instead, for example for its
+mirror, change over in this order, so that there is always one job and not two
+for good:
+
+1. Register the script's job, as below for your system.
+2. Run it once, and see that new files are in `data/backups/` (and on the
+   mirror).
+3. Switch the built-in job off: `pseudolife-mcp backup --unschedule`. Its
+   backups stay in `~/.pseudolife-mcp/backups`. New sessions no longer tell you
+   when backups stop; `pseudolife-mcp doctor` still shows the age of the last
+   one.
+
+To go back, remove the script's job first, then run
+`pseudolife-mcp backup --schedule`. On Windows the script's job is registered
+with:
 
 ```powershell
 ops\install-backup-task.ps1              # daily 03:00
@@ -5838,6 +6033,101 @@ On Linux/macOS, a cron entry
 that runs `ops/backup.sh` does the same job, but cron starts with a bare
 environment: set `PATH` (so it finds `docker`) and any
 `PSEUDOLIFE_BACKUP_MIRROR*` variables in the crontab itself.
+
+### Recover documents from an old backup
+
+Before 0.20.0, documents lived in the state archive. Restoring the SQL
+dump brings back the notes, but the Rust daemon cannot read that old
+ChromaDB store. Even a healthy daemon can return no documents.
+
+When you apply a dump **with its state archive**, the checkout scripts
+check for `/data/chromadb/chroma.sqlite3` before starting the daemon.
+They warn if the store exists and the bank has no completed
+`reference_chroma_import` marker. A completed import leaves the file
+behind. If the check itself fails, they say so. Neither warning stops
+the restore. A database-only restore skips this check.
+
+Keep the original dump and matching state archive together. If the archive
+is missing, find it first. The safety copies made during restore hold
+the bank you replaced. They cannot supply the missing documents.
+
+Use the **original pair** in the steps below, even if Rust has already
+opened the restored bank. A release update expects a healthy daemon, and
+starting Rust can advance the schema past the last version the importer
+can open (v59). Do not run the importer against that upgraded bank.
+
+**Make a new pair on a separate machine.** Use a disposable Linux amd64
+machine with Docker, a fresh checkout and no other banks, clients or
+scheduled jobs. Use only backups you trust. Copy the two files to the
+checkout root as `v56.sql.gz` and `v56.tgz` (the example used a 0.19.0
+backup). The pinned image is the 0.23.1 Python daemon. Only that daemon
+shares the temporary Postgres container's isolated network. Postgres
+accepts local connections without a password here. Keep the network
+isolated and publish no ports.
+
+Run this as a Bash script from the checkout root. If it exits early, keep
+the originals and stop there. The warning on the first restore is expected.
+The script waits for the import marker and prints the number of document
+chunks before saving the new pair.
+
+```bash
+set -euo pipefail
+umask 077
+unset PSEUDOLIFE_BACKUP_MIRROR PSEUDOLIFE_BACKUP_MIRROR_KEEP
+bridge=ghcr.io/pseudogiant-xr/pseudolife-daemon@sha256:1613e1bd0cb563e9119f0444ca97dea659fa143a16931f4c512f4959243fdcc8
+pg=$(docker run -d --network none --user 999:999 \
+  -e POSTGRES_USER=pseudolife -e POSTGRES_DB=pseudolife_memory \
+  -e POSTGRES_HOST_AUTH_METHOD=trust ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.34.0)
+sql() { docker exec "$pg" psql -XAt -v ON_ERROR_STOP=1 -U pseudolife -d pseudolife_memory -c "$1"; }
+for i in {1..60}; do
+  docker exec "$pg" pg_isready -h 127.0.0.1 -U pseudolife -d pseudolife_memory && break
+  sleep 1
+done
+sql 'SELECT 1'
+old=$(docker create --network "container:$pg" \
+  -e PSEUDOLIFE_MCP_DATABASE_URL=postgresql://pseudolife@127.0.0.1/pseudolife_memory \
+  -e PSEUDOLIFE_MCP_HOST=127.0.0.1 -e PSEUDOLIFE_MCP_DATA_DIR=/data "$bridge")
+ops/restore.sh --apply --no-start --container "$pg" --daemon-container "$old" \
+  --backup-file v56.sql.gz --state-archive v56.tgz
+schema=$(sql "SELECT value FROM meta WHERE key='schema_version'")
+[[ $schema =~ ^[0-9]+$ && $schema -le 59 ]]
+docker start "$old"
+check="SELECT value::jsonb->>'status' FROM meta WHERE key='reference_chroma_import'"
+for i in {1..120}; do
+  if [ "$(sql "$check")" = done ]; then break; fi
+  sleep 2
+done
+[ "$(sql "$check")" = done ]
+sql 'SELECT count(*) FROM reference_chunks'
+docker stop -t 60 "$old"
+mkdir recovered
+docker exec "$pg" pg_dump -U pseudolife -d pseudolife_memory -Z9 > recovered/bank.sql.gz
+docker run --rm --network none --volumes-from "$old:ro" --entrypoint tar \
+  "$bridge" czf - -C /data . > recovered/state.tgz
+gzip -t recovered/bank.sql.gz recovered/state.tgz
+tar tzf recovered/state.tgz >/dev/null
+```
+
+Check that the count makes sense for your documents. Keep the temporary
+machine isolated until you have verified the result, then retire it.
+
+**Restore on a fresh target.** A restore replaces the bank. Save any notes
+written since the original backup separately. These steps do not merge
+later edits. Transfer the `recovered` directory securely to the root of a
+checkout with an empty Docker installation of the bank, its Postgres
+container up and its daemon container created but stopped. Keep clients
+disconnected. If you use agent mailboxes, follow the
+[offline recovery procedure](coordination-recovery.md#restore-procedure)
+around this restore and finish it before starting the daemon.
+
+```bash
+ops/restore.sh --apply --no-start --backup-file recovered/bank.sql.gz --state-archive recovered/state.tgz
+```
+
+After checking the restored configuration and completing any mailbox
+recovery, run `docker start pseudolife-mcp-daemon`. Use `document_search`
+to find a document you remember before switching clients over. Keep both
+backup pairs until you have checked the result.
 
 ### Move a lite bank to Docker
 
@@ -6080,6 +6370,12 @@ pseudolife-mcp update --daemon-url https://bank.example.com
 - A local daemon container, even a stopped one, keeps the Docker update path.
   Docker with only other containers does not. If Docker is installed but
   unavailable, only a remote connection can take the client path.
+- A server that answers at a loopback address such as `127.0.0.1` while the
+  Docker in use has no container of it is in another Docker, or on another
+  computer behind a tunnel. The update then updates the apps and says in one
+  line that it did not update that server, and how to do so. If your apps reach
+  your own server by this computer's network address instead, the update does
+  not say it.
 
 **An older client may need one of these once**, after the bank has the new
 release:
@@ -6198,6 +6494,39 @@ its own repository (`pseudolife-daemon-rust` on a Rust host,
 `docker compose … up -d --no-deps pseudolife-daemon` command that
 redeploys it. A daemon that comes back healthy at a version other than the
 one pulled fails the update with that rollback and moves no client.
+PostgreSQL's image gets such a tag when the update recreates its container.
+Of both, the newest `--keep-rollbacks` (default 2) stay
+([what is removed](../runbooks/docker-disk-retention.md)).
+
+**An interrupted update.** If a release update is cut short (Ctrl+C, a
+closed window, a power cut), or its new server fails the health check, run
+`pseudolife-mcp update` again. Before it replaces a container, the update
+writes a note to `~/.pseudolife-mcp/update-engine/`, and the next run reads
+that note first:
+
+- the previous server was not replaced yet: it runs again, and the update
+  starts over with a fresh backup;
+- the new server is in place: the run starts it if it is down, checks it as
+  the interrupted run would have, and finishes the update;
+- only this computer's apps were left, or their step failed: it updates them;
+- the new server stays unhealthy: the run stops and prints the commands that
+  bring the previous one back. The note stays, so a later run checks again.
+
+Once the update is finished, that run also sets up [the daily
+backup](#the-daily-backup).
+
+This never touches the bank's volumes or the backup, and it leaves a server
+alone that you rolled back by hand or that the installer replaced meanwhile.
+It asks the server inside its own container, so it works with a server behind
+a proxy and with a Docker on another computer. A scheduled run does this repair
+only as far as no running server has to be stopped for it: it starts one that
+is down and goes on from there, and otherwise it leaves the repair to
+`pseudolife-mcp update` and says so on the board and in its log.
+`pseudolife-mcp update --check` and
+`pseudolife-mcp doctor` say when an unfinished update waits. If you switched
+Docker to another context since, switch it back first: the note belongs to the
+Docker engine the update ran on. A Docker that does not say which engine it is
+(a proxy that refuses `docker info`) gets no note, and the update says so.
 
 **Other details:**
 
@@ -6245,10 +6574,18 @@ On a Docker host, an attended `pseudolife-mcp update`:
    you had approved and that the release did not change; for a new or
    changed hook, and without your yes, it prints the step: approve them
    in Codex's `/hooks`
-   ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes)).
+   ([the conditions](providers.md#plugin-hooks-what-an-update-refreshes));
+9. starts [the container that keeps the bank's volumes](#the-bank-survives-a-clean-up-of-docker),
+   if it is not there;
+10. sets up [the daily backup](#the-daily-backup) when this bank has none, in
+    one line that names the command to switch it off. Where it is in place, or
+    something else already does it, or you switched it off, the update changes
+    nothing and says so. If it cannot be set up, the update still succeeds and
+    names the command to try again.
 
-Update, backup and restore each need at least 8 GiB free on the filesystems
-their preflight checks; a refusal for low space leaves the bank unchanged.
+Update and restore each need at least 8 GiB free on the filesystems
+their preflight checks (a backup alone needs
+[less](#docker-banks-without-a-checkout)); a refusal for low space leaves the bank unchanged.
 
 A host whose daemon was last deployed from a checkout keeps updating from
 that checkout: plain `pseudolife-mcp update` redeploys the checkout, and
@@ -6283,7 +6620,8 @@ deploy; [Docker disk retention](../runbooks/docker-disk-retention.md) has
 the weekly scheduled task and the manual `.vhdx` compact.
 
 > [!CAUTION]
-> Never run `docker system prune --volumes`, which deletes volumes.
+> Never run `docker system prune --volumes` or `docker volume prune -a`,
+> which delete volumes that no container uses.
 
 **A committed tree.** The image records the commit it was built from, and
 `/health` reports it as `build` (`git_sha`, `dirty`, `built_at`, and
@@ -6771,7 +7109,8 @@ unattended run hold an exclusive OS lock on `~/.pseudolife-mcp/update.lock`
 (under `PSEUDOLIFE_MCP_DATA_DIR` when that is set) until they exit; the OS
 drops it if the process dies, and the holder's pid sits beside it in
 `update.lock.pid`. An attended run that finds it held exits 2 with
-"another pseudolife-mcp update is running (pid N)" and changes nothing; the
+"another pseudolife-mcp update, restore, backup or move is running (pid N)"
+and changes nothing (all of these, the daily backup too, hold that lock); the
 unattended run treats it as a hold-off (exit 4, with a notice), never a
 failure. The unattended run reads the daemon's version again after taking
 the lock and before the backup and the rollback tag, so a release an
@@ -7066,8 +7405,8 @@ next session's note points at them.
 
 ## Schema version history
 
-The current Postgres meta version is **v62**; migrations are additive
-`ADD COLUMN IF NOT EXISTS` on daemon start.
+The current Postgres meta version is **v63**. The daemon applies additive
+migrations at startup.
 
 - **The one exception is v25 itself.** A vector *dimension* change on an
   existing column is not additive, so `ensure_schema` refuses to start
@@ -7149,12 +7488,13 @@ The milestones:
 | v54 | Maintainer messages and Board roles from the Console, proven by a passkey (2026-10-04). Three new tables: `maintainer_passkeys` (each WebAuthn credential the maintainer enrolled: its id, COSE public key, algorithm, sign count, label, who enrolled it, `pending`/`active`/`revoked` state, the end of its quarantine, its times, and `flagged_at` when its sign count went backwards), `maintainer_bootstrap` (the SHA-256 of each one-time host code that admits the first passkey, its expiry, which credential redeemed it, and `failed_attempts`, the wrong-code guesses that burn it at five) and `maintainer_nonces` (spent challenge nonces, kept 7 days past their payload's expiry so a clock step back cannot reopen one). `coordination_messages` gains `origin` (`agent`, or `maintainer` for a message the daemon verified from a passkey signature), `maintainer_proof` (the signed payload, authenticatorData, clientDataJSON, signature and passkey label, so a stored message can be re-verified) and `repudiated_at`. The challenge MAC key is the meta row `maintainer_secret_v1`. All three tables and the meta key stay out of logical exports (credentials of this deployment); a physical backup carries them. Additive/idempotent: `CREATE TABLE IF NOT EXISTS`, and the message columns are added only when missing. |
 | v55 | Board session names (2026-10-05). `coordination_agents` gains `name` (what the board shows for the row), `name_source` (who set it: `agent` — `memory_agents(action="update", name=...)` — over `harness` — the shim, from the title Claude Code or Codex already shows for the session — over `title` — a `memory_session_title` rename of the row's session; `''` means unnamed), `name_set_at` and `harness_name` (the newest harness title, kept while an agent name outranks it), plus a partial index on `episode` for the retitle path. An unnamed row reads as its label and the first 8 characters of its id. Additive/idempotent: the columns are added only when missing. |
 | v56 | Review-queue judge votes (2026-10-17). `edge_proposals` gains `judge2_verdict`, `judge2_confidence`, `judge2_model`, `judged2_at`, `judge2_relation`, `judge2_served_model` and `judge2_policy`: the link judge's second opinion beside its first (`link_judge_two_vote`, shadow by default). `entity_proposals` gains `judge2_served_model`, `judge2_policy`, `judge3_verdict`, `judge3_confidence`, `judge3_model`, `judged3_at`, `judge3_served_model` and `judge3_policy`: the merge judge's third opinion on a row whose first two disagree (`judge_tiebreak_mode`, shadow by default), and for each later vote the model its endpoint reported serving and that endpoint's judging-policy fingerprint. Both proposal tables gain `judge_served_model`: the model the first opinion's endpoint reported serving (`judge_model` is the configured name; the served name lived only in the judging memo, which every refresh prunes to pending rows). `merge_decisions` gains `votes` (JSONB): room for the judge votes a merge or junk proposal carried when it was decided, kept on the FK-free audit row because an accepted merge CASCADE-deletes the proposal with its votes; nothing writes it yet. All nullable; NULL = not asked (or, for a served model, not reported; for `votes`, no snapshot), the pre-v56 behaviour. Additive/idempotent (`ADD COLUMN IF NOT EXISTS`). |
-| v57 | Documents and CMS counters in the bank (2026-10-23). Ingested documents (`document_ingest` / `document_search`) move from the chromadb store under `<data_dir>/chromadb` into the `reference_chunks` table: chunk id (unchanged md5 of source, chunk index and text head), `source`, `chunk_index`, `text`, `embedding vector(1024)`, `metadata` (the chromadb metadata dict verbatim), `ingested_at` and `created_at`. Search is exact (`ORDER BY embedding <=> q, id COLLATE "C"`, no approximate index), so equal inputs serve equal results in one order. A start on a bank without the `reference_chroma_import` meta marker copies an existing chromadb store in once, committing page by page and writing the marker last, idempotently (`ON CONFLICT DO NOTHING`), reading a temporary copy so the store on disk stays byte-identical; vectors of another dimension are embedded again. Backups and transfers carry the documents inside the bank; an old backup whose documents are only in its state archive must go through release-mode `pseudolife-mcp update`, which imports them with the archived 0.23.1 image, before a Rust daemon opens the bank: the Rust daemon does not read that store. File mode has no document store (a deprecation: file mode retires with the Rust cutover, decision D1). The same bump adds `cms_counters`, one row (`id = 1`) for the CMS counters that `memory_state/weights.pt` holds: `interaction_count`, `logical_turn_count`, `tier_queries`, `tier_hits` and `surprise_history` (per band, JSONB), `consolidation_events` (JSONB), `preset_name` and `updated_at`; storage mode writes it on every save instead of the file, and a start on a bank without the row imports an existing `weights.pt` (or its `.bak`) and renames it `*.imported`; a file newer than an existing row is imported only when it counts at least as many interactions. It is bank-local (not exported), like the file was. Additive/idempotent. |
+| v57 | Documents and CMS counters in the bank (2026-10-23). Ingested documents (`document_ingest` / `document_search`) move from the chromadb store under `<data_dir>/chromadb` into the `reference_chunks` table: chunk id (unchanged md5 of source, chunk index and text head), `source`, `chunk_index`, `text`, `embedding vector(1024)`, `metadata` (the chromadb metadata dict verbatim), `ingested_at` and `created_at`. Search is exact (`ORDER BY embedding <=> q, id COLLATE "C"`, no approximate index), so equal inputs serve equal results in one order. A v57-era Python daemon starting on a bank without the `reference_chroma_import` meta marker copies an existing chromadb store in once, committing page by page and writing the marker last, idempotently (`ON CONFLICT DO NOTHING`), reading a temporary copy so the store on disk stays byte-identical; vectors of another dimension are embedded again. Backups and transfers carry the documents inside the bank; for an old Docker backup whose documents are only in its state archive, [import them on a separate machine](#recover-documents-from-an-old-backup). File mode has no document store (a deprecation: file mode retires with the Rust cutover, decision D1). The same bump adds `cms_counters`, one row (`id = 1`) for the CMS counters that `memory_state/weights.pt` holds: `interaction_count`, `logical_turn_count`, `tier_queries`, `tier_hits` and `surprise_history` (per band, JSONB), `consolidation_events` (JSONB), `preset_name` and `updated_at`; storage mode writes it on every save instead of the file, and a start on a bank without the row imports an existing `weights.pt` (or its `.bak`) and renames it `*.imported`; a file newer than an existing row is imported only when it counts at least as many interactions. It is bank-local (not exported), like the file was. Additive/idempotent. |
 | v58 | When each principal last connected, and the tokens the daemon refused (2026-10-30). Two new tables: `principal_activity` (one row per principal name, stored or environment — `PSEUDOLIFE_MCP_TOKENS` entries and `default` for `PSEUDOLIFE_MCP_TOKEN` — with `last_seen_at`, its last accepted request) and `rejected_bearers` (a refused bearer's first 8 hex SHA-256 characters as `hash_prefix`, never the token, with its `rejections` count and `first_seen_at` / `last_seen_at`; at most 1000 rows, none older than 90 days). The daemon keeps both in memory and writes them at most once a minute. `pseudolife-mcp invite --list` shows them (a last-seen column for every principal and a refused-tokens section; JSON `last_seen_at` and `rejected`), and `pseudolife-mcp doctor` prints the client's own `token_sha256_prefix` to match against. Serving telemetry of this daemon: both tables stay out of logical exports. Additive/idempotent: `CREATE TABLE IF NOT EXISTS`. |
 | v59 | Whose principals are the bank owner's, and the tables for Console sign-in (2026-11-02). `principals.owned` (`BOOLEAN NOT NULL DEFAULT TRUE`): every stored principal is the owner's unless `pseudolife-mcp invite --someone-else` made it someone else's; the migration marks every existing row the owner's, so an existing install needs no step. With the new config key `coordination.not_owner_principals` for environment principals, it decides whose mail the Console's Board shows: a token of the owner's sees the board metadata (never bodies) of all the owner's sessions, and any other token its own. `invite --list` gains an owner column. Two new tables, `console_sessions` (a signed-in browser: the SHA-256 of its token, the principal it acts as, what issued it and how, created, last used, expiry and revocation times) and `console_signin_codes` (a one-time sign-in code's SHA-256, the principal, issuer and origin it was issued for, its expiry and use), which `pseudolife-mcp console` and the Console's sign-in use (see [Signing in to the Console](#signing-in-to-the-console)); both are credentials and stay out of logical exports. `maintainer_passkeys.signs_in_as`: the principal a passkey will sign in to the Console as, filled once from the key's own `enrol` or `add` event in the board's audit log, and empty where retention pruned that event; a Console enrolment records it, and the passkey sign-in signs in as it (see [Signing in to the Console](#signing-in-to-the-console)). Additive/idempotent: guarded `ADD COLUMN` and `CREATE TABLE IF NOT EXISTS`. |
 | v60 | The host a board session runs in (2026-12-10). `coordination_agents` gains `host_kind` (`t3` for a session T3 Code runs, otherwise NULL), `host_thread_id` and `host_env` (the T3 thread and environment ids of the route the row was admitted to, never shown to another principal), `host_generation` (`BIGINT NOT NULL DEFAULT 0`: raised each time the row is admitted to a different route, never lowered) and `host_refused` (why a T3 row holds no route, shown only to the row's own principal), filled when the shim attaches a session and cleared when it attaches without a host. Existing rows read as no host, so nothing changes for them until their shim is updated. Additive/idempotent: guarded `ADD COLUMN`. |
 | v61 | T3 rings (2026-12-10). `coordination_agents` gains `ring_mode` (`TEXT NOT NULL DEFAULT 'listener'`; `t3` once a T3 Code session confirms the board may ring it through T3, back to `listener` on a withdrawal), `executor_env` and `executor_suspended` (the T3 environment a session may run `t3 thread send` in, and whether its claims are suspended after a fault), and the turn-order columns `t3_stand_down`, `t3_reported`, `t3_failed_attachment`, `t3_attachment`, `t3_attach_gen`, `t3_opened_at`, `t3_turn`, `t3_end_turn`, `t3_end_gen` and `t3_end_at`. `coordination_wakes` gains the T3 ring columns: `route` (`t3` for a ring carried by `t3 thread send`, otherwise NULL or `listener`), `host_state`, `origin_agent_id`, the claim (`claimed_by`, `claim_token`, `claimed_at`, `claim_until`, `claim_generation`), the retry clock (`host_attempts`, `retry_at`, `server_backoff`), the fence (`spawned_at`, `fence_attachment`, `fence_generation`, `fence_attached`, `fence_turn`, `fence_running`), the hourly send cap (`cap_env`, `cap_thread`, `cap_reserved`, `cap_charged`) and the outcome (`sent_at`, `host_run_id`, `host_error`, `unattended_at`), with the partial index `coordination_wakes_t3_idx` on T3 rings. Existing rows read as listener rows and listener rings, so nothing changes for them until their shim is updated. Additive/idempotent: guarded `ADD COLUMN` and `CREATE INDEX IF NOT EXISTS`. |
 | v62 | The project a session belongs to (2026-12-11). `client_sessions` gains `project`: the project name the session-start hook sent, case-folded and never a path, kept from the session's first registration that sent one, with the partial index `client_sessions_project_idx` on rows that have one. The briefing shows a lesson in that project's later sessions when the lesson's `episode:` provenance reaches one of the session's episodes, whatever its score against the project name. Existing rows read as no project until their session registers again, so their lessons keep the score rule. A lesson a dream learned from a batch of outcomes counts as a project's only when every outcome in the batch named its episode and the whole batch was the project's, so batch lessons learned before v62 never do. Additive/idempotent: guarded `ADD COLUMN` and `CREATE INDEX IF NOT EXISTS`. |
+| v63 | Independent link support (2026-12-31). `edges.has_unrecorded_support` records whether a link also came from an assertion without a recorded note. Adding the column leaves older rows NULL. A repeat or merge checks the existing sources before adding new ones. A link with no recorded notes keeps its independent support. An older link with recorded notes keeps the previous forgetting rule because the bank cannot tell whether it once had other support. |
 
 Later additions that write into these tables without new DDL are listed
 with the feature that added them rather than as schema milestones:

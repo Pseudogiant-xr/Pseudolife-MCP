@@ -200,7 +200,8 @@ fn every_recorded_cause_is_named_with_its_fix() {
             ),
             "Pseudolife-MCP: dreams stalled since <m> (extractor_unreachable): the extractor at \
              http://host.docker.internal:8082/v1 has a host name that does not resolve from the \
-             daemon; fix the host in its URL (`PSEUDOLIFE_DREAM_BASE_URL`, or the \
+             daemon; if the host is a container, start it (its name resolves only while it runs), \
+             otherwise fix the host in its URL (`PSEUDOLIFE_DREAM_BASE_URL`, or the \
              Console's Extractor panel when its settings source is `config`).",
         ),
         (
@@ -442,7 +443,10 @@ fn pushed_surfaces_never_carry_the_upstreams_words() {
                 false,
                 None,
                 Some("http://10.0.0.7:8083/v1"),
-                true,
+                super::StallSettings {
+                    fallback_only: true,
+                    ..Default::default()
+                },
                 now,
             );
         }
@@ -558,7 +562,10 @@ fn a_fallback_only_stall_names_the_fallbacks_settings() {
                 false,
                 None,
                 Some(url),
-                true,
+                super::StallSettings {
+                    fallback_only: true,
+                    ..Default::default()
+                },
                 now,
             );
         }
@@ -1116,7 +1123,7 @@ fn a_forced_fallback_pass_is_recorded_as_the_fallbacks() {
         for _ in 0..2 {
             super::record_auto_pass(
                 &mut t,
-                &mode,
+                crate::dream::extractor::stall_settings(&cfg, &|_| None),
                 failed.as_object().unwrap(),
                 // `run_auto`'s endpoint: the fallback when the mode forces it.
                 if configured == "fallback" {
@@ -1160,4 +1167,39 @@ fn a_refused_codex_cli_is_told_the_update_and_the_setting_that_reaches_it() {
         assert!(own.contains("rerun the installer with that `--model`"));
         assert!(!own.contains("Dreamer card"), "{own}");
     }
+}
+
+#[test]
+fn the_stall_and_notice_say_when_the_pending_notes_can_retry() {
+    let state = super::RunState::default();
+    let mut cfg = super::DreamConfig::default();
+    state.pause(&cfg, std::time::Instant::now());
+    let mut tracker = StallTracker::default();
+    let out = obj(&serde_json::json!({
+        "pulled": 1, "extractor_failed": true, "hold_phase": "extract",
+        "extractor_error": {"reason": "extractor_unreachable", "cause": "timeout"},
+        "retry_at": 1500.0
+    }));
+    for at in [100.0, 700.0] {
+        tracker.record_at(&out, false, None, None, at);
+    }
+    let mut stall = tracker.snapshot().0;
+    let record = stall.as_object_mut().unwrap();
+    state.add_retry(&cfg, record);
+    let retry = record["retry_at"].as_f64().unwrap();
+    assert!(retry > super::now());
+    let minute = |t: f64| format!("time {t}");
+    for text in [
+        stall_line_with(Some(record), None, minute),
+        stall_notice_text_with("begin", record, minute),
+    ] {
+        assert!(text.contains("since time 100"), "{text}");
+        assert!(text.contains(&minute(retry)), "{text}");
+        assert!(text.contains("still waiting"), "{text}");
+    }
+    cfg.revision = std::sync::Arc::new(());
+    let (_, mut notice) = tracker.take_notice(0.0).unwrap();
+    state.add_retry(&cfg, &mut notice);
+    assert_eq!(notice["since"], 100.0);
+    assert!(!notice.contains_key("retry_at"));
 }

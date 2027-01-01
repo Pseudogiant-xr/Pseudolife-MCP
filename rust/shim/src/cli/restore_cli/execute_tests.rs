@@ -119,6 +119,10 @@ pub(super) struct Fake {
     pub(super) late_unusable: Vec<(&'static str, &'static str)>,
     pub(super) late_unreadable: Option<&'static str>,
     pub(super) probes: usize,
+    /// What the daemon holds as `/data/last-backup.json`.
+    pub(super) last_backup: Option<String>,
+    /// What `du` says /data takes; without it nothing knows the bank's size.
+    pub(super) state_kib: Option<u64>,
 }
 
 impl Docker for Fake {
@@ -207,6 +211,7 @@ impl Docker for Fake {
         };
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
         match a.as_slice() {
+            ["exec", _, "sh", "-c", "stat -c %u:%g /data"] => ok("10001:10001\n"),
             ["create", .., script] => {
                 let id = format!("helper{}", self.helpers.len() + 1);
                 self.helpers.insert(id.clone(), (*script).to_owned());
@@ -253,6 +258,27 @@ impl Docker for Fake {
                 }
             }
             ["exec", _, "df", ..] => ok(DF),
+            ["exec", _, "cat", "/data/last-backup.json"] => match &self.last_backup {
+                Some(text) => ok(text),
+                None => Ran {
+                    code: 1,
+                    ..Ran::default()
+                },
+            },
+            ["exec", "-i", .., "last-backup.json"] => {
+                let written = self.inputs.last().unwrap().as_ref().unwrap();
+                self.last_backup = Some(std::fs::read_to_string(written).unwrap());
+                ok("")
+            }
+            ["exec", _, "du", ..] => match self.state_kib {
+                Some(kib) => ok(&format!("{kib}\t/data\n")),
+                None => ok(""),
+            },
+            _ if self.state_kib.is_some()
+                && a.iter().any(|arg| arg.contains("pg_database_size")) =>
+            {
+                ok("0\n")
+            }
             ["exec", _, "sh", "-c", script, ..] if script.contains("pg_dump") => {
                 if self.truncated_dump {
                     write(&gz(b"SELECT 1;\n"));
@@ -360,6 +386,8 @@ pub(super) struct FakeHost {
     pub(super) run: u32,
     /// The host's free space is under the floor.
     pub(super) no_space: bool,
+    /// The host's free bytes beside this folder's files, when they count.
+    pub(super) disk: Option<(u128, std::path::PathBuf)>,
 }
 
 impl Host for FakeHost {
@@ -389,8 +417,17 @@ impl Host for FakeHost {
     fn now(&mut self) -> String {
         "2026-11-14T00:00:00+11:00".into()
     }
-    fn host_space(&mut self, directory: &str) -> Step<()> {
-        if self.no_space {
+    fn host_space(&mut self, directory: &str, floor: u128) -> Step<()> {
+        let short = self.disk.as_ref().is_some_and(|(size, folder)| {
+            let used = std::fs::read_dir(folder)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| u128::from(entry.metadata().unwrap().len()))
+                .sum();
+            size.saturating_sub(used) < floor
+        });
+        if self.no_space || short {
             return Err(Stop(
                 format!(
                     "less than 8 GiB is free on {directory}; free at least 8 GiB there, then retry. Nothing was changed"

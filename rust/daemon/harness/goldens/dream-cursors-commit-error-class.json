@@ -6,8 +6,8 @@
  },
  "recorded_from_candidate": {
   "commit-error-class": {
-   "candidate_sha256": "3c324aaac53d0c7fd83a399a54ca1430d63fd875796eb0fef14ad771260ad685",
-   "commit": "387e6b9ea478aa35b35a216efaae367b83a34215",
+   "candidate_sha256": "58f2d968fe3961570d1eb756778f528a12f2d8ada26a127b0f6ce2eecc137866",
+   "commit": "f5ac8aca80f87f583c7f2ee45dd1ceaec71ad346",
    "platform": "linux",
    "rust_tree": "clean"
   }
@@ -431,7 +431,8 @@
        "hlc_logical",
        "writer_id",
        "session_id",
-       "version"
+       "version",
+       "has_unrecorded_support"
       ],
       "rows": []
      },
@@ -959,7 +960,7 @@
        ],
        [
         "schema_version",
-        62
+        63
        ],
        [
         "writer_lease_epoch",
@@ -1711,7 +1712,8 @@
        "hlc_logical",
        "writer_id",
        "session_id",
-       "version"
+       "version",
+       "has_unrecorded_support"
       ],
       "rows": []
      },
@@ -2239,7 +2241,7 @@
        ],
        [
         "schema_version",
-        62
+        63
        ],
        [
         "writer_lease_epoch",
@@ -2937,7 +2939,8 @@
        "hlc_logical",
        "writer_id",
        "session_id",
-       "version"
+       "version",
+       "has_unrecorded_support"
       ],
       "rows": []
      },
@@ -3465,7 +3468,7 @@
        ],
        [
         "schema_version",
-        62
+        63
        ],
        [
         "writer_lease_epoch",
@@ -4164,7 +4167,8 @@
        "hlc_logical",
        "writer_id",
        "session_id",
-       "version"
+       "version",
+       "has_unrecorded_support"
       ],
       "rows": []
      },
@@ -4692,7 +4696,7 @@
        ],
        [
         "schema_version",
-        62
+        63
        ],
        [
         "writer_lease_epoch",
@@ -5444,7 +5448,8 @@
        "hlc_logical",
        "writer_id",
        "session_id",
-       "version"
+       "version",
+       "has_unrecorded_support"
       ],
       "rows": []
      },
@@ -5972,7 +5977,7 @@
        ],
        [
         "schema_version",
-        62
+        63
        ],
        [
         "writer_lease_epoch",
@@ -6672,7 +6677,8 @@
        "hlc_logical",
        "writer_id",
        "session_id",
-       "version"
+       "version",
+       "has_unrecorded_support"
       ],
       "rows": []
      },
@@ -7200,7 +7206,7 @@
        ],
        [
         "schema_version",
-        62
+        63
        ],
        [
         "writer_lease_epoch",
@@ -7900,7 +7906,8 @@
        "hlc_logical",
        "writer_id",
        "session_id",
-       "version"
+       "version",
+       "has_unrecorded_support"
       ],
       "rows": []
      },
@@ -8428,7 +8435,7 @@
        ],
        [
         "schema_version",
-        62
+        63
        ],
        [
         "writer_lease_epoch",
@@ -9129,7 +9136,8 @@
        "hlc_logical",
        "writer_id",
        "session_id",
-       "version"
+       "version",
+       "has_unrecorded_support"
       ],
       "rows": []
      },
@@ -9657,7 +9665,7 @@
        ],
        [
         "schema_version",
-        62
+        63
        ],
        [
         "writer_lease_epoch",
@@ -10409,7 +10417,8 @@
        "hlc_logical",
        "writer_id",
        "session_id",
-       "version"
+       "version",
+       "has_unrecorded_support"
       ],
       "rows": []
      },
@@ -10937,7 +10946,7 @@
        ],
        [
         "schema_version",
-        62
+        63
        ],
        [
         "writer_lease_epoch",
@@ -11635,7 +11644,8 @@
        "hlc_logical",
        "writer_id",
        "session_id",
-       "version"
+       "version",
+       "has_unrecorded_support"
       ],
       "rows": []
      },
@@ -12163,7 +12173,7 @@
        ],
        [
         "schema_version",
-        62
+        63
        ],
        [
         "writer_lease_epoch",

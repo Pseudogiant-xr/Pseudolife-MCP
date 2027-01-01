@@ -1,8 +1,8 @@
 # Commit-loss seed fixtures
 
 `commit_loss_seed_rows.json` captures the frozen
-`commit_loss.prepare_template` at `94336fee3` on disposable PostgreSQL. It
-also holds the three shutdown templates from the frozen
+`commit_loss.prepare_template` at `94336fee3` on disposable PostgreSQL. No
+scenario reads those six cases any more. It also holds the three shutdown templates from the frozen
 `w2e.prepare_template`: the standalone shutdown config with retrieval
 logging disabled, `counters-restore`, and `search-after-restart`.
 
@@ -16,7 +16,3 @@ the last value and called flag for each sequence, and compare the full
 catalog using `dbstate.dump`. The shared initializer supplies the schema,
 built-in relations and writer epoch. Other rows retain their complete
 column sets. Identical vector values share a name in the fixture.
-
-The fault runner clones each replayed seed before injecting a COMMIT fault.
-It reads the durable bank directly at each milestone to check what the
-native daemon serves, including after a clean stop and restart.

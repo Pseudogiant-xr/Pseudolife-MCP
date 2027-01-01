@@ -144,6 +144,20 @@ pub struct CortexRecord {
 }
 
 impl CortexRecord {
+    pub(crate) fn removed_by_hand_at(&self) -> Option<f64> {
+        if self.status == "removed"
+            && self.kind == "member"
+            && self
+                .provenance
+                .iter()
+                .any(|t| t == super::sources::REMOVED_BY_HAND)
+        {
+            self.superseded_at
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn field(&self, key: &str, fallback: &str) -> Value {
         self.raw
             .get(key)
@@ -300,6 +314,28 @@ impl CortexStore {
         replayable: &[(f64, f64)],
     ) -> usize {
         let before = self.records.len();
+        let replayed = |at| replayable.iter().any(|&(lo, hi)| lo <= at && at <= hi);
+        // A direct removal can be later than every dream. Keep the most
+        // recent one if an undo could put back an earlier scalar.
+        let mut removals = HashMap::<SlotKey, f64>::new();
+        for r in &self.records {
+            if let Some(at) = r.removed_by_hand_at() {
+                let last = removals.entry(r.key.clone()).or_insert(at);
+                *last = last.max(at);
+            }
+        }
+        let needed: BTreeSet<_> = self
+            .records
+            .iter()
+            .filter_map(|r| {
+                let at = r.superseded_at?;
+                (r.kind == "scalar"
+                    && r.status == "superseded"
+                    && at < *removals.get(r.key())?
+                    && replayed(at))
+                .then(|| r.key.clone())
+            })
+            .collect();
         let purged = crate::maintenance::compact_records_sparing(
             &mut self.records,
             // Grouped by the record's key, as Python's `r.key` and this
@@ -318,8 +354,10 @@ impl CortexStore {
             min_age_days,
             now,
             |r| {
-                r.superseded_at
-                    .is_some_and(|at| replayable.iter().any(|&(lo, hi)| lo <= at && at <= hi))
+                r.superseded_at.is_some_and(replayed)
+                    || r.removed_by_hand_at().is_some_and(|at| {
+                        needed.contains(r.key()) && removals.get(r.key()) == Some(&at)
+                    })
             },
         );
         let count = before - self.records.len();
@@ -569,7 +607,7 @@ impl CortexStore {
     }
 }
 
-fn json_strings(v: Option<Value>) -> Vec<String> {
+pub(crate) fn json_strings(v: Option<Value>) -> Vec<String> {
     match v {
         Some(Value::Array(a)) => a
             .into_iter()

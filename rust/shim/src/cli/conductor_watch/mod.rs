@@ -576,29 +576,33 @@ fn decide(argv: &[String], context: &Context<'_>) -> Res<Out> {
                 EXIT_SETUP,
             ));
         };
-        if running(&state)?.is_none() {
-            // The owner's watcher may run on another state file (one started
-            // from another session or shell): stop that one.
-            if let Ok(owner) = &owner
-                && let Some(other) = owner_watcher(&home, owner)
-                && other != state
-                && running(&other)?.is_some()
-            {
-                return stop(&other);
-            }
-            // With both hosts' ids the owner is unknown, so a watcher on
-            // another state file cannot be ruled out.
-            if args.state.is_none() && args.owner.is_none() && codex_marker(context) {
-                return Ok(Out::say(
-                    &format!(
-                        "no watcher running for {}, and this shell carries a Claude Code session id and a Codex one, so whose watcher to stop is unknown; pass --owner <id> or --state <path>",
-                        shown(&state)?
-                    ),
-                    EXIT_SETUP,
-                ));
-            }
+        if let Some((path, record)) =
+            stop_target(&state, &args, owner.as_deref().ok(), running, |id| {
+                owner_watcher(&home, id)
+            })?
+        {
+            return stop(&path, &record);
         }
-        return stop(&state);
+        // With both hosts' ids the owner is unknown, so a watcher on
+        // another state file cannot be ruled out.
+        if args.state.is_none() && args.owner.is_none() && codex_marker(context) {
+            return Ok(Out::say(
+                &format!(
+                    "no watcher running for {}, and this shell carries a Claude Code session id and a Codex one, so whose watcher to stop is unknown; pass --owner <id> or --state <path>",
+                    shown(&state)?
+                ),
+                EXIT_SETUP,
+            ));
+        }
+        // A foreign watcher can still be running on this session's file.
+        let target = match (&args.owner, &args.state) {
+            (Some(id), None) if session(context)?.is_some() => id.clone(),
+            _ => shown(&state)?,
+        };
+        return Ok(Out::stdout(
+            format!("conductor-watch: no watcher running for {target}; nothing changed"),
+            EXIT_OK,
+        ));
     }
     let owner = match owner {
         Ok(owner) => owner,
@@ -646,21 +650,38 @@ fn decide(argv: &[String], context: &Context<'_>) -> Res<Out> {
     Ok(already(&record))
 }
 
-/// `_stop(state)`.
-fn stop(state: &Path) -> Res<Out> {
-    let Some(record) = running(state)? else {
-        return Ok(Out::stdout(
-            format!(
-                "conductor-watch: no watcher running for {}; nothing changed",
-                shown(state)?
-            ),
-            EXIT_OK,
-        ));
+/// Prefer the session state, then the state named by the owner's lock.
+fn stop_target(
+    state: &Path,
+    args: &args::Args,
+    owner: Option<&str>,
+    lookup: impl Fn(&Path) -> Res<Option<pyjson::Dict>>,
+    by_owner: impl FnOnce(&str) -> Option<PathBuf>,
+) -> Res<Option<(PathBuf, pyjson::Dict)>> {
+    // --state identifies a watcher by its file. Only an explicit --owner
+    // without --state restricts both lookups, including a stale owner note.
+    let matches = |record: &pyjson::Dict| {
+        args.state.is_some()
+            || args.owner.is_none()
+            || matches!(pyjson::get(record, "owner"), Some(J::Str(id)) if Some(id.as_str()) == owner)
     };
+    if let Some(record) = lookup(state)?.filter(matches) {
+        return Ok(Some((state.to_owned(), record)));
+    }
+    if let Some(other) = owner.and_then(by_owner)
+        && other != state
+        && let Some(record) = lookup(&other)?.filter(matches)
+    {
+        return Ok(Some((other, record)));
+    }
+    Ok(None)
+}
+
+fn stop(state: &Path, record: &pyjson::Dict) -> Res<Out> {
     let mut out = Out::stdout(
         format!(
             "conductor-watch {} asked to stop; it exits at its next poll",
-            py_str(pyjson::get(&record, "agent_id"))
+            py_str(pyjson::get(record, "agent_id"))
         ),
         EXIT_OK,
     );

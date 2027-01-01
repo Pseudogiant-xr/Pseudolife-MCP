@@ -87,6 +87,10 @@
       "kind": "native",
       "reason": "The terminal scenario runs a built native candidate; retain the complete scenario in its parity lane."
     },
+    "rust/cli_harness/test_native_unattended.py": {
+      "kind": "native",
+      "reason": "Runs `update --unattended` on a built client against loopback HTTP and stand-ins for the platform commands. It fails without that client and belongs only to the Linux cli parity lane."
+    },
     "rust/cli_harness/test_operator_transport.py": {
       "kind": "unit",
       "reason": "Harness comparison and transport fixtures use mocks or owned Python stand-ins, not a Rust candidate."
@@ -177,6 +181,10 @@
     "rust/daemon/harness/test_principals_settle.py": {
       "kind": "unit",
       "reason": "Harness unit and rejecting controls use fixtures or mocked native processes; no built release candidate is needed."
+    },
+    "rust/daemon/harness/test_queue_judges_ci.py": {
+      "kind": "native",
+      "reason": "Runs w2e.py's review-queue judge scenarios on the harness daemon and the parity job's own PostgreSQL. It fails rather than skips in Actions and belongs only to the Linux cli-store parity lane."
     },
     "rust/daemon/harness/test_recorded_scenarios_ci.py": {
       "kind": "native",

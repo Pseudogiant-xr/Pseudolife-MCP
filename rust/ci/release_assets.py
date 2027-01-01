@@ -16,11 +16,11 @@ import tempfile
 import zipfile
 
 if __package__:
-    from . import release_version
+    from . import release_image, release_version
     from .macos_binary import check_macos_binary
     from .windows_imports import check_windows_imports
 else:
-    import release_version
+    import release_image, release_version
     from macos_binary import check_macos_binary
     from windows_imports import check_windows_imports
 
@@ -202,7 +202,12 @@ def publish_ready(value: str, tag: str, repo: str, commit: str, images: dict[str
         not re.fullmatch(r"sha256:[0-9a-f]{64}", digest) for digest in images.values()
     ):
         raise ValueError("expected valid published image digests")
-    marker = json.dumps({"version": value, "commit": commit, "images": images},
+    owner = repo.split("/")[0].lower()
+    for name, digest in images.items():
+        image_tag = f"18-{value}" if name == "pseudolife-pg" else value
+        release_image.verify_published(f"ghcr.io/{owner}/{name}:{image_tag}", digest)
+    marker = json.dumps({"version": value, "commit": commit, "images": images,
+                         "platforms": ["linux/amd64", "linux/arm64"]},
                         sort_keys=True, indent=2).encode("utf-8") + b"\n"
     with tempfile.TemporaryDirectory(prefix="release-ready-") as directory:
         out = Path(directory)

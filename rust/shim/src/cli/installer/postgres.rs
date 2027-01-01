@@ -262,8 +262,7 @@ impl Stage {
             .and_then(|v| v.as_array().and_then(|a| a.first()).cloned())
             .filter(|_| code == 0);
         let Some(container) = container else {
-            let none = out.trim() == "[]" || out.to_ascii_lowercase().contains("no such");
-            if code != 0 && none {
+            if code != 0 && crate::pg::resolution::says_no_container(&out) {
                 // Compose finds the service's container by its labels, not
                 // its name: one under another name would be replaced by the
                 // whole stack's `up`.
@@ -504,7 +503,14 @@ impl Stage {
             }
             state = u.postgres_state();
             let (now, status, health) = &state;
-            if now == id && status == "running" && matches!(health.as_str(), "healthy" | "") {
+            // A container without a healthcheck: the server itself says
+            // when it accepts connections.
+            if now == id
+                && status == "running"
+                && (health == "healthy"
+                    || health.is_empty()
+                        && u.docker_call(&["exec", PG_CONTAINER, "pg_isready", "-q"]).0 == 0)
+            {
                 return Ok(true);
             }
             if poll + 1 < polls {

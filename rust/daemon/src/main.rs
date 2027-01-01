@@ -8,6 +8,7 @@
 mod auth;
 mod background;
 mod background_sessions;
+mod backup_notice;
 mod bank;
 #[cfg(test)]
 #[path = "../../shared/bank_for_tests.rs"]
@@ -71,6 +72,7 @@ mod migrate_flat_config;
 mod mutants;
 mod native;
 mod note_text;
+mod old_names;
 mod onnx_artifacts;
 mod onnx_runtime;
 mod openblas_sdot;

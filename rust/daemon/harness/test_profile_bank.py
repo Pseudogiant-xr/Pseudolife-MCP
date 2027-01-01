@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 from unittest.mock import patch
@@ -462,7 +463,9 @@ class SeededRunTests(unittest.TestCase):
         server = profile_seeded.Postgres()
 
         def create():
-            os.kill(os.getpid(), signal.SIGTERM)
+            # start() masks this thread. A process-wide signal can reach an
+            # unrelated worker thread before the fake container has an ID.
+            signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
             server.id = "abc"
 
         def stop(*_):

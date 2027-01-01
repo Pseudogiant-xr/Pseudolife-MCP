@@ -1,4 +1,4 @@
-"""Replay complete captured rows for the clean-exit, shutdown and commit-loss scenarios."""
+"""Replay complete captured rows for the clean-exit and shutdown scenarios."""
 import json
 from pathlib import Path
 

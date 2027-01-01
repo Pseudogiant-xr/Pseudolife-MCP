@@ -1,4 +1,4 @@
--- schema_version 62
+-- schema_version 63
 
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
@@ -354,6 +354,10 @@ BEGIN
     EXECUTE format('UPDATE %I SET writer_id = ''legacy'' WHERE writer_id IS NULL', t);
   END LOOP;
 END $$;
+
+-- v63: keep independent support alongside known notes (#2609). Leave older
+-- rows NULL. A repeat or merge checks their evidence before adding its own.
+ALTER TABLE edges ADD COLUMN IF NOT EXISTS has_unrecorded_support BOOLEAN;
 
 -- v12 community tables (graph-insight Track B). Persisted per dream sweep;
 -- entity_communities links each entity to its community (CASCADE on entity delete).

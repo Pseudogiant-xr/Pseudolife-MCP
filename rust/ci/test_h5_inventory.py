@@ -71,7 +71,8 @@ def test_w1a_offline_fixture_preserves_scenario_configuration(tmp_path, monkeypa
     (runtime / 'capi/onnxruntime.dll').touch()
     monkeypatch.setitem(sys.modules, 'onnxruntime', SimpleNamespace(__file__=str(runtime / '__init__.py')))
     monkeypatch.setattr(embedding_fixture, "create", lambda path, **kw: created.append((path, kw)))
-    scenario = run.CustomConfig()
+    scenario = run.Scenario()
+    scenario.config_yaml = "memory:\n  top_k: 3\ncoordination:\n  enabled: false\n"
     scenario.ci_fixture = True
     home = tmp_path / "home"
     (home / "data").mkdir(parents=True)
@@ -186,8 +187,6 @@ def test_w1a_named_golden_exceptions_match_scenario_support():
     from coverage_plan import W1A, EXCEPTIONS
     live_only = set()
     for name in W1A:
-        if name in EXCEPTIONS['w1a']:
-            continue
         scenario = run.SCENARIOS[name]()
         if type(scenario).timeline is not run.Scenario.timeline and not scenario.golden_replay:
             live_only.add(name)
@@ -227,7 +226,7 @@ def test_daemon_replays_the_selected_temporary_golden_directory(tmp_path, monkey
         observed.append(run.GOLDENS)
         return {'scenario': scn.name, 'cases': [], 'db_diffs': [], 'declared_db_writes': {}}
     monkeypatch.setattr(run, 'run_scenario', scenario)
-    monkeypatch.setattr(sys, 'argv', ['run.py', 'golden', '--only', 'db-down', '--rust-bin', 'unused',
+    monkeypatch.setattr(sys, 'argv', ['run.py', 'golden', '--only', 'static-missing', '--rust-bin', 'unused',
                                     '--golden-dir', str(tmp_path / 'goldens')])
     assert run.main() == 0
     assert observed == [tmp_path / 'goldens']
@@ -242,13 +241,12 @@ def test_inventory_includes_runtime_daemon_registrations():
 def test_inventory_rejects_empty_exception_reason(monkeypatch):
     from inventory import check
     from coverage_plan import EXCEPTIONS
-    monkeypatch.setitem(EXCEPTIONS['w1a'], 'tokens', ' ')
+    monkeypatch.setitem(EXCEPTIONS['daemon_mutants'], 'no-backoff', ' ')
     with pytest.raises(AssertionError, match='exception reason'):
         check(yaml.safe_load((ROOT / '.github/workflows/rust.yml').read_text(encoding='utf-8')))
 
 
-@pytest.mark.parametrize('name', ['session-reap', 'session-restart', 'session-resume-refusal',
-                                 'session-sweep', 'session-tombstone-restart'])
+@pytest.mark.parametrize('name', ['session-restart', 'session-resume-refusal', 'session-tombstone-restart'])
 def test_background_seed_uses_fixture_with_empty_model_cache(tmp_path, monkeypatch, name):
     import os
     import subprocess
@@ -297,7 +295,7 @@ def test_background_seed_uses_fixture_with_empty_model_cache(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize('platform', ['linux', 'windows'])
-def test_settled_encodings_records_and_replays_on_both_platforms(monkeypatch, tmp_path, platform):
+def test_a_scenario_records_and_replays_on_both_platforms(monkeypatch, tmp_path, platform):
     import run_coverage
     from coverage_plan import DAEMON_CONTROLS
     invoked = []
@@ -307,31 +305,16 @@ def test_settled_encodings_records_and_replays_on_both_platforms(monkeypatch, tm
     monkeypatch.setattr(sys, 'argv', ['run_coverage.py', '--suite', 'h5-w1a', '--out-dir', str(tmp_path)])
     monkeypatch.setattr(run_coverage.subprocess, 'run', lambda argv, **kw: invoked.append(argv) or SimpleNamespace(returncode=0))
     assert run_coverage.main() == 0
-    encodings = [a for a in invoked if a[a.index('--only') + 1] == 'encodings']
-    assert [a[2] for a in encodings] == ['live', 'golden']
-    assert '--record' in encodings[0]
-    assert DAEMON_CONTROLS['auth-candidate-order'] == ['encodings']
+    modern = [a for a in invoked if a[a.index('--only') + 1] == 'mcp-modern']
+    assert [a[2] for a in modern] == ['live', 'golden']
+    assert '--record' in modern[0]
+    assert DAEMON_CONTROLS['auth-candidate-order'] == ['security-encoding-priority']
     invoked.clear()
     monkeypatch.setattr(sys, 'argv', ['run_coverage.py', '--suite', 'h5-daemon-mutants',
                                     '--out-dir', str(tmp_path)])
     assert run_coverage.main() == 0
     auth = [a for a in invoked if a[a.index('--mutants') + 1] == 'auth-candidate-order']
-    assert len(auth) == 1 and auth[0][auth[0].index('--only') + 1] == 'encodings'
-
-
-@pytest.mark.parametrize('platform', ['linux', 'windows'])
-def test_settled_map_order_records_and_replays_on_both_platforms(monkeypatch, tmp_path, platform):
-    import run_coverage
-    invoked = []
-    monkeypatch.setattr(run_coverage, 'os', SimpleNamespace(name='nt' if platform == 'windows' else 'posix',
-                                                          environ=run_coverage.os.environ))
-    monkeypatch.setattr(sys, 'argv', ['run_coverage.py', '--suite', 'h5-w1a', '--out-dir', str(tmp_path)])
-    monkeypatch.setattr(run_coverage.subprocess, 'run', lambda argv, **kw: invoked.append(argv) or SimpleNamespace(returncode=0))
-    assert run_coverage.main() == 0
-    selected = [(argv[2], argv[argv.index('--only') + 1]) for argv in invoked]
-    assert ('live', 'map-order') in selected
-    assert ('golden', 'map-order') in selected
-    assert ('live', 'map-order-reversed') in selected and ('golden', 'map-order-reversed') in selected
+    assert len(auth) == 1 and auth[0][auth[0].index('--only') + 1] == 'security-encoding-priority'
 
 
 @pytest.mark.parametrize('keep_going', [True, False])
@@ -344,13 +327,13 @@ def test_a_failed_selection_is_named_at_exit(monkeypatch, tmp_path, capsys, keep
                         + (['--keep-going'] if keep_going else []))
 
     def run(argv, **kw):
-        failed = argv[argv.index('--only') + 1] == 'dim-mismatch' and argv[2] == 'golden'
+        failed = argv[argv.index('--only') + 1] == 'mcp-modern' and argv[2] == 'golden'
         return SimpleNamespace(returncode=1 if failed else 0)
 
     monkeypatch.setattr(run_coverage.subprocess, 'run', run)
     assert run_coverage.main() == 1
     out = capsys.readouterr().out.splitlines()
-    assert 'h5-w1a: FAILED dim-mismatch golden (exit 1)' in out
+    assert 'h5-w1a: FAILED mcp-modern golden (exit 1)' in out
     assert out[-1].startswith('h5-w1a: 1 of ') and out[-1].endswith(' selections failed; see h5-w1a-timings.json')
 
 
@@ -513,7 +496,7 @@ def test_inventory_rejects_a_scenario_whose_golden_replay_is_dropped():
     step = next(s for s in workflow['jobs']['parity-checks']['steps'] if s.get('name') == 'Daemon static HTTP golden')
     assert ' static-missing' in step['run']
     step['run'] = step['run'].replace(' static-missing', '')
-    with pytest.raises(AssertionError, match='neither replayed nor named unreplayed'):
+    with pytest.raises(AssertionError, match='that no parity step runs'):
         check(workflow)
 
 
@@ -522,14 +505,15 @@ def test_inventory_rejects_a_dropped_step_of_recorded_scenarios():
     workflow = workflow_copy()
     step = next(s for s in workflow['jobs']['parity-checks']['steps'] if s.get('name') == 'Recorded daemon scenarios')
     step['run'] = step['run'].replace('rust/daemon/harness/test_recorded_scenarios_ci.py', '')
-    with pytest.raises(AssertionError, match="neither replayed nor named unreplayed: .'db-lost'"):
+    with pytest.raises(AssertionError, match="that no parity step runs: .'db-lost'"):
         check(workflow)
 
 
-def test_inventory_rejects_an_unreplayed_scenario_that_is_not_named(monkeypatch):
+def test_inventory_rejects_a_new_scenario_that_no_step_runs(monkeypatch):
     import inventory
-    monkeypatch.setattr(inventory, 'UNREPLAYED_SCENARIOS', inventory.UNREPLAYED_SCENARIOS - {'session-reap'})
-    with pytest.raises(AssertionError, match='neither replayed nor named unreplayed'):
+    import run
+    monkeypatch.setitem(run.SCENARIOS, 'nobody-runs-it', run.Scenario)
+    with pytest.raises(AssertionError, match="that no parity step runs: .'nobody-runs-it'"):
         inventory.check(workflow_copy())
 
 

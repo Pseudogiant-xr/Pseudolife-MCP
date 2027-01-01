@@ -162,6 +162,8 @@ struct Change {
     before: Option<Slot>,
     /// Somebody wrote what the dream had written, or deleted it.
     touched: bool,
+    /// A direct removal since the replacement matters only on an empty slot.
+    removed_by_hand: bool,
     /// Another dream confirmed it since, or the note behind it was forgotten.
     unsure: bool,
     /// The same of another entry of the list: this one is undone all the
@@ -280,12 +282,14 @@ impl Model {
         }
     }
 
-    fn touch(&mut self, slot: Name, value: Option<Name>) {
+    fn touch(&mut self, slot: Name, value: Option<Name>, removal: bool) {
         for c in self.runs.iter_mut().flat_map(|r| &mut r.changes) {
             if c.slot != slot {
                 continue;
             }
             match (c.claim, value) {
+                (Did::Wrote(_), _) if removal => c.removed_by_hand = true,
+                (Did::Added(w), Some(v)) if removal && v != w => c.mixed = true,
                 // Another entry of the same list: the undo leaves it, and
                 // whether the rest reads as a list is open.
                 (Did::Added(w) | Did::Removed(w), Some(v)) if v != w => c.unsure = true,
@@ -304,7 +308,7 @@ impl Model {
             },
             _ => Held::hand(),
         };
-        self.touch(slot, None);
+        self.touch(slot, None, false);
         self.slots.insert(slot, Slot::One(value, held));
         self.wrote(slot, value);
     }
@@ -336,7 +340,7 @@ impl Model {
 
     fn erase(&mut self, slot: Name) {
         // Also when nothing is left at the slot: deleted later is deleted.
-        self.touch(slot, None);
+        self.touch(slot, None, false);
         self.slots.remove(slot);
         if slot == CHOICE {
             self.contender = false;
@@ -452,6 +456,7 @@ impl Model {
             claim: did,
             before,
             touched: false,
+            removed_by_hand: false,
             unsure: false,
             mixed: false,
         })
@@ -465,6 +470,9 @@ impl Model {
         match c.claim {
             // Nothing but the note behind it changed, so nothing does now.
             Did::Confirmed => {}
+            Did::Wrote(_) if c.removed_by_hand && !self.slots.contains_key(c.slot) => {
+                return vec![self];
+            }
             Did::Wrote(v) => {
                 possible &= c.unsure || back.value(c.slot) == Some(v);
                 match &c.before {
@@ -601,12 +609,13 @@ impl Model {
             Set(k, v) => m.set(k, v),
             Add(k, v) if !m.fits(k, v) => {}
             Add(k, v) => {
-                m.touch(k, Some(v));
+                m.touch(k, Some(v), false);
                 m.add(k, v, Held::hand());
             }
             Remove(k, v) => {
-                m.touch(k, Some(v));
+                // valid(op) above checked that the member is present.
                 m.remove(k, v);
+                m.touch(k, Some(v), true);
             }
             Challenge => match self.value(CHOICE) {
                 Some("north") => {
@@ -804,8 +813,41 @@ fn choose(d: &mut Dice, m: &Model, id: u32) -> Op {
     }
 }
 
+/// Exercise #2809 in different orders. A direct call or the undo of a
+/// second dream can take the last member. Reopen at a random boundary.
+fn removals(d: &mut Dice) -> Vec<Step> {
+    let mut values = VALUES;
+    for i in 1..values.len() {
+        values.swap(i, d.roll(i + 1));
+    }
+    let [old, new, extra, last] = values;
+    let mut ops = vec![Set(ROLE, old), Store(1), Dream(1, Claims::Value(new))];
+    if d.roll(2) == 0 {
+        ops.extend([Add(LIST, extra), Remove(LIST, extra)]);
+    }
+    let mut take = vec![new];
+    if d.roll(2) == 0 {
+        ops.push(Add(ROLE, extra));
+        take.push(extra);
+    }
+    ops.extend([Store(2), Dream(2, Claims::Entry(ROLE, last))]);
+    if d.roll(2) == 0 {
+        take.push(last);
+    }
+    while !take.is_empty() {
+        ops.push(Remove(ROLE, take.swap_remove(d.roll(take.len()))));
+    }
+    ops.extend([Undo, Undo]);
+    ops.insert(d.roll(ops.len()), Restart);
+    ops.into_iter().map(plain).collect()
+}
+
 pub(super) fn generate(seed: u64, length: usize) -> Vec<Step> {
     let mut d = Dice(seed);
+    // Keep the earlier recorded seeds reproducible.
+    if seed >= 2_809_000 && seed.is_multiple_of(4) {
+        return removals(&mut d);
+    }
     let mut m = Model::default();
     let mut steps = Vec::new();
     let mut id = 0;

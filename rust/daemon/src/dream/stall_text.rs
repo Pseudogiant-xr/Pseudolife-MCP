@@ -311,7 +311,8 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
         .map(|e| format!(" ({})", pushed_error(e)))
         .unwrap_or_default();
     let said = if private { upstream_words(record) } else { "" };
-    match cause.as_str() {
+    let keyed_model = record.get("keyed_model") == Some(&Value::Bool(true));
+    let advice = match cause.as_str() {
         cause::SIGNED_OUT => match signed_out(record, serving, where_, audience) {
             Some(t) => t,
             None => format!(
@@ -344,7 +345,7 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
             "{s} did not answer in time{serving}; check that it is running and not stuck (its log shows what it is doing)"
         ),
         cause::UNRESOLVED => format!(
-            "{s} has a host name that does not resolve from the daemon{serving}; fix the host in its URL ({url_setting})"
+            "{s} has a host name that does not resolve from the daemon{serving}; if the host is a container, start it (its name resolves only while it runs), otherwise fix the host in its URL ({url_setting})"
         ),
         cause::UNREACHABLE => format!(
             "{s} could not be reached{err}{serving}; check that it is running and reachable from the daemon"
@@ -357,8 +358,13 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
                 Some(_) => "the configured model".to_string(),
                 None => "the model".to_string(),
             };
+            let available = if keyed_model {
+                "one available with this API key"
+            } else {
+                "one its /models lists"
+            };
             format!(
-                "{s} does not serve {model}{serving}; set its model to one its /models lists ({model_setting})"
+                "{s} does not serve {model}{serving}; set its model to {available} ({model_setting})"
             )
         }
         cause::CODEX_REFUSED_MODEL => format!(
@@ -384,6 +390,39 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
             "{s} failed{err}, a failure the daemon does not classify{serving}; `memory_dream(action=\"status\")` shows whether it answers, and the daemon's log has the rest{}",
             if said.is_empty() { "" } else { " (the status shows its answer's first line as `upstream_said`)" }
         ),
+    };
+    // A gateway may route keyed calls elsewhere. Never turn an unkeyed
+    // model list into a claim about the server that answered.
+    let probe = matches!(
+        cause.as_str(),
+        cause::CLI_ERROR | cause::CODEX_REFUSED_SHIM_MODEL
+    );
+    if keyed_model
+        && (probe
+            || matches!(
+                cause.as_str(),
+                cause::HTTP_ERROR | cause::CODEX_REFUSED_MODEL | cause::MODEL_NOT_SERVED
+            ))
+    {
+        let launch = if probe {
+            " and as the shim's launch model, which its health check tests"
+        } else {
+            ""
+        };
+        return format!(
+            "{advice}. With {key_setting} set, the daemon cannot recognise an older Codex shim. If you use one, set the successor in {model_setting}{launch} (gpt-6.1-terra for gpt-5.6-terra, gpt-6.2-sol for gpt-5.6-sol)"
+        );
+    }
+    advice
+}
+
+fn retry_line(record: &Map<String, Value>, minute: impl Fn(f64) -> String) -> String {
+    match record.get("retry_at").and_then(Value::as_f64) {
+        Some(at) => format!(
+            " The memories are still waiting. The next automatic attempt can start from {}.",
+            minute(at)
+        ),
+        None => String::new(),
     }
 }
 
@@ -409,9 +448,10 @@ fn line_with(
         "dreams stalled"
     };
     format!(
-        "Pseudolife-MCP: {head} since {since} ({}): {}.",
+        "Pseudolife-MCP: {head} since {since} ({}): {}.{}",
         label(stall),
-        cause_and_fix(stall, where_, audience)
+        cause_and_fix(stall, where_, audience),
+        retry_line(stall, minute)
     )
 }
 
@@ -428,6 +468,12 @@ pub(crate) fn stall_line_with(
     minute: impl Fn(f64) -> String,
 ) -> String {
     line_with(stall, where_, Audience::Private, minute)
+}
+
+/// The cause and the fix of a failed check, for the bearer who asked for it
+/// (`extractor::check`): the stall wording with no stall behind it.
+pub(crate) fn check_line(record: &Map<String, Value>) -> String {
+    cause_and_fix(record, None, Audience::Private)
 }
 
 /// The same line for `/health`'s unauthenticated reader: the cause and the
@@ -486,9 +532,10 @@ pub(crate) fn stall_notice_text_with(
         .map(|c| c.to_uppercase().collect::<String>())
         .unwrap_or_default();
     format!(
-        "Dream extraction {head} since {since}: {}. {first}{}.",
+        "Dream extraction {head} since {since}: {}. {first}{}.{}",
         label(record),
-        chars.as_str()
+        chars.as_str(),
+        retry_line(record, minute)
     )
 }
 

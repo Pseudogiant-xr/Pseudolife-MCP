@@ -1,15 +1,19 @@
 """The review-queue judges' native scenarios (task P3b), merged into
 ``w2e.py``'s ``SCENARIOS`` by ``scenarios(w2e_module)``.
 
-NOTHING RUNS THESE SCENARIOS: no CI job and no gate does, and by hand each
-fails from its first step, because ``w2e_queue_contract.json`` pins the bank
-at schema 59. On 23 December 2026 nothing else differed: the columns and rows
-later schemas added, and the decision times the contract holds as raw numbers
-where a run gives ``<clock>``. Every request, verdict and expectation held.
-They are kept on purpose as the only end-to-end tests of the automatic
-clean-up of the memory graph: the Rust tests pin each judge's rules, not the
-sweep that applies them. On 24 December 2026 the maintainer decided that they
-are repaired and get a CI job.
+They are the only end-to-end tests of the automatic clean-up of the memory
+graph: the Rust tests pin each judge's rules, not the sweep that applies them.
+``test_queue_judges_ci.py`` runs the seven that hold the nine deliberate breaks
+(``MUTANTS``) in the Linux cli-store parity shard. No job runs the others.
+
+A step is checked by what its scenario says must follow: its ``expect``
+queries, a call that must succeed, a review listing that shows the automatic
+decisions the bank holds, every scripted verdict asked for, every request
+answered and sent with the caller's key. Nothing is compared with a
+recording, so a new column, table or schema version changes no result. Until
+December 2026 each step was also held to a recording of the whole bank
+(``w2e_queue_contract.json``, in Git history at ``055e2843b``), which every
+schema version broke.
 
 Each judge runs from the sweep. The harness loads a captured seed, serves
 the judge's prompts from a local stub, inserts pending proposals and waits
@@ -74,9 +78,7 @@ from psycopg import sql
 from rust.harness_support.bank_fixture import initialize_bank, require_fixture_database
 from rust.harness_support.database_guard import dsn_database_name
 from rust.harness_support.fixture_rows import checked_fixture_insert
-from w2e_queue_contract import (
-    expected_hashes, load_contract, request_diffs, request_shape, step_diffs, verdict_keys,
-)
+from stub_extractor import CHAT_PATHS, judge_reply, parse_chat
 
 JUNK_ALL_JUDGED = ("SELECT NOT EXISTS (SELECT 1 FROM entity_proposals "
                    "WHERE kind = 'junk' AND status = 'pending' AND judge_verdict IS NULL)")
@@ -223,8 +225,7 @@ def write_between_ticks(harness, port, dsn, statement, *, timeout_s=60.0, park_s
     scan in two queries inside one write-mutex section (``candidate_tick``,
     ``refresh_candidate_dismissals``). A write committed between them reopens
     nothing yet changes the scan, so one batch of re-judgments is split over
-    two ticks (two in 30 runs on the Windows dev VM in 8.3 temp mode, ordering
-    the requests differently from the contract). In-process writes hold the
+    two ticks (two in 30 runs on the Windows dev VM in 8.3 temp mode). In-process writes hold the
     same mutex; this write cannot, so it parks a console read that holds the
     mutex on a table lock it waits for, commits inside that lock, then lets
     the read finish. A tick that read before the commit sees the generation
@@ -313,15 +314,60 @@ def seed_queue(dsn, shape):
             conn.execute(statement, params)
 
 
-def run_native(harness, name, scenario, binary, root, owned, mutant=None):
-    """Exercise the queue's independent response, bank and request contracts."""
-    contract = load_contract()
-    reference = contract["scenarios"][name]
-    ops = [{"op": "init"}, *scenario["ops"]]
-    if len(ops) != len(reference):
-        raise ValueError(f"{name}: queue contract has a different operation count")
-    tol = json.loads(harness.TOLERANCE_FILE.read_text(encoding="utf-8"))
+def verdict_keys(scenario) -> set:
+    """(prompt kind, endpoint, key) of every verdict the stub is scripted with."""
+    return {(reply["kind"], reply.get("endpoint", "primary"), key)
+            for reply in scenario["extractor"]["replies"] for key in reply.get("verdicts", ())}
 
+
+def asked_keys(requests, scenario) -> set:
+    """The scripted verdicts these requests asked for."""
+    asked = set()
+    for request in requests:
+        endpoint = CHAT_PATHS.get(request["path"])
+        if request["method"] != "POST" or not endpoint:
+            continue
+        body = request["body"].encode("latin-1")
+        parsed = parse_chat(body)
+        if not parsed:
+            continue
+        marked = {key: {"fixture_key": key} for kind, where, key in verdict_keys(scenario)
+                  if (kind, where) == (parsed[0], endpoint)}
+        asked.update((parsed[0], endpoint, row["fixture_key"])
+                     for row in json.loads(judge_reply(marked, body))["verdicts"])
+    return asked
+
+
+def answer_diffs(op, result) -> list[str]:
+    """A call that failed, or a snapshot without the entity it must hold."""
+    if not isinstance(result, dict) or result.get("isError"):
+        return [f"the operation failed: {json.dumps(result, default=str)[:300]}"]
+    held = op.get("holds_entity")
+    if held is None:
+        return []
+    names = [row["canonical"] for row in result["value"]["tables"].get("entities", [])]
+    return [] if held in names else [f"the snapshot does not hold the deleted entity {held!r}"]
+
+
+DECISION_FIELDS = ("queue", "action", "state", "proposal_id", "pair")
+
+
+def recorded_decisions(dsn) -> list[dict]:
+    """Every automatic decision the bank holds, active or reopened."""
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        return [value for (value,) in conn.execute(
+            "SELECT value FROM meta WHERE key LIKE 'automatic_review_decision_v1:%'")]
+
+
+def listing_diffs(listed, recorded) -> list[str]:
+    """What a reviewer sees of the automatic decisions, against the bank."""
+    shown, held = (sorted(json.dumps([row.get(field) for field in DECISION_FIELDS]) for row in rows)
+                   for rows in (listed, recorded))
+    return [] if shown == held else [f"automatic_decisions shows {shown}, the bank holds {held}"]
+
+
+def run_native(harness, name, scenario, binary, root, owned, mutant=None):
+    """Run the scenario's steps on one daemon and check what each must leave."""
     tag = name.replace("-", "_")
     template = harness.pg.name(f"pl_cf_w2e_{tag}_t")
     owned.append(template)
@@ -330,12 +376,10 @@ def run_native(harness, name, scenario, binary, root, owned, mutant=None):
     owned.append(bank)
     dsn = harness.pg.create(bank, template=template)
     sides = {"rust": dsn}
-    before = {"rust": harness.dbstate.dump(dsn)}
     stubs = harness.start_stubs(scenario, ("rust",))
     daemon = None
     try:
         stub = stubs["rust"]
-        hashes = expected_hashes(contract, stub.origin)
         home = harness.daemons.make_home(root, f"{tag}-rs", harness.scenario_config(scenario, stub))
         extra = harness.extractor_env(scenario, stub, "rust")
         env = harness.w1a.rust_env(harness.side_env(scenario, dsn, extra))
@@ -352,11 +396,11 @@ def run_native(harness, name, scenario, binary, root, owned, mutant=None):
             return client
 
         client = start()
-        diffs = harness.wait_warmups(sides, before) if harness.warmup_expected(scenario) else []
         steps = []
         asked = set()
-        for index, (op, expected) in enumerate(zip(ops, reference, strict=True)):
-            result = None
+        for index, op in enumerate([{"op": "init"}, *scenario["ops"]]):
+            diffs = []
+            result = {"isError": False, "value": None}
             begun = time.monotonic()
             settle = op.get("settle")
             reopen = op.get("candidate_binding_check") == "reopen"
@@ -372,25 +416,18 @@ def run_native(harness, name, scenario, binary, root, owned, mutant=None):
             if op["op"] == "init":
                 settle = scenario.get("init_settle")
             elif op["op"] == "restart":
-                probes = harness.warmup_expected({"config": op["config"]})
-                if probes:
-                    with psycopg.connect(dsn, autocommit=True) as conn:
-                        boots = conn.execute(harness.BOOT_PROBES).fetchone()[0] + 1
                 daemon.stop()
                 (home / "data/config.yaml").write_text(
                     op["config"].replace("@STUB@", stub.origin), encoding="utf-8")
                 client = start()
-                if probes:
-                    # Preserve the old two-arm restart's single warmup row.
-                    # The closed sequence contract still checks allocation
-                    # of exactly one probe per boot.
-                    diffs.extend(harness.settle_boot_probes(dsn, boots))
-                result = {"isError": False, "value": None}
             elif op["op"] == "sql" and op.get("external"):
                 result = write_between_ticks(harness, daemon.port, dsn, op["sql"])
             else:
                 result = (harness.home_op(op, home) if op["op"] in harness.HOME_OPS
                           else harness.run_op(op, daemon.port, client, dsn))
+            diffs.extend(failed := answer_diffs(op, result))
+            if op.get("name") == "memory_graph_review" and not failed:
+                diffs.extend(listing_diffs(result["value"]["automatic_decisions"], recorded_decisions(dsn)))
             if settle:
                 harness.settle_sides(settle, sides, stubs, scenario)
             diffs.extend(harness.expect_diffs(settle if op["op"] == "init" and settle else op, sides))
@@ -407,25 +444,15 @@ def run_native(harness, name, scenario, binary, root, owned, mutant=None):
                         diffs.append("reopened dismissal kept the old pair evidence")
             sent = stub.drain()
             diffs.extend(harness.extractor_unanswered("rust", sent))
-            observed_requests = request_shape(sent, scenario)
-            diffs.extend(request_diffs(expected["requests"], observed_requests))
-            asked.update((kind, endpoint, key) for _, _, _, kind, endpoint, keys in observed_requests
-                         for key in keys)
+            asked |= asked_keys(sent, scenario)
             for request in sent:
-                if request["method"] != "POST":
-                    continue
-                if request.get("authorization") != harness.side_auth("rust"):
+                if request["method"] == "POST" and request.get("authorization") != harness.side_auth("rust"):
                     diffs.append("judge request did not carry the fixture's caller key")
-            raw = harness.dbstate.dump(dsn)
-            diffs.extend(harness.run_clock_diffs("rust", raw, result if op.get("name") == "memory_dream" else None))
-            diffs.extend(step_diffs(harness, contract, expected, op, result, raw, before["rust"],
-                                    stub.origin, tol, hashes))
             steps.append({"step": index, "op": op, "diffs": diffs, "rust": result,
                           "wall_s": time.monotonic() - begun,
                           "extractor": {"rust": harness.extractor_summary(sent)}})
-            diffs = []
         if missing := verdict_keys(scenario) - asked:
-            steps[-1]["diffs"].append(f"native daemon did not ask for pinned judge verdict keys: {sorted(missing)}")
+            steps[-1]["diffs"].append(f"the daemon asked for no verdict on: {sorted(missing)}")
         return {"scenario": name, "steps": steps, "stats": {}}
     finally:
         if daemon is not None:
@@ -809,7 +836,8 @@ def scenarios(w) -> dict:
                       "'automatic_review_decision_v1:%' AND value->>'queue' = 'junk' "
                       "AND value->>'action' = 'keep' AND value->'proposal'->>'entity_id' = "
                       f"({w.eid('beta-store')})::text)"),
-             w.snapshot_file(), w.review()]),
+             # taken before the deletion, so it still holds what was deleted
+             {**w.snapshot_file(), "holds_entity": "alpha-node"}, w.review()]),
             # Delta Node carries two current facts: its delete fails the bar.
             "seed": [*w.JUDGE_SEED, w.fact("Delta Node", "port", "7001"),
                      w.fact("Delta Node", "owner", "ops")]},
