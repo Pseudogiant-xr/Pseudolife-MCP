@@ -23,7 +23,9 @@ mod background;
 mod codex;
 mod cut;
 mod files;
+mod forwards;
 mod program;
+mod stack;
 
 use crate::runtime::{self, Layout};
 use std::ffi::OsString;
@@ -39,9 +41,13 @@ and asks once. Your settings files keep everything else in them.
   --dry-run       only show what would be removed
   --yes           do not ask
   --clients-only  leave everything in Docker as it is
+
+The memory stays: the bank's volumes in Docker, its backups and your
+documents. The output names them, and how to open the bank again.
 ";
 
-const GUIDE: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/install-and-move.md#remove-pseudolife";
+/// How to disconnect another profile or another Codex home.
+const GUIDE: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/install-and-move.md#another-profile";
 
 /// What a bank's own computer can do only as long as the program is there.
 const ONLY_WITH_US: &str = "Two things need this program, so do them before it goes: a last backup (pseudolife-mcp backup --keep-days 36500, which deletes no earlier one), and closing a Tailscale forward to the bank, if you set one up (pseudolife-mcp expose off). The daily backup that Pseudolife set up ends with the program; a schedule of your own that runs ops/backup goes on.";
@@ -52,6 +58,8 @@ const DONE: u8 = 0;
 const NOT_DONE: u8 = 1;
 /// Nothing was changed, and why.
 const REFUSED: u8 = 2;
+/// What a backup that the user stopped with Ctrl-C ends with.
+const INTERRUPTED: u8 = 130;
 
 /// This computer, as every part of the command sees it.
 pub(super) struct Machine {
@@ -62,6 +70,8 @@ pub(super) struct Machine {
     /// The folder in which an update works: our own one, or the one that
     /// `PSEUDOLIFE_MCP_DATA_DIR` names.
     data: PathBuf,
+    /// This run made one last backup of the bank here.
+    backed_up: std::cell::Cell<bool>,
 }
 
 impl Machine {
@@ -71,6 +81,7 @@ impl Machine {
             layout: runtime::default_layout()?,
             data: std::path::absolute(crate::cli::update::data_dir())
                 .map_err(|why| format!("the folder of PSEUDOLIFE_MCP_DATA_DIR: {why}"))?,
+            backed_up: false.into(),
         })
     }
 
@@ -131,6 +142,8 @@ struct Step<'a> {
 /// What was found.
 #[derive(Default)]
 struct Plan<'a> {
+    /// The bank runs, so one last backup of it comes before everything else.
+    backup: bool,
     steps: Vec<Step<'a>>,
     /// What stays although it has to do with Pseudolife, and why.
     stays: Vec<(&'static str, String)>,
@@ -162,9 +175,22 @@ impl<'a> Plan<'a> {
         self.refused.push(why.into());
     }
 
+    /// What goes, to compare two looks. The last backup in between leaves
+    /// files of its own, so after one the records in our folder do not count.
+    fn goes(&self) -> Vec<(&str, &str)> {
+        self.steps
+            .iter()
+            .filter(|step| !self.backup || step.group != files::GROUP)
+            .map(|step| (step.group, step.what.as_str()))
+            .collect()
+    }
+
     /// The plan's text: what goes, what stays, what stands in the way.
     fn text(&self) -> String {
         let mut out = String::new();
+        if self.backup {
+            out.push_str("First, one last backup of your memory is made.\n\n");
+        }
         let mut list = |title: &str, lines: &[(&str, &str)]| {
             if lines.is_empty() {
                 return;
@@ -268,15 +294,35 @@ fn plan<'a>(machine: &'a Machine, options: &Options) -> Plan<'a> {
                 plan.notes.push(ONLY_WITH_US.into());
             }
         }
-    } else if let Some(bank) = &bank {
-        plan.refuse(bank.refusal());
+    } else if let Some(why) = bank.as_ref().and_then(Bank::refusal) {
+        plan.refuse(why);
     }
-    background::add(machine, &mut plan);
+    let scripts = background::add(machine, &mut plan);
     codex::add(machine, &mut plan);
     apps::add(machine, &mut plan);
-    files::add(machine, &mut plan);
-    program::add(machine, &mut plan);
+    let stack = match &bank {
+        _ if options.clients_only => false,
+        Some(Bank::Here(names)) => stack::add(machine, &mut plan, names),
+        Some(Bank::Silent(_) | Bank::Perhaps(_)) => false,
+        // A run that was stopped after the containers went.
+        None => stack::recorded(machine).is_none() || stack::add(machine, &mut plan, &[]),
+    };
+    let recorded = stack::recorded(machine).is_some();
+    let goes = !options.clients_only && bank_goes(&plan, bank.as_ref(), recorded);
+    background::scripts(machine, &mut plan, scripts, goes);
+    if goes {
+        background::linger(&mut plan);
+    }
+    files::add(machine, &mut plan, bank.is_some(), stack);
+    program::add(machine, &mut plan, stack);
     plan
+}
+
+/// Whether the bank's programs go, or went in a run before that was stopped.
+/// Only the record of that run says so: without one the bank can still run,
+/// in a Docker that this shell does not find.
+fn bank_goes(plan: &Plan, bank: Option<&Bank>, recorded: bool) -> bool {
+    plan.steps.iter().any(|step| step.group == stack::GROUP) || (bank.is_none() && recorded)
 }
 
 /// A bank of this computer's own.
@@ -291,17 +337,15 @@ enum Bank {
 }
 
 impl Bank {
-    fn refusal(&self) -> String {
+    fn refusal(&self) -> Option<String> {
         match self {
-            Self::Here(_) => format!(
-                "this computer runs a memory bank of its own in Docker, and this command cannot remove that yet. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only. {ONLY_WITH_US} To remove the bank's program as well, follow {GUIDE}"
-            ),
-            Self::Silent(why) => format!(
+            Self::Here(_) => None,
+            Self::Silent(why) => Some(format!(
                 "this computer runs a memory bank of its own, and Docker does not answer ({why}). Start Docker and run this again. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only"
-            ),
-            Self::Perhaps(why) => format!(
+            )),
+            Self::Perhaps(why) => Some(format!(
                 "your apps reach their memory bank at this computer's own address, and Docker does not answer ({why}), so this command cannot tell whether the bank runs here. If it does, start Docker and run this again. If the address leads to another computer, for example through an SSH tunnel, run: pseudolife-mcp uninstall --clients-only"
-            ),
+            )),
         }
     }
 
@@ -334,7 +378,9 @@ fn bank(machine: &Machine) -> Option<Bank> {
     });
     let found = files::containers();
     match found {
-        Ok(names) if recorded || !names.is_empty() => Some(Bank::Here(names)),
+        Ok(Some(names)) if recorded || !names.is_empty() => Some(Bank::Here(names)),
+        // The bank can run in a Docker that this shell does not find.
+        Ok(None) if recorded => Some(Bank::Silent("the docker command was not found".into())),
         Ok(_) => None,
         // Without an answer from Docker its record says that there is one, or
         // an app that uses a bank at this computer's own address.
@@ -402,13 +448,26 @@ fn uninstall(options: &Options) -> u8 {
         say(if options.clients_only {
             "Remove this? Everything in Docker stays. [y/N]: "
         } else {
-            "Remove Pseudolife from this computer? [y/N]: "
+            "Remove Pseudolife from this computer? What stays is listed above. [y/N]: "
         });
         let mut answer = String::new();
         let _ = io::stdin().lock().read_line(&mut answer);
         if !is_yes(&answer) {
             say("Nothing was changed.\n");
             return NOT_DONE;
+        }
+    }
+    // Before the locks: a backup takes the update's lock itself.
+    if found.backup {
+        match stack::last_backup() {
+            0 => machine.backed_up.set(true),
+            INTERRUPTED => {
+                say("Stopped; nothing was removed.\n");
+                return NOT_DONE;
+            }
+            _ => say(
+                "No last backup could be made; the reason is above. The rest goes on, because the memory itself stays in Docker.\n",
+            ),
         }
     }
     // Both locks are held to the end: no update puts the program back while
@@ -423,9 +482,9 @@ fn uninstall(options: &Options) -> u8 {
     // The question can have waited for long, and so can the locks. What is
     // done is what was shown, or nothing.
     let now = plan(&machine, options);
-    if now.text() != found.text() || now.refused != found.refused {
+    if now.goes() != found.goes() || now.refused != found.refused {
         complain(
-            "what is installed changed since that list was made, so nothing was changed. Run the same command again to see the new list",
+            "what is installed changed since that list was made, so nothing was removed. Run the same command again to see the new list",
         );
         return REFUSED;
     }
@@ -468,6 +527,9 @@ fn uninstall(options: &Options) -> u8 {
     };
     let left = program::finish(&machine);
     drop(locks);
+    let memory = (!options.clients_only)
+        .then(|| stack::farewell(&machine))
+        .flatten();
     if !failed.is_empty() {
         let mut said = format!(
             "Pseudolife no longer runs on this computer, but not everything could be removed: {}",
@@ -481,6 +543,7 @@ fn uninstall(options: &Options) -> u8 {
             ));
         }
         complain(&said);
+        say(&memory.unwrap_or_default());
         return NOT_DONE;
     }
     say(if program::kept(&machine).is_some() {
@@ -488,7 +551,9 @@ fn uninstall(options: &Options) -> u8 {
     } else {
         "Pseudolife is removed from this computer.\n"
     });
-    if !found.stays.is_empty() {
+    if let Some(memory) = memory {
+        say(&memory);
+    } else if !found.stays.is_empty() {
         say("What stays is listed above.\n");
     }
     if running > 0 {
@@ -576,6 +641,25 @@ mod tests {
         assert_eq!(parse(&["--help"]), Ok(false));
         assert!(parse(&["--yes", "--dryrun"]).is_err());
         assert!(parse(&["everything"]).is_err());
+    }
+
+    /// The bank's daily backup goes on wherever its bank can still be there.
+    #[test]
+    fn a_docker_that_is_not_found_does_not_mean_the_bank_is_gone() {
+        let nothing = Plan::default();
+        assert!(!bank_goes(&nothing, None, false));
+        let silent = Bank::Silent("no answer".into());
+        assert!(!bank_goes(&nothing, Some(&silent), true));
+        assert!(!bank_goes(
+            &nothing,
+            Some(&Bank::Here(vec!["x".into()])),
+            true
+        ));
+        // A run that was stopped after the containers went.
+        assert!(bank_goes(&nothing, None, true));
+        let mut plan = Plan::default();
+        plan.step(stack::GROUP, "the containers", || Ok(()));
+        assert!(bank_goes(&plan, Some(&Bank::Here(vec!["x".into()])), false));
     }
 
     #[test]

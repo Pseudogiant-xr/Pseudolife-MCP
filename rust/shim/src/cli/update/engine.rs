@@ -126,6 +126,13 @@ pub(super) fn selected_checkout(u: &mut Update) -> Result<Option<PathBuf>> {
         let ids: Vec<_> = out.split_whitespace().collect();
         if code == 0 && ids.len() == 1 {
             container = ids[0].into();
+        } else if code == 0
+            && ids.is_empty()
+            && let Some(start) = super::kept_bank::start_of(repo)
+        {
+            return Err(UpdateError::usage(format!(
+                "pseudolife-mcp uninstall removed this checkout's daemon and kept its memory. Start it again, then retry: {start}; nothing was changed"
+            )));
         } else {
             return Err(UpdateError::usage(
                 "cannot find this checkout's daemon; restore its Compose project and retry; nothing was changed",
@@ -1383,6 +1390,7 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
             let health = u.wait_health(Some(&version), Some(schema), &token)?;
             if choice == "rust" {
                 write_overlay(&selected, &service)?;
+                super::kept_bank::opened_again();
             } else {
                 write_overlay(&repo.join(PYTHON_ACCEPTED), &service)?;
                 if selected.exists() {

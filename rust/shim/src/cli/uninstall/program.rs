@@ -131,7 +131,8 @@ fn launcher_is_ours(layout: &Layout) -> bool {
             .any(|file| file.extension().is_some_and(|kind| kind == "json"))
 }
 
-pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
+/// `stack`: no bank of this computer needs its Compose files any more.
+pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, stack: bool) {
     let layout = &machine.layout;
     let launcher = std::fs::symlink_metadata(&layout.launcher).is_ok();
     if launcher && !launcher_is_ours(layout) {
@@ -153,8 +154,18 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
         return;
     }
     let base = layout.root.parent().unwrap_or(&layout.root);
+    // Releases bring them, each in a folder of its own.
+    let compose = base.join("compose");
+    let goes = stack && compose.is_dir() && super::apps::link_to(base, &compose).is_none();
+    if goes {
+        plan.step(
+            GROUP,
+            format!("the bank's Compose files in {}", machine.shown(&compose)),
+            move || remove_folder(base, &compose),
+        );
+    }
     let others = entries(base, |name| {
-        !matches!(name, "bin" | "runtimes" | "extractor-settings")
+        !(matches!(name, "bin" | "runtimes" | "extractor-settings") || goes && name == "compose")
     });
     for path in others {
         plan.stays(

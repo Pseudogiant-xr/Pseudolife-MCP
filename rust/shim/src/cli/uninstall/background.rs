@@ -65,14 +65,58 @@ fn uses_us(machine: &Machine, command: &str) -> bool {
             .any(|word| machine.runs_us(word))
 }
 
-pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
+/// Returns the scheduled tasks that work on the bank itself, for
+/// [`scripts`].
+pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) -> Vec<String> {
     if cfg!(windows) {
-        tasks(machine, plan);
-    } else if cfg!(target_os = "macos") {
+        return tasks(machine, plan);
+    }
+    if cfg!(target_os = "macos") {
         agents(machine, plan);
     } else {
         units(machine, plan);
     }
+    Vec::new()
+}
+
+/// The tasks `names` run a script of a checkout for the bank, one of them its
+/// backup. They go when this command removes the bank's programs, and
+/// otherwise go on.
+pub(super) fn scripts<'a>(
+    machine: &'a Machine,
+    plan: &mut Plan<'a>,
+    names: Vec<String>,
+    bank_goes: bool,
+) {
+    for name in names {
+        if bank_goes {
+            add_task(machine, plan, name, Task::Script);
+        } else {
+            plan.stays(
+                GROUP,
+                format!("the scheduled task '{name}' (it works on a memory bank, which this command does not remove here). To remove it: schtasks /Delete /TN \"{name}\""),
+            );
+        }
+    }
+}
+
+/// The daily backup can have switched on that the user's jobs run while they
+/// are logged out. Comes after the jobs, and before the record that says so.
+pub(super) fn linger(plan: &mut Plan<'_>) {
+    use crate::cli::{backup::job, update::schedules::backup_job};
+    if !job::switched_on_linger() || !backup_job::linger_is_on() {
+        return;
+    }
+    plan.step(
+        GROUP,
+        "that your background jobs run while you are logged out, which the daily backup switched on (it stays on if a job of Pseudolife's stays)",
+        || {
+            if backup_job::end_linger() {
+                return Ok(());
+            }
+            Err("loginctl could not switch off that your background jobs run while you are logged out. Run loginctl disable-linger yourself to see why".into())
+        },
+    );
 }
 
 /// Whose a job is.
@@ -491,12 +535,28 @@ fn agents<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     }
 }
 
+/// The tasks that the scripts in `ops/` set up, and how each calls its own
+/// script, in lower case.
+const SCRIPTS: [(&str, &str); 2] = [
+    (
+        "Pseudolife-MCP daily backup",
+        "\\ops\\backup.ps1' -outdir '",
+    ),
+    (
+        "Pseudolife-MCP Docker cache retention",
+        "\\ops\\prune-build-cache.ps1' -maxagehours ",
+    ),
+];
+
 /// How a scheduled task of ours is taken away.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Task {
     Extractor(&'static str),
     /// `update --schedule` or `backup --schedule` wrote it.
     Scheduled,
+    /// `ops/install-backup-task.ps1` or `ops/install-cache-retention.ps1`
+    /// set it up.
+    Script,
     /// It uses this program in another way.
     More,
     /// It has our name and does not start this program.
@@ -521,7 +581,14 @@ fn task(machine: &Machine, name: &str, xml: &str) -> Task {
     {
         return Task::Scheduled;
     }
-    if uses_us(machine, &task_text(xml)) {
+    let runs = task_text(xml);
+    if SCRIPTS
+        .iter()
+        .any(|(task, call)| name == *task && runs.to_lowercase().contains(call))
+    {
+        return Task::Script;
+    }
+    if uses_us(machine, &runs) {
         Task::More
     } else if named_like_us(name) {
         Task::Named
@@ -555,20 +622,22 @@ fn task_names() -> [&'static str; 6] {
     ]
 }
 
-fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
-    use crate::cli::update::schedules::{Definition, windows_removal_refused, windows_tasks};
+fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) -> Vec<String> {
+    use crate::cli::update::schedules::{Definition, windows_tasks};
     #[cfg(test)]
     if super::whole_tests::windows_is_not_asked() {
-        return;
+        return Vec::new();
     }
     let all = match windows_tasks(&task_names()) {
         Ok(all) => all,
         Err(why) => {
-            return plan.refuse(format!(
+            plan.refuse(format!(
                 "{why}, so nobody can tell what starts Pseudolife by itself here. Run Get-ScheduledTask in PowerShell to see why, then run this again"
             ));
+            return Vec::new();
         }
     };
+    let mut scripts = Vec::new();
     for (name, definition) in all {
         let remove = format!("remove it: schtasks /Delete /TN \"{name}\"");
         let xml = match definition {
@@ -603,6 +672,7 @@ fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
         };
         match task(machine, &name, &xml) {
             Task::Other => {}
+            Task::Script => scripts.push(name),
             Task::More => plan.stays(
                 GROUP,
                 format!(
@@ -615,18 +685,21 @@ fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
                     "the scheduled task '{name}' (it does not start this program). If you do not need it, {remove}"
                 ),
             ),
-            found => {
-                // Before anything goes: a task set up from an elevated shell
-                // can only be removed from one.
-                if let Some(why) = windows_removal_refused(&name) {
-                    plan.refuse(why);
-                }
-                plan.step(GROUP, format!("the scheduled task '{name}'"), move || {
-                    remove_task(machine, &name, &found)
-                });
-            }
+            found => add_task(machine, plan, name, found),
         }
     }
+    scripts
+}
+
+fn add_task<'a>(machine: &'a Machine, plan: &mut Plan<'a>, name: String, found: Task) {
+    // Before anything goes: a task set up from an elevated shell can only be
+    // removed from one.
+    if let Some(why) = crate::cli::update::schedules::windows_removal_refused(&name) {
+        plan.refuse(why);
+    }
+    plan.step(GROUP, format!("the scheduled task '{name}'"), move || {
+        remove_task(machine, &name, &found)
+    });
 }
 
 fn remove_task(machine: &Machine, name: &str, planned: &Task) -> Result<(), String> {

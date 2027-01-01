@@ -30,7 +30,7 @@ use crate::cli::update::engine::{
 };
 use crate::cli::update::images::ArmImages;
 use crate::cli::update::{
-    DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, data_dir, truthy,
+    DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, data_dir, kept_bank, truthy,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -187,12 +187,27 @@ fn recorded() -> Option<Value> {
     selection(&release_accepted()).ok().flatten()
 }
 
+/// The same, or the copy that `uninstall` kept beside the notes about the
+/// bank's volumes: as long as the bank is there, it is opened again with the
+/// release that it last ran.
+fn selected_before() -> Option<Value> {
+    recorded().or_else(|| {
+        let kept = selection(&kept_bank::engine()).ok().flatten()?;
+        let volume = kept_bank::volume()?;
+        let there = docker(&["volume", "inspect", &volume], true, 60).ok()?;
+        (there.code == 0).then_some(kept)
+    })
+}
+
 /// The accepted release selection matching the running container.
 fn accepted(found: &Map<String, Value>) -> Option<Value> {
+    matching(found, selected_before()?)
+}
+
+fn matching(found: &Map<String, Value>, selected: Value) -> Option<Value> {
     if !truthy(label(found, RELEASE_LABEL)) {
         return None;
     }
-    let selected = recorded()?;
     let theirs = &selected["labels"];
     (theirs[ENGINE_LABEL] == *label(found, ENGINE_LABEL)
         && truthy(label(found, ACTIVATION_LABEL))
@@ -203,7 +218,7 @@ fn accepted(found: &Map<String, Value>) -> Option<Value> {
 
 /// The accepted release-mode Rust selection, read without a container.
 fn accepted_release() -> Option<Value> {
-    recorded().filter(|selected| {
+    selected_before().filter(|selected| {
         selected["labels"][ENGINE_LABEL] == "rust"
             && truthy(&selected["labels"][RELEASE_LABEL])
             && truthy(&selected["image"])
@@ -904,7 +919,9 @@ fn accept() -> Result<&'static str> {
     {
         return Ok("not-applicable");
     }
-    if accepted(&found).is_some() {
+    // Only what is recorded in its own place: the kept copy goes below.
+    if recorded().is_some_and(|selected| matching(&found, selected).is_some()) {
+        kept_bank::opened_again();
         return Ok("unchanged");
     }
     let service = read_overlay().ok_or_else(|| refusal(BAD_OVERLAY))?;
@@ -964,6 +981,7 @@ fn accept() -> Result<&'static str> {
         .map_err(|_| refusal(BAD_OVERLAY))?;
     crate::cli::update::engine::write_overlay(&path, &service)
         .map_err(|e| refusal(format!("{e}.{unrecorded}")))?;
+    kept_bank::opened_again();
     Ok("accepted")
 }
 

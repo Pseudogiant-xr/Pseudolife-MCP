@@ -9,6 +9,7 @@
 //! failure or interrupt and say what state the bank is in and the command
 //! that recovers it. A lite (embedded PostgreSQL) bank is refused: restore
 //! replaces a Docker bank only.
+pub(in crate::cli) use bank::HELPER_LABEL;
 use std::{
     ffi::OsString,
     io::{self, BufRead, Write},

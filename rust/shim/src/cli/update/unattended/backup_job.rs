@@ -313,23 +313,42 @@ fn install_agent(argv: &[String], environment: &[(&str, String)]) -> Result<Inst
     })
 }
 
+fn user() -> Option<String> {
+    let (code, name) = run(&["id", "-un"]);
+    let name = name.trim();
+    (code == 0 && !name.is_empty()).then(|| name.to_owned())
+}
+
+fn lingers(user: &str) -> bool {
+    let (code, shown) = run(&["loginctl", "show-user", user, "--property=Linger"]);
+    code == 0 && shown.trim() == "Linger=yes"
+}
+
+/// Whether this user's jobs run while nobody is logged in.
+pub(crate) fn linger_is_on() -> bool {
+    cfg!(target_os = "linux") && user().is_some_and(|user| lingers(&user))
+}
+
+/// Take that back, unless a unit of ours is still there, whoever changed it.
+/// Whether it is off now.
+pub(crate) fn end_linger() -> bool {
+    if systemd_dir().join(format!("{UNIT}.service")).exists() || others_need_linger() {
+        return true;
+    }
+    run(&["loginctl", "--no-ask-password", "disable-linger"]).0 == 0
+}
+
 /// Let this user's jobs run while nobody is logged in. Whether this run
 /// switched it on, and what to say when it could not.
 fn enable_linger() -> (bool, Option<String>) {
-    let (code, uid) = run(&["id", "-un"]);
-    let user = uid.trim();
-    if code != 0 || user.is_empty() {
+    let Some(user) = user() else {
         return (false, None);
-    }
-    let lingers = || {
-        let (code, shown) = run(&["loginctl", "show-user", user, "--property=Linger"]);
-        code == 0 && shown.trim() == "Linger=yes"
     };
-    if lingers() {
+    if lingers(&user) {
         return (false, None);
     }
-    let switched = run(&["loginctl", "--no-ask-password", "enable-linger", user]).0 == 0;
-    if switched && lingers() {
+    let switched = run(&["loginctl", "--no-ask-password", "enable-linger", &user]).0 == 0;
+    if switched && lingers(&user) {
         return (true, None);
     }
     (

@@ -7,6 +7,7 @@ pub(crate) mod engine;
 mod full_handoff;
 pub(crate) mod images;
 pub(crate) mod interrupted;
+pub(in crate::cli) mod kept_bank;
 mod options;
 mod ownership;
 pub(crate) mod postgres;
@@ -21,6 +22,7 @@ mod unattended;
 mod windows_job;
 
 use super::lease::lock as os_lock;
+pub(crate) use backup::{automatic_rollback, connection_fields, rollback_scope};
 pub(crate) use clients::stale_hook_approval_notice;
 pub(crate) use options::Options;
 use seams::{Environment, compose_args, compose_environment, display, stamp, tree_state};

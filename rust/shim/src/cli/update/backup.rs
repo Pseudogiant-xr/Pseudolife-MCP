@@ -37,7 +37,7 @@ pub(super) fn database_arg(database: &str) -> String {
 
 // Read only the authority fields; TLS options remain the daemon's concern.
 // Keep libpq keyword quoting and URI query overrides without ever logging a DSN.
-pub(super) fn connection_fields(raw: &str) -> Option<BTreeMap<String, String>> {
+pub(crate) fn connection_fields(raw: &str) -> Option<BTreeMap<String, String>> {
     if raw.contains('\0') {
         return None;
     }
@@ -442,6 +442,29 @@ pub(super) fn rotate(directory: &Path, keep: &BTreeSet<String>) -> Vec<PathBuf> 
     }
     removed
 }
+/// The mark that this install's rollback tags carry: its Compose project and
+/// its state volume.
+pub(crate) fn rollback_scope(project: &str, volume: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(json!([project, volume]).to_string()))
+}
+
+/// Whether an update of the install with this `scope` made the tag. Only our
+/// complete automatic timestamp counts; operator suffixes such as -keep do not.
+pub(crate) fn automatic_rollback(tag: &str, scope: &str) -> bool {
+    tag.split_once(&format!("-pre-update-pl-{scope}-"))
+        .is_some_and(|(_, stamp)| {
+            stamp.len() == 15
+                && stamp.bytes().enumerate().all(|(i, byte)| {
+                    if i == 8 {
+                        byte == b'-'
+                    } else {
+                        byte.is_ascii_digit()
+                    }
+                })
+        })
+}
+
 impl Update {
     fn rotate_after_backup(&self, directory: &Path, keep: &BTreeSet<String>) -> Vec<PathBuf> {
         if self.stopped_handover {
@@ -451,7 +474,6 @@ impl Update {
         }
     }
     pub fn set_rollback_scope(&mut self, config: &Value, running: &Value) -> Result<()> {
-        use sha2::{Digest, Sha256};
         let project = config["name"].as_str().filter(|s| !s.is_empty());
         let volume = running["Mounts"]
             .as_array()
@@ -463,10 +485,7 @@ impl Update {
                 "cannot identify this Compose project and its state volume for rollback retention; restore the project's named /data volume and retry; nothing was deployed",
             ));
         };
-        self.rollback_scope = Some(format!(
-            "{:x}",
-            Sha256::digest(json!([project, volume]).to_string())
-        ));
+        self.rollback_scope = Some(rollback_scope(project, volume));
         Ok(())
     }
     pub fn rollback_suffix(&self) -> String {
@@ -833,7 +852,6 @@ impl Update {
             self.warn("rollback-tag retention skipped: no verified project scope");
             return removed;
         };
-        let marker = format!("-pre-update-pl-{scope}-");
         let (code, out) = self.docker_call(&["ps", "-q"]);
         if code != 0 {
             self.warn("rollback-tag retention skipped: cannot inspect running containers");
@@ -865,19 +883,7 @@ impl Update {
         let mut candidates = vec![];
         for reference in out.lines().map(str::trim).filter(|s| {
             s.strip_prefix(&format!("{repository}:"))
-                .and_then(|tag| tag.split_once(&marker))
-                .is_some_and(|(_, stamp)| {
-                    // Only our complete automatic timestamp grants retention
-                    // authority; operator suffixes such as -keep stay intact.
-                    stamp.len() == 15
-                        && stamp.bytes().enumerate().all(|(i, byte)| {
-                            if i == 8 {
-                                byte == b'-'
-                            } else {
-                                byte.is_ascii_digit()
-                            }
-                        })
-                })
+                .is_some_and(|tag| automatic_rollback(tag, scope))
         }) {
             let (code, out) = self.docker_call(&[
                 "image",

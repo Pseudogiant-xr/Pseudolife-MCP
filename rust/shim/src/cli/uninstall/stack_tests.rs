@@ -1,0 +1,133 @@
+#![cfg(unix)]
+use super::*;
+use serde_json::json;
+
+/// The volumes that a Compose file declares, each with whether it is external.
+fn declared(text: &str) -> Vec<(String, bool)> {
+    let mut found: Vec<(String, bool)> = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if !line.starts_with([' ', '#']) && !line.is_empty() {
+            inside = line == "volumes:";
+        } else if inside && !line.trim_start().starts_with('#') {
+            match line.strip_prefix("  ") {
+                Some(name) if !name.starts_with(' ') => {
+                    let name = name.split(':').next().unwrap();
+                    found.push((name.to_owned(), false));
+                }
+                Some(more) if more.trim() == "external: true" => {
+                    found.last_mut().unwrap().1 = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+/// Compose puts its labels on the volumes it makes itself. Those that hold
+/// memory are external, so no label can ever name one as downloaded files.
+#[test]
+fn only_the_downloaded_models_are_composes_own_volumes() {
+    let files = [
+        include_str!("../../../../../ops/docker-compose.yml"),
+        include_str!("../../../../../ops/docker-compose.ghcr.yml"),
+        include_str!("../../../../../ops/docker-compose.rust-daemon.yml"),
+        include_str!("../../../../../ops/docker-compose.rust-ghcr.yml"),
+        include_str!("../../../../../ops/docker-compose.stack.yml"),
+    ];
+    let mut own = BTreeSet::new();
+    let mut external = BTreeSet::new();
+    for (name, elsewhere) in files.iter().flat_map(|file| declared(file)) {
+        if elsewhere {
+            external.insert(name);
+        } else {
+            own.insert(name);
+        }
+    }
+    assert!(own.contains(MODELS[0]), "{own:?}");
+    let known = BTreeSet::from(MODELS.map(str::to_owned));
+    assert!(own.is_subset(&known), "{own:?}");
+    assert!(
+        external.contains("pseudolife_pgdata") && external.contains("pseudolife_data"),
+        "{external:?}"
+    );
+}
+
+fn container(project: Option<&str>, folder: &str) -> Value {
+    json!({
+        "Name": "/pseudolife-mcp-daemon",
+        "Config": {"Labels": {
+            PROJECT_LABEL: project,
+            "com.docker.compose.project.working_dir": folder,
+        }},
+    })
+}
+
+#[test]
+fn a_container_of_another_stack_or_user_is_left_alone() {
+    let mine = |_: &Path| None;
+    assert_eq!(foreign(&container(Some(PROJECT), "/c/ops"), mine), None);
+    let why = foreign(&container(Some("portainer-7"), "/c/ops"), mine).unwrap();
+    assert!(why.contains("the stack portainer-7"), "{why}");
+    assert!(foreign(&container(None, "/c/ops"), mine).is_some());
+    let why = foreign(&container(Some(PROJECT), "/c/ops"), |_| {
+        Some("which belongs to another user".into())
+    });
+    assert!(why.unwrap().contains("started from /c/ops, which belongs"));
+    // A checkout that was deleted says nothing against it.
+    assert_eq!(theirs(Path::new("/no/such/folder")), None);
+    assert_eq!(theirs(&std::env::temp_dir().join(".")).is_some(), {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(std::env::temp_dir()).unwrap().uid()
+            != rustix::process::geteuid().as_raw()
+    });
+}
+
+#[test]
+fn a_settings_file_gives_back_the_password_it_was_given() {
+    assert_eq!(quoted("abc-1_2").unwrap(), "abc-1_2");
+    for value in ["a b", "a$b", "a#b", "\"", "\\"] {
+        assert_eq!(quoted(value).unwrap(), format!("'{value}'"));
+    }
+    assert!(quoted("it's").is_err() && quoted("a\nb").is_err());
+}
+
+#[test]
+fn a_bank_built_here_keeps_the_command_that_starts_it() {
+    let labels = json!({
+        "com.docker.compose.project.config_files": "/c/ops/docker-compose.yml,/c/data/engine.json",
+        "com.docker.compose.project.environment_file": "/c/ops/.env",
+        "org.pseudolife.checkout": "/c",
+    });
+    let record = describe(&[json!({"Config": {"Labels": labels}})]);
+    assert_eq!(
+        record.start.unwrap(),
+        format!(
+            "docker compose -p {PROJECT} -f '/c/ops/docker-compose.yml' -f '/c/data/engine.json' --env-file '/c/ops/.env' up -d --no-build --pull never"
+        )
+    );
+    assert_eq!(record.checkout.unwrap(), Path::new("/c"));
+}
+
+/// A backup counts only for the run of the bank that it was made of.
+#[test]
+fn a_backup_from_before_the_bank_ran_again_counts_for_nothing() {
+    let postgres = |id: &str, started: &str, running: bool| {
+        json!({
+            "Id": id,
+            "State": {"Running": running, "StartedAt": started},
+            "Mounts": [{"Type": "volume", "Name": "b", "Destination": "/var/lib/postgresql"}],
+        })
+    };
+    let backup = Backup::of(&[postgres("a", "1", true)]).unwrap();
+    assert!(backup.still_holds(&[postgres("a", "1", false)]));
+    assert!(backup.still_holds(&[]));
+    for later in [
+        postgres("a", "2", false),
+        postgres("b", "1", false),
+        postgres("a", "1", true),
+    ] {
+        assert!(!backup.still_holds(&[later]));
+    }
+}

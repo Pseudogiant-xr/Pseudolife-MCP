@@ -2404,6 +2404,7 @@ impl Update {
             if service.get("labels").is_some() {
                 engine::write_overlay(&engine::release_accepted(), &service)?;
                 self.interrupted_accepted();
+                super::kept_bank::opened_again();
             }
             if matches!(stage, ReleaseStage::AfterImport(_))
                 && let Err(error) = fs::remove_file(ImportRecovery::pending_path())

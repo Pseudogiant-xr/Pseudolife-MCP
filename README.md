@@ -217,30 +217,13 @@ If a step fails: [Troubleshooting](docs/guide/troubleshooting.md).
 
 ## Uninstall
 
-On a computer that uses a bank elsewhere, `pseudolife-mcp uninstall` removes
-everything: it shows what goes and what stays, and asks once. On the
-computer that runs the bank, removal is by hand, and nothing in it deletes
-your memory unless you say so. What an install leaves there:
+```bash
+pseudolife-mcp uninstall
+```
 
-- **Your memory:** two Docker volumes (`pseudolife-mcp-bank` and
-  `pseudolife-mcp-state`), your backups in `~/.pseudolife-mcp/backups`, and
-  the files you put in `~/.pseudolife-mcp/documents`. The file `ops/.env`
-  in the checkout holds the bank's password: keep it while you keep the
-  volumes.
-- **In Docker:** the containers, their images, and a volume with the search
-  models. One of the containers, `pseudolife-mcp-keep-volumes`, only keeps
-  the bank's volumes safe from `docker volume prune -a`.
-- **In each connected agent:** its MCP registration, the Claude Code plugin
-  or the Codex hooks, and, where the installer added one, a block of
-  standing instructions.
-- **In your computer's scheduler:** the daily backup job, and a scheduled
-  update if you set one up.
-- **In your home folder:** the `pseudolife-mcp` client, and the folder
-  `~/.pseudolife-mcp` with the login tokens.
-
-The order matters, because an agent that still has a hook or a registration
-for a program that is gone reports an error in every session. The steps, in
-order, with the exact command for each:
+It shows what goes and what stays, and asks once. Your memory stays: the
+bank's volumes in Docker, your backups and your documents. The output says
+how to open that memory again, and how to delete it. More:
 [Remove Pseudolife](docs/guide/install-and-move.md#remove-pseudolife).
 
 ## What else it does

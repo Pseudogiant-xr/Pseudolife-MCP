@@ -13,6 +13,7 @@ pub(in crate::cli::uninstall) fn machine() -> Machine {
             user_path: false,
         },
         data: base.join("data"),
+        backed_up: false.into(),
     }
 }
 
@@ -236,6 +237,23 @@ fn a_task_that_no_installer_wrote_is_only_named() {
         task(&machine, "Defrag", &xml("defrag.exe", "")),
         Task::Other
     );
+    // The scripts of `ops/` write these; one that was changed is only named.
+    let backup = "try { & 'C:\\it''s\\ops\\backup.ps1' -OutDir 'C:\\b' *&gt;&gt; $log }";
+    for (name, call, whose) in [
+        ("Pseudolife-MCP daily backup", backup, Task::Script),
+        (
+            "Pseudolife-MCP daily backup",
+            "& 'C:\\mine.ps1'",
+            Task::Named,
+        ),
+        ("My backup", backup, Task::Other),
+    ] {
+        assert_eq!(
+            task(&machine, name, &xml("pwsh.exe", call)),
+            whose,
+            "{name}"
+        );
+    }
 }
 
 /// By the conductor's ruling a task is ours by its action alone: another start

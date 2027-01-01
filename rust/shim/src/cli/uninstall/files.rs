@@ -2,6 +2,7 @@
 //! memory, and whatever this list does not know, stays and is named.
 use super::apps::{link_to, not_through_links, remove_empty, remove_folder};
 use super::{Machine, Plan};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The containers of a bank that runs on this computer.
@@ -33,13 +34,30 @@ fn ours(line: &str) -> Option<&str> {
     .then_some(name)
 }
 
-/// Which of our containers Docker has here, running or not. A computer
-/// without Docker has none.
-pub(super) fn containers() -> Result<Vec<String>, String> {
-    let docker = std::env::var("PSEUDOLIFE_DOCKER")
+/// Runs Docker and gives its exit code and what it said.
+pub(super) fn docker(
+    words: &[&str],
+    environment: Option<&BTreeMap<String, String>>,
+) -> (i32, String) {
+    let program = std::env::var("PSEUDOLIFE_DOCKER")
         .ok()
         .filter(|docker| !docker.is_empty())
         .unwrap_or_else(|| "docker".into());
+    let argv: Vec<String> = std::iter::once(program)
+        .chain(words.iter().map(|word| (*word).to_owned()))
+        .collect();
+    // Postgres can take a minute to end by itself.
+    let longest = if words.first() == Some(&"stop") {
+        240
+    } else {
+        60
+    };
+    crate::cli::update::run_cli(&argv, environment, longest, false)
+}
+
+/// Which of our containers Docker has here, running or not; nothing where
+/// there is no Docker, as far as this shell can find it.
+pub(super) fn containers() -> Result<Option<Vec<String>>, String> {
     let format = [
         "com.docker.compose.project",
         "com.docker.compose.service",
@@ -49,16 +67,19 @@ pub(super) fn containers() -> Result<Vec<String>, String> {
     .fold(String::from("{{.Names}}"), |format, label| {
         format!("{format}\t{{{{.Label \"{label}\"}}}}")
     });
-    let argv = [&docker, "ps", "--all", "--format", &format].map(str::to_owned);
-    let (code, said) = crate::cli::update::run_cli(&argv, None, 30, false);
+    let (code, said) = docker(&["ps", "--all", "--format", &format], None);
     if code == 0 {
-        return Ok(said.lines().filter_map(ours).map(str::to_owned).collect());
+        return Ok(Some(
+            said.lines().filter_map(ours).map(str::to_owned).collect(),
+        ));
     }
     if said.contains(crate::cli::update::seams::MISSING) {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     Err(said.lines().next().unwrap_or_default().trim().to_owned())
 }
+
+pub(super) const GROUP: &str = "Files";
 
 /// What a name in Pseudolife's folder is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +92,10 @@ enum Item {
     Bank,
     /// The user made it a link, so what is behind it can be theirs.
     Link,
+    /// The records of the bank's programs in Docker; they go with those.
+    Stack,
+    /// What opens a bank again whose programs are gone.
+    Kept,
     Unknown,
 }
 
@@ -92,10 +117,13 @@ fn item(name: &str) -> Item {
         | "unattended-update.log"
         | "unattended-attended-releases"
         | "extractor-shims.env" => Item::Working,
-        "backups" | "documents" | "moves" | "update-engine" | "compose" | "embedded_pg"
-        | "ownership-repair" => Item::Bank,
+        "backups" | "documents" | "moves" | "embedded_pg" | "ownership-repair" => Item::Bank,
+        "update-engine" | "compose" => Item::Stack,
         // Whether the bank has its daily backup and its volumes are kept.
-        _ if name.starts_with("backup-job.") || name.starts_with("keep-volumes.") => Item::Bank,
+        _ if name.starts_with("backup-job.") || name.starts_with("keep-volumes.") => Item::Stack,
+        // Whose the backups in `backups` are.
+        "backup-computer.json" => Item::Bank,
+        "kept-bank" => Item::Kept,
         _ if name.ends_with(".token") => Item::Login,
         _ if name.starts_with("extractor-shims.env.")
             || name.starts_with(".extractor-shims.env.")
@@ -152,8 +180,9 @@ fn settings_notes() -> Option<(PathBuf, PathBuf)> {
     Some((cache, notes))
 }
 
-pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
-    const GROUP: &str = "Files";
+/// `bank`: this computer has one of its own. `stack`: its programs go, and
+/// their records with them.
+pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, bank: bool, stack: bool) {
     let all = found(machine);
     let shown = machine.shown(&machine.own());
     if all
@@ -180,6 +209,9 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     };
     remove(format!("logs and records in {shown}"), Item::Working);
     remove(format!("this computer's logins in {shown}"), Item::Login);
+    if stack {
+        remove(format!("the bank's update records in {shown}"), Item::Stack);
+    }
     let notes = settings_notes().and_then(|(cache, notes)| {
         let mut mine = not_through_links(machine, plan, GROUP, &cache, vec![notes]);
         Some((cache, mine.pop()?))
@@ -198,7 +230,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             },
         );
     }
-    if all.iter().any(|(_, item)| *item == Item::Login) {
+    if !bank && all.iter().any(|(_, item)| *item == Item::Login) {
         plan.notes.push(
             "The bank itself is not touched. To use it from this computer again, you need a new pairing code: run pseudolife-mcp invite on the bank's computer.".into(),
         );
@@ -210,7 +242,12 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             .collect::<Vec<_>>()
     };
     for path in list(Item::Bank) {
-        plan.stays(GROUP, format!("{path} (it belongs to a memory bank)"));
+        plan.stays("Your memory", path);
+    }
+    if !stack {
+        for path in list(Item::Stack) {
+            plan.stays(GROUP, format!("{path} (it belongs to a memory bank)"));
+        }
     }
     let unknown = list(Item::Unknown);
     if !unknown.is_empty() {
