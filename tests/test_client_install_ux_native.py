@@ -867,5 +867,5 @@ def test_install_ps1_puts_the_launcher_on_the_user_path_and_says_so_in_the_summa
     summary = ps[ps.index('if ($script:shimPathNotes.Count -gt 0) {'):]
     assert summary.index("Launcher on PATH") < summary.index("# >>> board line >>>")
     assert '$pathMarker = if ($script:shimPathState -eq "failed") { "[!]" } else { "[x]" }' in summary
-    # the machine PATH is never written
-    assert "'Machine'" not in ps and '"Machine"' not in ps
+    # the machine's variables are never written (the login check reads them)
+    assert not re.search(r"SetEnvironmentVariable\(.*Machine", ps) and "LocalMachine" not in ps
