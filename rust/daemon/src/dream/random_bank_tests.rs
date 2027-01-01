@@ -829,6 +829,22 @@ impl Bench {
                 }
             }
         }
+        if !m.erased.is_empty() {
+            let db = f.ready.storage.client();
+            let sql = "SELECT attribute, prev_value, new_value FROM dream_run_slots \
+                       WHERE entity=$1 AND kind <> 'event'";
+            for r in db.query(sql, &[&ENTITY]).await.unwrap() {
+                let attr: &str = r.get(0);
+                for v in [r.get::<_, Option<&str>>(1), r.get(2)]
+                    .into_iter()
+                    .flatten()
+                {
+                    if gone_from(attr, value(v)) {
+                        wrong.push(row(attr, "journal", value(v)));
+                    }
+                }
+            }
+        }
         let args = json!({"query": "sample recorded", "top_k": 50, "min_score": 0.0,
                           "rerank": false, "verbose": true});
         let found = call(f, "memory_search", args).await.unwrap();
