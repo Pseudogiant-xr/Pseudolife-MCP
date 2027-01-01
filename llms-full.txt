@@ -5205,8 +5205,11 @@ stall record and reports it:
   dream runs on the primary, and `last_error` ends `fallback does not
   resolve`. With no usable primary, or in `fallback` mode, it is still
   dialled, so the dream fails and holds its batch. A temporary DNS failure,
-  or a fallback reached through a proxy (`http_proxy`, `https_proxy`,
-  `all_proxy`), is never judged. `memory_dream(action="status")` carries
+  or a fallback that the daemon asks through a proxy (`http_proxy`,
+  `https_proxy`, `all_proxy`, unless `no_proxy` excludes it), is never judged.
+  The daemon uses no proxy for a model server on its own computer:
+  `127.0.0.1`, `localhost`, `host.docker.internal` and the stack's own
+  `pseudolife-extractor`. `memory_dream(action="status")` carries
   it as `fallback_warning`, saying what the mode does with it and the fix:
   remove the fallback, or start the extractor it names. The daemon also
   logs it once, the first time a dream skips it.
@@ -15888,6 +15891,11 @@ An installer that stops names what it found and the fix:
   does a `curl` that you run yourself. A daemon at any other address is asked
   by the proxy settings of your environment, `NO_PROXY` included, and `doctor`
   says whether the proxy is used.
+  The daemon follows the same rule when it asks a model for a dream: a server
+  at `127.0.0.1`, `localhost` or `host.docker.internal`, or the stack's own
+  `pseudolife-extractor`, is asked directly, and any other by the proxy
+  settings of the daemon's environment. Up to 0.35.0 the daemon asked all of
+  them by those settings, so dreams failed until `NO_PROXY` named the server.
 - **The installer or the client refuses a lite bank.** The lite tier is
   retired. Move the bank with
   [Move a lite bank to Docker](configuration.md#move-a-lite-bank-to-docker).
