@@ -1317,16 +1317,18 @@ fn a_docker_that_does_not_answer_keeps_the_note() {
     assert_eq!(host.notes().len(), 1);
 }
 
-/// Whether the update lock that nobody unlocked is free, or soon is: a
-/// program that another test is starting has a copy of it until its exec.
+/// Whether the update lock that nobody unlocked is free within `wait`: a
+/// program that another test started while `UpdateLock::shared` cleared
+/// `FD_CLOEXEC` keeps an inherited copy of it until that program exits
+/// (#2930).
 #[cfg(unix)]
-fn comes_free(data: &std::path::Path) -> bool {
+fn comes_free(data: &std::path::Path, wait: std::time::Duration) -> bool {
     let started = std::time::Instant::now();
     loop {
         if UpdateLock::acquire_in(data, None).is_ok() {
             return true;
         }
-        if started.elapsed() > std::time::Duration::from_secs(1) {
+        if started.elapsed() > wait {
             return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1340,6 +1342,8 @@ fn comes_free(data: &std::path::Path) -> bool {
 #[test]
 fn a_stop_that_outlived_its_repair_holds_the_lock() {
     let _alone = Turn::take(true);
+    let free_wait = std::time::Duration::from_secs(15);
+    let held_wait = std::time::Duration::from_secs(1);
     for (command, holds) in [("stop", true), ("inspect", false), ("exec", false)] {
         let host = Host::beside(vec![
             (DAEMON_CONTAINER.into(), daemon(OLD, "running")),
@@ -1360,13 +1364,13 @@ fn a_stop_that_outlived_its_repair_holds_the_lock() {
         update.settle_interrupted().unwrap();
         seams::set_cut_off(false);
         assert!(!survivors.lock().unwrap().is_empty(), "{command}");
-        let free = comes_free(&host.data);
+        let free = comes_free(&host.data, if holds { held_wait } else { free_wait });
         assert_eq!(free, !holds, "{command}");
         for child in survivors.lock().unwrap().iter_mut() {
             child.kill().unwrap();
             child.wait().unwrap();
         }
-        assert!(comes_free(&host.data));
+        assert!(comes_free(&host.data, free_wait));
     }
 }
 
@@ -1449,7 +1453,7 @@ fn a_compose_that_outlived_its_updater_holds_the_lock() {
     assert!(error.message.starts_with(LEFT_BEHIND), "{error}");
     survivor.kill().unwrap();
     survivor.wait().unwrap();
-    assert!(comes_free(&host.data));
+    assert!(comes_free(&host.data, std::time::Duration::from_secs(15)));
     for child in [&mut other, &mut after] {
         child.kill().unwrap();
         child.wait().unwrap();

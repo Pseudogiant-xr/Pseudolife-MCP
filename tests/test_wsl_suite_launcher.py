@@ -388,6 +388,10 @@ def test_ctrl_c_on_a_terminal_interrupts_pytest_once(tmp_path):
     def own_terminal():
         # start_new_session has already made this child a session leader;
         # the pty becomes its controlling terminal, its group the foreground.
+        # A non-interactive background shell starts pytest with SIGINT ignored,
+        # and bash refuses to trap an inherited ignored signal (#2926); restore
+        # the default handling a real terminal gives a foreground command.
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
         fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
     launcher = subprocess.Popen(
