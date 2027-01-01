@@ -237,6 +237,10 @@ impl Fetch for HttpFetch {
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "it only downloads, over HTTPS, from release hosts"
+)]
 fn download(url: &str, sender: std::sync::mpsc::SyncSender<Result<Vec<u8>, String>>) {
     let result = tokio::runtime::Builder::new_current_thread()
         .enable_all()

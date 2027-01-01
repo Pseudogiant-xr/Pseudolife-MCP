@@ -238,6 +238,15 @@ def test_the_shim_modes_still_write_the_shim_triple(tmp_path, mode, port, dream_
     assert f"PSEUDOLIFE_DREAM_EXTRACTOR_MODE={dream_mode}" in lines
 
 
+def _host_rules() -> str:
+    """The installer's reading of a URL's host, and its loopback rule without
+    the native client's own answer, which has its own tests."""
+    text = (ROOT / INSTALL).read_text(encoding="utf-8")
+    start = text.index("function Get-DaemonUrlHost")
+    return (text[start:text.index("\n}\n", start) + 3]
+            + "function Test-LoopbackUrl($url) { (Get-DaemonUrlHost $url) -match '^(localhost|::1|127\\..*)$' }\n")
+
+
 def _preflight(ps: _PowerShell, *, status: int | None = 200, content: str = "",
                url: str = "http://pl.example.invalid:1234/v1"):
     """``status`` None: the stub throws, as an unreachable server does."""
@@ -245,7 +254,7 @@ def _preflight(ps: _PowerShell, *, status: int | None = 200, content: str = "",
               else f"return [pscustomobject]@{{ StatusCode = {status}; Content = '{_q(content)}' }}")
     return ps.run(ps.stub_function("Invoke-WebRequest", answer)
                   + f"$Extractor = 'endpoint'\n$Model = 'm'\n$ExtractorUrl = '{_q(url)}'\n"
-                  + _block("endpoint preflight") + "\nInvoke-EndpointPreflight\n")
+                  + _host_rules() + _block("endpoint preflight") + "\nInvoke-EndpointPreflight\n")
 
 
 def test_endpoint_preflight_asks_the_models_route(tmp_path):
@@ -255,6 +264,20 @@ def test_endpoint_preflight_asks_the_models_route(tmp_path):
     [call] = [line for line in ps.logged() if line.startswith("Invoke-WebRequest|")]
     assert "http://pl.example.invalid:1234/v1/models" in call
     assert "-TimeoutSec" in call and "-SkipHttpErrorCheck" in call
+
+
+@pytest.mark.parametrize("url,direct", [
+    ("http://127.0.0.1:1234/v1", True), ("http://localhost:11434/v1", True),
+    ("http://host.docker.internal:1234/v1", True),
+    ("http://10.0.0.6:8082/v1", False), ("http://host.docker.internal.example.com:1234/v1", False)])
+def test_endpoint_preflight_asks_a_server_on_this_computer_without_a_proxy(tmp_path, url, direct):
+    """As the daemon does (rust/daemon/src/http_client.rs)."""
+    ps = _PowerShell(tmp_path)
+    proc = _preflight(ps, url=url)
+    assert proc.returncode == 0, _output(proc)
+    [call] = [line for line in ps.logged() if line.startswith("Invoke-WebRequest|")]
+    assert f"{url}/models" in call
+    assert ("-NoProxy" in call) is direct
 
 
 @pytest.mark.parametrize("status,says", [(401, "PSEUDOLIFE_DREAM_API_KEY"), (404, "/v1")])
@@ -428,7 +451,7 @@ def test_endpoint_preflight_treats_a_redirect_as_a_warning(tmp_path):
         url = f"http://127.0.0.1:{server.server_address[1]}/v1"
         proc = _PowerShell(tmp_path).run(
             f"$Extractor = 'endpoint'\n$Model = 'm'\n$ExtractorUrl = '{url}'\n"
-            + _block("endpoint preflight") + "\nInvoke-EndpointPreflight\n")
+            + _host_rules() + _block("endpoint preflight") + "\nInvoke-EndpointPreflight\n")
     finally:
         server.shutdown()
         server.server_close()
