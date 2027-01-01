@@ -5844,7 +5844,8 @@ the lines after it and the closing fence on a line of its own.
 - **Refused:** any other text or mark around the JSON, for example an
   introduction or closing remark, a `<think>` block, a `~~~` or
   four-backtick fence, or a trailing full stop. Nothing is applied, and the
-  rows stay pending and are asked again on a later tick.
+  rows stay pending and are asked again on a later tick, less and less
+  often while it goes on (`retry_at` in the dream status).
 - **In every mode:** the reading does not depend on the judge's mode, so
   `shadow` (the default for all three) refuses the same replies and records
   no verdicts.
@@ -5852,7 +5853,7 @@ the lines after it and the closing fence on a line of its own.
   `next_step`; after three sweeps in a row also as a reason for attention
   and at session start), in the daemon log and in the queues, whose rows
   stay unjudged (for merges, `oldest_unjudged_merge_age_days` keeps
-  growing). Each tick logs `deep-dream judge failed:`, `deep-dream junk
+  growing). Each tick that asks logs `deep-dream judge failed:`, `deep-dream junk
   judge failed:` or `deep-dream curation judge failed:`, followed by an
   error holding `the reply has text around its JSON`, and the judge's
   result carries `"judged": 0` with that error. A second or third merge
@@ -5960,9 +5961,13 @@ Step C drains. It carries:
   time-out, a connection that was refused, failed or closed early, or a
   reply that was not only JSON; for anything else it points to the daemon
   log. The error's full text is only in the daemon log. A second or third
-  opinion that fails counts for its judge, and `last_error` says which. A
-  sweep without an error clears it, and so does a daemon restart. A saved
-  change of an Extractor, Dream or Deep dream setting starts the count again
+  opinion that fails counts for its judge, and `last_error` says which.
+  After three failures in a row the sweeps leave the call that fails out
+  until `retry_at`: for two sweep intervals, then twice as long after each
+  further failure, up to an hour. Every other judge is still asked in each
+  sweep, and so is the first opinion of a judge whose second or third one
+  waits. A sweep that asks without an error clears it, and so does a daemon
+  restart. A saved change of an Extractor, Dream or Deep dream setting starts the count again
   at the next sweep once the change counts, and while dreaming is switched off it is empty, because
   no judge runs;
 - `attention: {needed, reasons, queues, seen}`, where `queues` names the
@@ -6045,7 +6050,7 @@ any of them holds (`review_queue_alert_pending: 0` turns the first off,
   seen it without settling it, so that it waits for a further opinion or a
   person; or a judge that is `off` or in `shadow`;
 - a judge has failed three sweeps in a row. The reason carries its last
-  error.
+  error, and until when the sweeps leave it out.
 
 While it is needed, the session briefing (`GET /api/briefing`,
 `pseudolife-mcp briefing`) and the SessionStart hook output carry one line

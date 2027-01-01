@@ -454,11 +454,12 @@ async fn observe(svc: &Arc<Service>, seen: Seen) -> Value {
         }
         Seen::Skips => {
             let (_stop, stop) = tokio::sync::watch::channel(false);
+            let all = Default::default();
             // A judge that runs meets the missing bank instead.
             let skipped = |m: Map<String, Value>| m.get("skipped").cloned();
             json!([
-                skipped(judge::deep_dream_judge(svc, &config, &stop).await),
-                skipped(queue_judges::deep_dream_judge_links(svc, &config, &stop).await),
+                skipped(judge::deep_dream_judge(svc, &config, all, &stop).await),
+                skipped(queue_judges::deep_dream_judge_links(svc, &config, all, &stop).await),
                 skipped(queue_judges::deep_dream_judge_junk(svc, &config, &stop).await),
                 skipped(curation_judge::deep_dream_judge_curation(svc, &config, &stop).await),
                 skipped(candidates::deep_dream_judge_candidates(svc, &config, &stop).await),

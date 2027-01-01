@@ -120,8 +120,17 @@ async fn fill(c: &Client, sql: &str) {
 /// Answer every request on `port` with a refusal that repeats a key: as it
 /// is, in an encoded address, and in the body.
 fn repeat_a_key(port: u16) {
-    use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    serve(listener, |_| {
+        "HTTP/1.1 401 no otter7 at http://ott%65r7.example/\r\n\
+         Content-Length: 6\r\nConnection: close\r\n\r\notter7"
+            .into()
+    });
+}
+
+/// Answer each request with what `reply` makes of its body.
+fn serve(listener: std::net::TcpListener, mut reply: impl FnMut(&str) -> String + Send + 'static) {
+    use std::io::{Read, Write};
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { return };
@@ -143,17 +152,16 @@ fn repeat_a_key(port: u16) {
                     break;
                 }
             }
-            let _ = s.write_all(
-                b"HTTP/1.1 401 no otter7 at http://ott%65r7.example/\r\n\
-                  Content-Length: 6\r\nConnection: close\r\n\r\notter7",
-            );
+            let text = String::from_utf8_lossy(&buf);
+            let body = text.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+            let _ = s.write_all(reply(body).as_bytes());
         }
     });
 }
 
 /// Through PostgreSQL and the sweep: judged merges that wait, then links
 /// alone, then a judge whose endpoint is dead for three sweeps and refuses
-/// it in the fourth.
+/// it once the pause is over.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn the_status_names_waiting_queues_and_failing_judges() {
@@ -164,8 +172,8 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
         config.deep_dream = DeepDreamConfig {
             auto_tick: false,
             analyzer_file_duplicates: false,
-            // Nothing listens there before the fourth sweep: every judge
-            // call is refused at once.
+            // Nothing listens there during the first sweeps: every judge call
+            // is refused at once.
             judge_url: Some(format!("http://127.0.0.1:{port}/v1")),
             judge_model: Some("fixture-judge".into()),
             ..applying()
@@ -238,8 +246,17 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
             sweep == 3,
             "sweep {sweep}: {reasons}"
         );
+        assert_eq!(
+            reasons.contains(". The sweeps leave the call that fails out until "),
+            sweep == 3,
+            "sweep {sweep}: {reasons}"
+        );
     }
     let failing = block().await;
+    // Two sweep intervals, and the next sweep does not ask.
+    let until = failing["judge_failures"]["link"]["retry_at"].as_f64();
+    let left = until.unwrap() - crate::episodes::now();
+    assert!((1190.0..=1200.0).contains(&left), "{failing}");
     assert_eq!(
         failing["judge_failures"]["link"]["last_error"], "connection refused",
         "{failing}"
@@ -252,6 +269,12 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
 
     // An endpoint that answers: its status is said, none of its words are.
     repeat_a_key(port);
+    crate::dream::ticks::sweep(&svc, &ready, &rx).await.unwrap();
+    let waiting = block().await;
+    let link = &waiting["judge_failures"]["link"];
+    assert_eq!(link["consecutive"], json!(3), "{waiting}");
+    assert_eq!(link["last_error"], "connection refused", "{waiting}");
+    ready.dream_run.judge_failures.wait(1200);
     crate::dream::ticks::sweep(&svc, &ready, &rx).await.unwrap();
     let refused = block().await;
     let link = &refused["judge_failures"]["link"];
@@ -269,4 +292,79 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
     let reasons = off["attention"]["reasons"].to_string();
     assert!(!reasons.contains("has failed"), "{off}");
     assert_eq!(off["attention"]["queues"], json!(["link"]), "{off}");
+}
+
+/// Two judges on one endpoint, which answers one of them: that one is asked
+/// in every sweep while the other waits (#2610).
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_judge_that_works_is_asked_while_another_waits() {
+    use crate::dream::prompts::{JUNK_JUDGE_SYSTEM_PROMPT, LINK_JUDGE_SYSTEM_PROMPT};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = calls.clone();
+    serve(listener, move |body| {
+        let body: Value = serde_json::from_str(body).unwrap_or_default();
+        let (status, answer) = match body["messages"][0]["content"].as_str() {
+            Some(LINK_JUDGE_SYSTEM_PROMPT) => {
+                log.lock().unwrap().push("link");
+                (500, json!({"error": "down"}))
+            }
+            Some(JUNK_JUDGE_SYSTEM_PROMPT) => {
+                log.lock().unwrap().push("junk");
+                let keep = json!({"verdicts": [{"id": 1, "verdict": "keep", "confidence": 0.5}]});
+                let said = json!({"message": {"content": keep.to_string()}});
+                (200, json!({"model": "fixture-judge", "choices": [said]}))
+            }
+            _ => (404, json!({})),
+        };
+        let answer = answer.to_string();
+        format!(
+            "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+            answer.len()
+        )
+    });
+    let tweak = |config: &mut Config| {
+        config.deep_dream = DeepDreamConfig {
+            auto_tick: false,
+            analyzer_file_duplicates: false,
+            judge_url: Some(url.clone()),
+            judge_model: Some("fixture-judge".into()),
+            ..applying()
+        };
+    };
+    let (svc, ready) = crate::dream::run::preimage_tests::fixture_service_with(tweak).await;
+    let c = ready.storage.client();
+    fill(
+        c,
+        "INSERT INTO entities (canonical, display, created_at) \
+         SELECT 'node-' || n, 'Node ' || n, 1 FROM generate_series(1, 10) n; \
+         INSERT INTO edge_proposals (src_id, relation, dst_id, confidence, source, created_at) \
+         SELECT min(id), 'uses', max(id), 0.6, 'deep-dream', 1 FROM entities",
+    )
+    .await;
+    let (_stop, rx) = tokio::sync::watch::channel(false);
+    for sweep in 1..=6 {
+        fill(
+            c,
+            &format!(
+                "INSERT INTO entity_proposals (kind, entity_id, score, reason, created_at) \
+                 SELECT 'junk', id, 0.9, 'fixture', 1 FROM entities WHERE canonical = 'node-{}'",
+                sweep + 1
+            ),
+        )
+        .await;
+        // The sixth sweep comes after the pause.
+        if sweep == 6 {
+            ready.dream_run.judge_failures.wait(1200);
+        }
+        crate::dream::ticks::sweep(&svc, &ready, &rx).await.unwrap();
+        let asked = std::mem::take(&mut *calls.lock().unwrap());
+        let want = match sweep {
+            4 | 5 => vec!["junk"],
+            _ => vec!["link", "junk"],
+        };
+        assert_eq!(asked, want, "sweep {sweep}");
+    }
 }

@@ -19,6 +19,7 @@
 //! `curation_judge.rs`, `candidates.rs`).
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde_json::{Map, Value, json};
 
@@ -142,53 +143,71 @@ pub async fn sweep(
     }
     // The merge judge checks its gates first and initializes inside its
     // own `try` (`service_dream.py:4576-4596`).
-    let kept = |judge: &'static str, answer: &Map<String, Value>, asked: &Arc<Config>| {
-        let failures = &ready.dream_run.judge_failures;
-        failures.record(judge, answer, asked, crate::episodes::now());
-    };
+    let failures = &ready.dream_run.judge_failures;
     // Each judge runs with the settings of the moment it is asked, and its
-    // failure counts under the same ones: one snapshot for both.
+    // failure counts under the same ones: one snapshot for both. What failed
+    // too often under them is left out for a while (#2610).
     let Some(asked) = next_step(svc) else {
         return Ok(());
     };
-    let judged = super::judge::deep_dream_judge(svc, &asked, stop).await;
-    kept("merge", &judged, &asked);
-    if super::judge::worth_logging(&judged) {
-        log_value("deep-dream judge", &Value::Object(judged));
+    let at = Instant::now();
+    let paused = failures.paused("merge", &asked, at);
+    if !paused.judge() {
+        let judged = super::judge::deep_dream_judge(svc, &asked, paused, stop).await;
+        failures.record("merge", &judged, &asked, paused, at);
+        if super::judge::worth_logging(&judged) {
+            log_value("deep-dream judge", &Value::Object(judged));
+        }
     }
     // The review-queue judges, each a bounded, mode-gated batch that never
     // fails the tick.
     let Some(asked) = next_step(svc) else {
         return Ok(());
     };
-    let links = super::queue_judges::deep_dream_judge_links(svc, &asked, stop).await;
-    kept("link", &links, &asked);
-    if super::queue_judges::worth_logging(&links) {
-        log_value("deep-dream judge_links", &Value::Object(links));
+    let at = Instant::now();
+    let paused = failures.paused("link", &asked, at);
+    if !paused.judge() {
+        let links = super::queue_judges::deep_dream_judge_links(svc, &asked, paused, stop).await;
+        failures.record("link", &links, &asked, paused, at);
+        if super::queue_judges::worth_logging(&links) {
+            log_value("deep-dream judge_links", &Value::Object(links));
+        }
     }
     let Some(asked) = next_step(svc) else {
         return Ok(());
     };
-    let junk = super::queue_judges::deep_dream_judge_junk(svc, &asked, stop).await;
-    kept("junk", &junk, &asked);
-    if super::queue_judges::worth_logging(&junk) {
-        log_value("deep-dream judge_junk", &Value::Object(junk));
+    let at = Instant::now();
+    let paused = failures.paused("junk", &asked, at);
+    if !paused.judge() {
+        let junk = super::queue_judges::deep_dream_judge_junk(svc, &asked, stop).await;
+        failures.record("junk", &junk, &asked, paused, at);
+        if super::queue_judges::worth_logging(&junk) {
+            log_value("deep-dream judge_junk", &Value::Object(junk));
+        }
     }
     let Some(asked) = next_step(svc) else {
         return Ok(());
     };
-    let curation = super::curation_judge::deep_dream_judge_curation(svc, &asked, stop).await;
-    kept("curation", &curation, &asked);
-    if super::queue_judges::worth_logging(&curation) {
-        log_value("deep-dream judge_curation", &Value::Object(curation));
+    let at = Instant::now();
+    let paused = failures.paused("curation", &asked, at);
+    if !paused.judge() {
+        let curation = super::curation_judge::deep_dream_judge_curation(svc, &asked, stop).await;
+        failures.record("curation", &curation, &asked, paused, at);
+        if super::queue_judges::worth_logging(&curation) {
+            log_value("deep-dream judge_curation", &Value::Object(curation));
+        }
     }
     let Some(asked) = next_step(svc) else {
         return Ok(());
     };
-    let candidates = super::candidates::deep_dream_judge_candidates(svc, &asked, stop).await;
-    kept("candidate", &candidates, &asked);
-    if super::queue_judges::worth_logging(&candidates) {
-        log_value("deep-dream judge_candidates", &Value::Object(candidates));
+    let at = Instant::now();
+    let paused = failures.paused("candidate", &asked, at);
+    if !paused.judge() {
+        let candidates = super::candidates::deep_dream_judge_candidates(svc, &asked, stop).await;
+        failures.record("candidate", &candidates, &asked, paused, at);
+        if super::queue_judges::worth_logging(&candidates) {
+            log_value("deep-dream judge_candidates", &Value::Object(candidates));
+        }
     }
     // Whether a dream is due, and the dream: one snapshot for both, so the
     // settings that let it start are the ones it runs with.

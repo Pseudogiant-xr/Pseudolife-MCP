@@ -297,7 +297,8 @@ impl Judges {
     /// The `config.yaml` a daemon would boot with.
     fn yaml(&self, url: &str) -> String {
         let mut yaml = format!(
-            "memory:\n  deep_dream:\n    judge_url: \"{url}/first/v1\"\n    \
+            "memory:\n  deep_dream:\n    auto_tick: false\n    \
+             analyzer_file_duplicates: false\n    judge_url: \"{url}/first/v1\"\n    \
              judge_model: \"judge-one\"\n    judge_mode: \"{}\"\n    \
              judge_tiebreak_mode: \"{}\"\n    judge_batch: {}\n",
             self.mode, self.tiebreak, self.batch
@@ -440,7 +441,7 @@ impl Bench {
     async fn tick(&mut self, calls: &[&str], counts: &[(&str, i64)]) -> Map<String, Value> {
         let (_running, stop) = tokio::sync::watch::channel(false);
         let svc = &self.fixture().svc;
-        let out = deep_dream_judge(svc, &svc.runtime_config(), &stop).await;
+        let out = deep_dream_judge(svc, &svc.runtime_config(), Default::default(), &stop).await;
         let log = std::mem::take(&mut *self.log.lock().unwrap());
         self.trace.push(format!(
             "{}: asked {:?}, answered {}",
@@ -462,6 +463,50 @@ impl Bench {
             self.check(key, vec![got.to_string()], vec![want.to_string()]);
         }
         out
+    }
+
+    /// One sweep, and the model calls it must make.
+    async fn sweep(&mut self, calls: &[&str]) {
+        let (_running, stop) = tokio::sync::watch::channel(false);
+        let f = self.fixture();
+        let done = crate::dream::ticks::sweep(&f.svc, &f.ready, &stop).await;
+        let failing = self.failing();
+        let log = std::mem::take(&mut *self.log.lock().unwrap());
+        self.trace.push(format!(
+            "{}: a sweep asked {:?}, and then {failing:?} failed",
+            self.trace.len() + 1,
+            log.calls
+        ));
+        let error: Vec<String> = done.err().into_iter().collect();
+        self.check("the sweep failed", error, Vec::new());
+        self.check("the model server was misused", log.wrong, Vec::new());
+        let calls = calls.iter().map(|s| s.to_string()).collect();
+        self.check("the model calls", log.calls, calls);
+    }
+
+    /// Each failing judge, how many sweeps in a row, and the minutes its
+    /// pause still lasts.
+    fn failing(&self) -> Vec<String> {
+        let f = self.fixture();
+        let failures = &f.ready.dream_run.judge_failures;
+        let minutes = |at: f64| ((at - crate::episodes::now()) / 60.0).round();
+        failures
+            .failing(&f.svc.runtime_config())
+            .into_iter()
+            .map(|(judge, f)| format!("{judge} {} {:?}", f.consecutive, f.retry_at.map(minutes)))
+            .collect()
+    }
+
+    /// The sweeps' failures are these ([`Self::failing`]).
+    fn fails(&mut self, want: &[&str]) {
+        let want = want.iter().map(|s| s.to_string()).collect();
+        self.check("the failures", self.failing(), want);
+    }
+
+    /// As if the minutes had gone by, for the pauses of failing judges.
+    fn wait(&self, minutes: u64) {
+        let failures = &self.fixture().ready.dream_run.judge_failures;
+        failures.wait(minutes * 60);
     }
 
     /// A tick with nothing to do: no model call, and no row changes.
@@ -1486,6 +1531,84 @@ async fn a_failed_later_opinion_is_asked_again_and_holds_nothing_up() {
         ])
         .await;
         b.idle_tick().await;
+    })
+    .await;
+}
+
+/// A judge whose model is down is asked in three sweeps and left out of the
+/// fourth. After the pause one answer ends it (#2610).
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_judge_that_keeps_failing_waits_and_one_answer_ends_the_pause() {
+    let down = || Reply::Down(500);
+    let answers = votes("judge-one", [("A", accept(0.9)), ("B", accept(0.9))]);
+    let script = vec![("first", vec![down(), down(), down(), down(), answers])];
+    let set = Judges {
+        second: "",
+        ..judges("shadow")
+    };
+    scenario("judge-pause", set, script, async |b| {
+        b.propose(&["A"]).await;
+        b.sweep(&["first A"]).await;
+        b.sweep(&["first A"]).await;
+        b.fails(&["merge 2 None"]);
+        b.sweep(&["first A"]).await;
+        b.fails(&["merge 3 Some(20.0)"]);
+        b.sweep(&[]).await;
+        b.fails(&["merge 3 Some(20.0)"]);
+        b.wait(20);
+        b.sweep(&["first A"]).await;
+        b.fails(&["merge 4 Some(40.0)"]);
+        b.wait(20);
+        b.sweep(&[]).await;
+        b.wait(20);
+        b.sweep(&["first A"]).await;
+        b.fails(&[]);
+        b.propose(&["B"]).await;
+        b.sweep(&["first B"]).await;
+        b.holds(&[
+            "A pending: accept 0.9 judge-one",
+            "B pending: accept 0.9 judge-one",
+        ])
+        .await;
+    })
+    .await;
+}
+
+/// A second model that is down pauses alone: the first is asked in every
+/// sweep about what is new.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_second_opinion_that_keeps_failing_waits_without_the_first() {
+    let all = |confidence| ["A", "B", "G", "D", "E", "Z"].map(|k| (k, accept(confidence)));
+    let down = || Reply::Down(500);
+    let script = vec![
+        ("first", vec![votes("judge-one", all(0.9))]),
+        (
+            "second",
+            vec![down(), down(), down(), votes("judge-two", all(0.8))],
+        ),
+    ];
+    scenario("judge-pause-second", judges("shadow"), script, async |b| {
+        for (new, calls) in [
+            ("A", &["first A"][..]),
+            ("B", &["second A", "first B"]),
+            ("G", &["second A B", "first G"]),
+            ("D", &["second A B G", "first D"]),
+        ] {
+            b.propose(&[new]).await;
+            b.sweep(calls).await;
+        }
+        b.fails(&["merge 3 Some(20.0)"]);
+        b.propose(&["E"]).await;
+        b.sweep(&["first E"]).await;
+        b.fails(&["merge 3 Some(20.0)"]);
+        b.wait(20);
+        b.sweep(&["second A B G D E"]).await;
+        b.fails(&[]);
+        b.propose(&["Z"]).await;
+        b.sweep(&["first Z"]).await;
+        b.sweep(&["second Z"]).await;
     })
     .await;
 }
