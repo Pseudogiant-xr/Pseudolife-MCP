@@ -456,6 +456,21 @@ async fn latest_run(f: &Fixture) -> Option<i64> {
         .map(|r| r.get(0))
 }
 
+/// The newest dream on record, and whether it finished without a change.
+async fn newest_run(f: &Fixture) -> (i64, bool) {
+    f.ready
+        .storage
+        .client()
+        .query_opt(
+            "SELECT id, status = 'committed' AND NOT EXISTS (SELECT 1 FROM dream_run_slots \
+             WHERE run_id = dream_runs.id) FROM dream_runs ORDER BY id DESC LIMIT 1",
+            &[],
+        )
+        .await
+        .unwrap()
+        .map_or((0, false), |r| (r.get(0), r.get(1)))
+}
+
 type Call<'a> = Pin<Box<dyn Future<Output = Result<Value, Value>> + 'a>>;
 
 /// The call behind `op`. A repeat makes the same call, ids included.
@@ -612,6 +627,7 @@ impl Bench {
         }
         let f = self.f();
         let first = prepare(f, at.op).await;
+        let (last_run, _) = newest_run(f).await;
         let mut ordered = false;
         let (one, two) = match at.beside {
             None => {
@@ -674,6 +690,8 @@ impl Bench {
         };
         f.ready.writes.drain().await;
         arm(f, Fault::None).await;
+        let (run, empty) = newest_run(f).await;
+        let empty_run = empty && run > last_run;
         let sure = |out: &Option<Result<Value, Value>>| matches!(out, Some(Ok(_)));
         // The second call waited behind the first, unless one of them does not
         // wait for that lock once.
@@ -702,10 +720,13 @@ impl Bench {
             settled &= ok2;
             let mut may = each(&self.may, next(op, ok2));
             if !in_line {
-                if let (Dream(id, _), ForgetNote(gone)) = (at.op, op)
+                // Only where the bank shows that empty run and the note is gone.
+                if let (Dream(id, _), ForgetNote(gone), true) = (at.op, op, empty_run)
                     && id == gone
                 {
-                    may.extend(each(&each(&before, next(op, ok2)), |m| vec![m.overtaken()]));
+                    let mut without = each(&before, next(op, ok2));
+                    without.retain(|m| m.forgotten.contains(&gone));
+                    may.extend(each(&without, |m| vec![m.overtaken()]));
                 }
                 may.extend(each(&each(&before, next(op, ok2)), next(at.op, ok)));
             }
