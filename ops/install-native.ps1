@@ -2018,18 +2018,19 @@ if ($codexShimMode -and
 # installer registers the service with Task Scheduler, which Windows always
 # has. The service reads Claude Code's login from this user's own folder (on a
 # Mac from the keychain). What is only in this shell does not reach it; a
-# variable that Windows keeps for the user does.
+# variable that Windows keeps for the user or the computer does.
 if ($claudeShimMode -and -not $IsMacOS) {
-    $claudeFolder = [Environment]::GetEnvironmentVariable("CLAUDE_CONFIG_DIR", "User")
+    $lasting = { param($name) "User", "Machine" |
+        ForEach-Object { [Environment]::GetEnvironmentVariable($name, $_) } | Where-Object { $_ } | Select-Object -First 1 }
+    $claudeFolder = & $lasting "CLAUDE_CONFIG_DIR"
     if (-not $claudeFolder) { $claudeFolder = Join-Path $(if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }) ".claude" }
     $claudeSettings = Join-Path $claudeFolder "settings.json"
-    $claudeSigned = [Environment]::GetEnvironmentVariable("ANTHROPIC_API_KEY", "User") -or
-        [Environment]::GetEnvironmentVariable("ANTHROPIC_AUTH_TOKEN", "User") -or
+    $claudeSigned = (& $lasting "ANTHROPIC_API_KEY") -or (& $lasting "ANTHROPIC_AUTH_TOKEN") -or
         (Test-Path -LiteralPath (Join-Path $claudeFolder ".credentials.json") -PathType Leaf) -or
         ((Test-Path -LiteralPath $claudeSettings -PathType Leaf) -and
          "$(Get-Content -LiteralPath $claudeSettings -Raw)" -cmatch '"(apiKeyHelper|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_[A-Z]+)"')
     if (-not $claudeSigned) {
-        Write-Warning "Claude Code does not look signed in for the extractor's service, and extractor mode $Extractor asks it for every dream. Run claude once and sign in; notes are kept until then. A login that is only in this shell's environment, or under CLAUDE_CONFIG_DIR, does not reach the service."
+        Write-Warning "Claude Code does not look signed in for the extractor's service, and extractor mode $Extractor asks it for every dream. Run claude once and sign in; notes are kept until then. A login that only this window's environment holds or points to does not reach the service."
     }
 }
 # <<< extractor login check <<<

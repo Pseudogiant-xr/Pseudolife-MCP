@@ -1,7 +1,7 @@
 """The installers' check of what a CLI extractor mode needs (M7 of the first
 hour's list): a per-user service manager, asked for before anything is
 downloaded instead of after it, and a Claude Code that is signed in. Each case
-runs the installers' own blocks, with stand-ins for systemd, Docker and curl.
+runs the installers' own blocks, with stand-ins for systemd and Docker.
 """
 import sys
 
@@ -21,7 +21,7 @@ def _between(script, start, end):
     return source[source.index(start):source.index(end)]
 
 
-def _run(tmp_path, mode="claude-only", *, manager=False, installed=False, answers=False, system="Linux",
+def _run(tmp_path, mode="claude-only", *, manager=False, installed=False, system="Linux",
          signed_in=True, extra_env=None, missing=False, settings=None, recorded="", staged=False):
     variants = _bash_variants()
     if not variants:
@@ -31,8 +31,6 @@ def _run(tmp_path, mode="claude-only", *, manager=False, installed=False, answer
     _stub(shell.bin / "systemctl", "printf 'systemctl|%s\\n' \"$*\" >>\"$CALL_LOG\"\n"
           + ("exit 0\n" if manager else "echo 'Failed to connect to bus: No medium found' >&2\nexit 1\n"))
     _stub(shell.bin / "docker", f"exit {0 if installed else 1}\n")
-    if answers == "signed-out":  # /health then answers 503, which only curl -f takes for a failure
-        _stub(shell.bin / "curl", 'case " $* " in *" -f"*|*" --fail"*) exit 22 ;; esac\nexit 0\n')
     claude = shell.home / ".claude"
     claude.mkdir(exist_ok=True)
     if signed_in:
@@ -46,8 +44,7 @@ def _run(tmp_path, mode="claude-only", *, manager=False, installed=False, answer
                      f"codex_shim_mode={'1' if mode.startswith('openai') else ''}\n"
                      + (f"{recorded}=1\n" if recorded else "")
                      + ("NATIVE_STAGED=fixture\nnative_dir=/fixture/downloads\n" if staged else "") + gone + block + "\necho AFTER\n",
-                     strict="set -euo pipefail",
-                     extra_env={"FAKE_CURL_EXIT": "0" if answers else "7", "FAKE_HEALTH": "ok", **(extra_env or {})})
+                     strict="set -euo pipefail", extra_env=extra_env)
     return proc, proc.stdout + proc.stderr, shell.logged()
 
 
@@ -58,7 +55,8 @@ def test_a_first_install_whose_extractor_could_not_run_is_refused(tmp_path, mode
     proc, output, _ = _run(tmp_path, mode, missing=missing)
     assert proc.returncode == 2 and "AFTER" not in output, output
     assert ("has no systemctl" if missing else NO_MANAGER) in output, output
-    for way_on in ("loginctl enable-linger", "--extractor sidecar", "--extractor endpoint"):
+    for way_on in ("loginctl enable-linger", "--extractor sidecar", "--extractor endpoint",
+                   f"--extractor {mode.replace('-only', '-fallback')}, where the bundled model dreams until"):
         assert way_on in output, output
     assert output.rstrip().endswith("Nothing was changed."), output
 
@@ -79,13 +77,12 @@ def test_an_install_that_is_of_use_without_the_service_goes_on(tmp_path, state):
     proc, output, _ = _run(tmp_path, **state)
     assert proc.returncode == 0 and "AFTER" in output, output
     assert "WARNING: extractor mode" in output and NO_MANAGER in output, output
+    assert "Where you start it by hand, go on doing so." in output, output
 
 
 @pytest.mark.parametrize("state", [
-    {"manager": True}, {"answers": True}, {"answers": "signed-out"}, {"system": "Darwin"}, {"mode": "sidecar"},
-    {"mode": "endpoint"},
-], ids=["service-manager", "service-started-by-hand", "signed-out-service-started-by-hand", "mac", "sidecar",
-        "endpoint"])
+    {"manager": True}, {"system": "Darwin"}, {"mode": "sidecar"}, {"mode": "endpoint"},
+], ids=["service-manager", "mac", "sidecar", "endpoint"])
 def test_every_other_install_goes_on_without_a_word(tmp_path, state):
     proc, output, calls = _run(tmp_path, **state)
     assert proc.returncode == 0 and "AFTER" in output, output

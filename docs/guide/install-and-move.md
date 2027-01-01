@@ -373,11 +373,10 @@ checks that before anything is pulled:
 
 - On a first install with an `-only` mode, a computer where `systemctl --user`
   does not answer is refused. The refusal says what to do and names the modes
-  that need no such service.
+  that do not depend on the service.
 - A `-fallback` mode, whose bundled model does the work meanwhile, and a rerun,
-  also after `docker compose down`, go on with a warning.
-- Where you started the service by hand and it answers on its port, the
-  installer says nothing.
+  also after `docker compose down`, go on with a warning. There you can start
+  the service by hand, with the command that the run prints at its end.
 
 `install.sh` on Linux and `install.ps1` also warn when a mode uses Claude Code
 and it does not look signed in for that service: in your `~/.claude` folder,

@@ -527,8 +527,8 @@ fn read_overlay() -> Option<Value> {
 }
 
 /// The updater's 8 GiB floor, before a multi-GB pull and model download.
-/// Without a container to ask, the install script's own disk check stands: it
-/// measures Docker's folder, or says that it cannot.
+/// Without a running container to ask, the install script's own disk check
+/// stands: it measures Docker's folder for what this run downloads.
 fn preflight_disk() -> Result<()> {
     crate::cli::update::disk::host(&data_dir())
         .map_err(|e| refusal(format!("{e} Nothing was started.")))?;
