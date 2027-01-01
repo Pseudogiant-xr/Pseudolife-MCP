@@ -60,7 +60,10 @@ async fn github_release_notice_requires_one_uploaded_nonempty_ready_marker() {
 
 async fn fetch(status: u16, headers: &[(&str, &str)], body: &str) -> FetchResult {
     let response = response(status, headers, body);
-    fetch_latest(&reqwest::Client::new(), |_| async { Ok::<_, ()>(response) }).await
+    fetch_latest(&crate::http_client::builder().build().unwrap(), |_| async {
+        Ok::<_, ()>(response)
+    })
+    .await
 }
 
 #[tokio::test]
@@ -157,7 +160,7 @@ async fn rejects_drafts_prereleases_and_malformed_tags() {
 
 #[tokio::test]
 async fn request_is_unauthenticated_github_get() {
-    let client = reqwest::Client::new();
+    let client = crate::http_client::builder().build().unwrap();
     fetch_latest(&client, |request| async move {
         assert_eq!(request.method(), reqwest::Method::GET);
         assert_eq!(
@@ -230,7 +233,7 @@ async fn errors_preserve_the_last_good_health_snapshot_and_notice() {
             .is_empty()
         );
     }
-    let offline = fetch_latest(&reqwest::Client::new(), |_| async {
+    let offline = fetch_latest(&crate::http_client::builder().build().unwrap(), |_| async {
         Err::<reqwest::Response, _>(())
     })
     .await;

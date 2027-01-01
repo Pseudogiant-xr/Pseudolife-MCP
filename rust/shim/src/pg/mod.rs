@@ -1,10 +1,6 @@
 //! Dedicated PostgreSQL connections shared by native SQL clients and operators.
 mod dsn;
 #[path = "../../../shared/native_provision.rs"]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "shared with the daemon; it only downloads, over HTTPS, from release hosts"
-)]
 pub mod native_provision;
 mod password;
 pub mod resolution;
