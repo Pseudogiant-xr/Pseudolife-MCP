@@ -263,6 +263,14 @@ def test_native_path_skips_a_protected_system_entry(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="The installer fixture is POSIX-only")
+def test_a_disposable_bank_gets_no_daily_backup_job(tmp_path):
+    from ops.acceptance import hosted_linux
+
+    profile = SimpleNamespace(env={"PATH": str(tmp_path), "HOME": str(tmp_path)})
+    assert hosted_linux.installer_env(profile)["PSEUDOLIFE_BACKUP_JOB"] == "off"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="The installer fixture is POSIX-only")
 def test_fault_fixture_restores_the_previously_verified_archive(tmp_path):
     from types import SimpleNamespace
 

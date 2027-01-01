@@ -18,7 +18,7 @@ import stat
 
 import pytest
 
-from tests.test_installer_client_only_native import BASH, ROOT, _Shell
+from tests.test_installer_client_only_native import BASH, ROOT, _Shell, _stub
 
 CRLF = b"PSEUDOLIFE_BANK_VOLUME=custom-bank\r\nPSEUDOLIFE_STATE_VOLUME=custom-state\r\n"
 LF = CRLF.replace(b"\r\n", b"\n")
@@ -221,3 +221,42 @@ def test_the_daily_backup_step_runs_where_the_bank_is(bash, tmp_path, client_onl
         + _block("install-native.sh", "daily backup") + "echo NEXT\n")
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.splitlines() == [*shown, "NEXT"]
+
+
+@BASH
+@pytest.mark.parametrize("answer,named", [
+    ("echo 'Daily backup: already on; nothing changed'", None),
+    ("echo 'Daily backup: switched off here; nothing changed.'", None),
+    ("echo 'Daily backup: NOT set up: no timer. Then run: X'; return 1", "Daily backup: NOT set up: no timer. Then run: X"),
+    ("return 101", "Daily backup: NOT set up: the client gave no reason. To see it, run: pseudolife-mcp backup --schedule"),
+], ids=["on", "switched-off", "refused", "no-answer"])
+def test_the_end_names_a_daily_backup_that_could_not_be_set_up(bash, tmp_path, answer, named):
+    # Issue #2931: the run ended with "Done." while nothing backed the bank up.
+    shell = _Shell(bash, tmp_path)
+    proc = shell.run(
+        "set -e; CLIENT_ONLY=''; CLIENTS=generic; SHIM_PATH=/opt/client/pseudolife-mcp\nstep() { :; }; ensure_shim() { :; }\n"
+        f"native_helper() {{ {answer}; }}\n"
+        + _block("install-native.sh", "client registration state") + _block("install-native.sh", "daily backup")
+        + _block("install-native.sh", "update line") + _block("install-native.sh", "client setup result"))
+    if named is None:
+        assert proc.returncode == 0 and "Done." in proc.stdout, proc.stdout + proc.stderr
+        return
+    assert proc.returncode == 5, proc.stdout + proc.stderr
+    assert "Done." not in proc.stdout
+    points = proc.stdout.split("This needs you:\n")[1].splitlines()
+    [line] = [line for line in points if line.startswith("  - ")]
+    # The client is on no PATH after a first install, so its commands need the folder.
+    assert line == f"  - {named} (add /opt/client to PATH to run it as plain pseudolife-mcp)"
+
+
+@BASH
+def test_a_backup_command_names_the_client_that_only_this_run_finds(bash, tmp_path):
+    shell = _Shell(bash, tmp_path)
+    _stub(shell.bin / "pseudolife-mcp", "exit 0\n")
+    proc = shell.run(
+        "set -e; CLIENT_ONLY=''; CLIENTS=generic; SHIM_PATH=\"$(command -v pseudolife-mcp)\"; NATIVE_PATH_NOTE=' (by its path)'\n"
+        "step() { :; }; ensure_shim() { :; }\nnative_helper() { echo 'Daily backup: NOT set up: X'; return 1; }\n"
+        + _block("install-native.sh", "client registration state") + _block("install-native.sh", "daily backup")
+        + _block("install-native.sh", "update line") + _block("install-native.sh", "client setup result"))
+    assert proc.returncode == 5, proc.stdout + proc.stderr
+    assert "  - Daily backup: NOT set up: X (by its path)\n" in proc.stdout, proc.stdout

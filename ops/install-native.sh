@@ -1022,7 +1022,12 @@ native_user_path() {  # Git Bash on Windows: the launcher's directory first on t
         changed) echo "  shim: $native_path_dir is now first on your user PATH; new terminals run pseudolife-mcp from there" ;;
         *) echo "  shim: the user PATH could not be updated; run $SHIM_PATH by its full path" ;;
     esac
-    # This run's later steps find the launcher by name too.
+    # This run's later steps find the launcher by name too. The window that it
+    # was started from does not, so the end of the run names the whole path.
+    native_path_found="$(command -v pseudolife-mcp 2>/dev/null || true)"
+    if [ -z "$native_path_found" ] || ! [ "$native_path_found" -ef "$SHIM_PATH" ]; then
+        NATIVE_PATH_NOTE=" (in this window, run it as \"$SHIM_PATH\")"
+    fi
     PATH="$(dirname "$SHIM_PATH"):$PATH"
     export PATH
 }
@@ -4793,8 +4798,9 @@ if [ -n "$shim_autostart_family" ]; then
                 EXTRACTOR_AUTOSTART_FAILURE="An existing Windows scheduled task was left unchanged because it was registered from an elevated shell, belongs to another account, or its run-as account could not be verified. Ask the task owner or a Windows administrator to remove it before rerunning the installer with the same extractor mode."
             fi
         else
-            echo "WARNING: shim autostart registration failed (see above: usually no systemd --user on this host)" >&2
-            EXTRACTOR_AUTOSTART_FAILURE="Shim autostart registration or start failed. Fix the reported error and rerun the installer with the same extractor mode."
+            echo "WARNING: shim autostart registration failed (see above; usually its app is signed out, or systemd --user does not work here)" >&2
+            case "$shim_autostart_family" in claude) shim_sign_in="If Claude Code is signed out, run claude and sign in" ;; *) shim_sign_in="If Codex is signed out, run codex login and sign in" ;; esac
+            EXTRACTOR_AUTOSTART_FAILURE="Shim autostart registration or start failed. $shim_sign_in; otherwise fix the error reported above. Then rerun the installer with the same extractor mode."
             echo "  Re-run later:$(printf ' %q' "$SHIM_PATH" "${shim_autostart_args[@]}" --native-exe "$SHIM_PATH")" >&2
             echo "  Or start it manually:$(printf ' %q' "$SHIM_PATH" extractor-shim "$shim_autostart_family" --repo "$repo" --port "$SHIM_PORT" --model "$MODEL")" >&2
         fi
@@ -4857,10 +4863,13 @@ fi
 # >>> daily backup >>>
 # This computer runs the bank, so its scheduler backs it up every day, through
 # the installed client. A bank that something already backs up gets no second
-# job. A failure says why and never fails the install.
+# job. A failure says why, and the end of the run names it.
+BACKUP_JOB_FAILURE=""
 if [ -z "$CLIENT_ONLY" ]; then
     ensure_shim
-    native_helper backup-job ensure | while IFS= read -r backup_line; do step "$backup_line"; done || true
+    backup_said="$(native_helper backup-job ensure)" ||
+        BACKUP_JOB_FAILURE="${backup_said:-Daily backup: NOT set up: the client gave no reason. To see it, run: pseudolife-mcp backup --schedule}"
+    while IFS= read -r backup_line; do [ -z "$backup_line" ] || step "$backup_line"; done <<<"$backup_said"
 fi
 # <<< daily backup <<<
 
@@ -5293,6 +5302,10 @@ client_setup_warnings() {
         printf "The model that reads the notes (%s): The server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env, outside the installer's managed block, and rerun the installer.\n" "$EXTRACTOR"
     fi
     if [ -n "${EXTRACTOR_AUTOSTART_WARNING:-}" ] && [ -z "${EXTRACTOR_AUTOSTART_NOTE:-}" ]; then printf '%s\n' "$EXTRACTOR_AUTOSTART_WARNING"; fi
+    if [ -n "${BACKUP_JOB_FAILURE:-}" ]; then
+        update_command
+        printf '%s%s\n' "$BACKUP_JOB_FAILURE" "${upd_path:-${NATIVE_PATH_NOTE:-}}"
+    fi
     if [ "${CLIENT_SCHEDULE_STATE:-}" = failed ]; then echo "Automatic client updates were not scheduled. See the line about them above."; fi
     if [ -n "${OPTIONAL_STEPS_OPEN:-}" ]; then printf '%s' "$OPTIONAL_STEPS_OPEN"; fi
     if [ -n "${CONSOLE_SIGNIN_WARNING:-}" ]; then echo "Console sign-in did not finish. Run pseudolife-mcp console once the reported problem is fixed."; fi

@@ -169,6 +169,9 @@ fn a_record_of_another_release_still_reads() {
 #[test]
 fn doctor_says_when_backups_stopped_and_why() {
     let last = |hours: f64| json!({"age_hours": hours, "rotation": "ok"});
+    let line = |last: Option<&Value>, record: Option<&Record>| {
+        super::line(last, record, || unreachable!("the job is not wanted here"))
+    };
     let fresh = line(Some(&last(5.2)), None);
     assert_eq!(fresh, "last good backup 5 hours ago");
     for (hours, said) in [(0.4, "less than an hour ago"), (1.2, "1 hour ago")] {
@@ -198,12 +201,34 @@ fn doctor_says_when_backups_stopped_and_why() {
 }
 
 #[test]
+fn doctor_tells_a_missing_job_from_one_it_cannot_ask_for() {
+    let record = Record {
+        wanted: Wanted::On,
+        ..Record::default()
+    };
+    let last = json!({"age_hours": 5.0, "rotation": "ok"});
+    let said = |standing| line(Some(&last), Some(&record), move || standing);
+    assert_eq!(said(Standing::Active), "last good backup 5 hours ago");
+    for gone in [Standing::Absent, Standing::Stale, Standing::Disabled] {
+        let text = said(gone);
+        assert!(text.contains("is missing or switched off"), "{text}");
+        assert!(text.ends_with(TURN_ON), "{text}");
+    }
+    let unseen = said(Standing::Unseen);
+    assert!(unseen.contains("could not be checked"), "{unseen}");
+    assert!(
+        !unseen.contains("missing") && !unseen.contains("pseudolife-mcp backup"),
+        "{unseen}"
+    );
+}
+
+#[test]
 fn an_older_bank_gets_a_job_unless_one_runs_or_it_was_switched_off() {
     let ask = |wanted, script, standing, other: Option<&str>| {
         let other = other.map(str::to_owned);
         plan(wanted, script, move || standing, move || other)
     };
-    use Standing::{Absent, Active, Disabled, Foreign, Stale};
+    use Standing::{Absent, Active, Disabled, Foreign, Stale, Unseen};
     for wanted in [Wanted::Unset, Wanted::Pending, Wanted::On, Wanted::Other] {
         assert_eq!(
             ask(wanted, None, Absent, None),
@@ -220,6 +245,11 @@ fn an_older_bank_gets_a_job_unless_one_runs_or_it_was_switched_off() {
     assert_eq!(ask(Wanted::On, None, Stale, None), Plan::Schedule);
     // Disabled where the scheduler keeps it: the user's word, not a fault.
     assert_eq!(ask(Wanted::On, None, Disabled, None), Plan::Disabled);
+    // There, and this login cannot ask for it: never replaced or called missing.
+    for wanted in [Wanted::Unset, Wanted::Pending, Wanted::On, Wanted::Other] {
+        assert_eq!(ask(wanted, None, Unseen, None), Plan::Unseen, "{wanted:?}");
+    }
+    assert_eq!(ask(Wanted::Off, None, Unseen, None), Plan::SwitchedOff);
     // Somebody else's entry of the same name is never replaced.
     for wanted in [Wanted::Unset, Wanted::Pending, Wanted::On, Wanted::Other] {
         assert_eq!(ask(wanted, None, Foreign, None), Plan::NameTaken);

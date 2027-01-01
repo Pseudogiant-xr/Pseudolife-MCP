@@ -5553,6 +5553,12 @@ pseudolife-mcp backup --unschedule    # stop it; the backups stay
   `--unschedule` switches it off again only if the job had switched it on and
   no other Pseudolife job needs it. On Windows and macOS the job runs while
   you are logged in.
+- **In a login that cannot reach your systemd (Linux),** as after `su` or
+  `sudo`, installer, update and `doctor` cannot see whether the timer runs.
+  They say so and change nothing. The installer counts it as open only when
+  there is no good backup from the last day.
+- **If the job cannot be set up,** installer and update say why, and the
+  installer names it at its end and exits with status 5.
 - **For an image build or a test,** `PSEUDOLIFE_BACKUP_JOB=off` in the
   environment keeps installer and update away from the scheduler.
 - **A machine without a bank** (a client-only install) gets no job. When

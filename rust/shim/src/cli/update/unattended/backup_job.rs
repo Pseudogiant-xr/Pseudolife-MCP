@@ -42,6 +42,8 @@ pub(crate) enum Standing {
     Disabled,
     /// It is there but does not run, or runs a client that has moved.
     Stale,
+    /// It is there, and this login cannot ask whether it runs.
+    Unseen,
     Absent,
     /// Somebody else's entry has its name.
     Foreign,
@@ -473,26 +475,36 @@ pub(crate) fn standing() -> Standing {
             _ => Standing::Stale,
         };
     }
-    let (file, loaded, disabled) = if cfg!(target_os = "macos") {
+    let (file, loaded, disabled, unseen) = if cfg!(target_os = "macos") {
         let (loaded, disabled) = agent_domain().map_or((false, false), |domain| {
             let loaded = run(&["launchctl", "print", &format!("{domain}/{AGENT}")]).0 == 0;
             let (code, listed) = run(&["launchctl", "print-disabled", &domain]);
             (loaded, code == 0 && agent_disabled(&listed, AGENT))
         });
-        (agent_path(), loaded, disabled)
+        (agent_path(), loaded, disabled, false)
     } else {
         let timer = format!("{UNIT}.timer");
         let (code, said) = run(&["systemctl", "--user", "is-enabled", &timer]);
-        // Any other answer can be a user session that cannot be reached.
+        let disabled = ["disabled", "masked"].contains(&said.trim());
+        // After `su` or `sudo`, or in a cron job, the login has no way to the
+        // user's systemd, where the timer can run all the same. The link that
+        // switching it on makes tells it from a job that was never finished.
+        let linked = systemd_dir().join("timers.target.wants").join(&timer);
+        let unseen = code != 0
+            && !disabled
+            && linked.symlink_metadata().is_ok()
+            && run(&["systemctl", "--user", "show", "--property=Version"]).0 != 0;
         (
             systemd_dir().join(format!("{UNIT}.service")),
             code == 0,
-            ["disabled", "masked"].contains(&said.trim()),
+            disabled,
+            unseen,
         )
     };
     match fs::read_to_string(&file) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Standing::Absent,
         _ if disabled => Standing::Disabled,
+        _ if unseen => Standing::Unseen,
         Ok(body) if loaded => {
             let quoted = unit_quote(&launcher, true).unwrap_or_default();
             if body.contains(&quoted) || body.contains(&xml(&launcher)) {
