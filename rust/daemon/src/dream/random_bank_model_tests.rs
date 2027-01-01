@@ -339,8 +339,10 @@ impl Model {
     }
 
     fn erase(&mut self, slot: Name) {
-        // Also when nothing is left at the slot: deleted later is deleted.
-        self.touch(slot, None, false);
+        // The run stays even if it has no changes left to undo.
+        for run in &mut self.runs {
+            run.changes.retain(|change| change.slot != slot);
+        }
         self.slots.remove(slot);
         if slot == CHOICE {
             self.contender = false;
