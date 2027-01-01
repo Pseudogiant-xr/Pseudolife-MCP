@@ -1365,7 +1365,8 @@ configuration.
 instructions, delete that block from `~/.codex/AGENTS.md` (or
 `~/.codex/AGENTS.override.md`, which the installer uses when it has text),
 `~/.gemini/GEMINI.md`, `~/AGENTS.md` or `~/.claude/CLAUDE.md`. It starts at
-the comment `<!-- The full standing memory-loop instructions.`, is a copy of
+the comment `<!-- Pseudolife's standing memory instructions, in full.` (up to
+0.34.0: `<!-- The full standing memory-loop instructions.`), is a copy of
 `examples/CLAUDE.memory.md`, and ends with the line `the repo installer
 (...), which wires it.` Keep anything that you wrote after it.
 
@@ -1799,7 +1800,7 @@ they do not.
   win.
 - **The memory loses** where an answer has to be put together across
   sessions.
-- **Read the cascade's row as an upper bound.** The table was judged by an
+- **Read the cascade's column as an upper bound.** The table was judged by an
   earlier model and has not been judged again. On the 78 questions about
   facts that changed, its successor
   Qwen3.8-27B puts the cascade at **0.846**, below the naive-RAG control —
@@ -15299,7 +15300,7 @@ rerun the installer as you installed it and add the flags that follow
 - **Bank on this computer:** name every app you use in `--client`, because the
   list replaces the saved one. `--instructions append` then applies to each
   listed app that has a standing file, except Claude Code while its plugin is
-  installed.
+  switched on for all projects.
 - **Bank on another computer (client-only install):** name `codex` alone, [with
   its own token file](remote-bank.md#with-the-installer-client-only-path).
 
@@ -15897,9 +15898,9 @@ and reflect at the end (`memory_outcome`, with `used_ids` naming the hits
 that you really used).
 
 `ops/install.sh --instructions append` writes it where it is not already
-present, but not for Claude Code while its plugin is installed: the plugin
-gives each session a short version. By hand, first check that the file has no such block, then, from
-a checkout:
+present, but not for Claude Code while its plugin is switched on for all
+projects: the plugin then gives each session a short version. By hand, first
+check that the file has no such block, then, from a checkout:
 
 ```bash
 cat examples/CLAUDE.memory.md >> ~/.claude/CLAUDE.md

@@ -64,9 +64,10 @@
 #                                    command)
 #   --instructions append|skip|auto  standing memory block (default: auto -
 #                                    prompts only where no briefing hook exists).
-#                                    Claude Code's file is left alone while the
-#                                    Claude Code plugin is installed
-#   --claude-md append|skip          compatibility alias for --instructions
+#                                    Claude Code's file is left alone while its
+#                                    plugin is switched on for all projects
+#   --claude-md append|skip          compatibility alias for --instructions,
+#                                    with the same rule for Claude Code's file
 #   --agents-file <path>             standing-file target for generic agents
 #   --no-art                         plain output (no banner, no color)
 #   --no-token                       refused: it asked for an install without a
@@ -2393,8 +2394,8 @@ if [ -n "$claude_shim_mode" ] && [ -z "$MODEL" ]; then
         echo "Which Claude model should extract memories (the 'dreamer')?"
         # >>> extractor catalogue: claude menu >>>
         echo "  1) claude-opus-5-6   — the default since 23 December 2026, run at high effort (not yet measured on the extraction ladder)"
-        echo "  2) claude-opus-5-5   — the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
-        echo "  3) claude-opus-5     — an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
+        echo "  2) claude-opus-5-5   — the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (measured 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
+        echo "  3) claude-opus-5     — an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it"
         echo "  4) claude-sonnet-5-5 — the previous Sonnet"
         echo "  5) claude-sonnet-5   — an earlier Sonnet"
         echo "  6) claude-haiku-5-5  — fastest / lightest on plan usage"
@@ -3353,13 +3354,27 @@ pair_with_code() {
 
 instruction_choice="${INSTRUCTIONS:-${CLAUDE_MD:-auto}}"
 plugin_registry="${CLAUDE_PLUGIN_DIR:-$HOME/.claude/plugins}/installed_plugins.json"
+CLAUDE_BLOCK_WANTED=""
 if [ -f "$plugin_registry" ] && grep -q "pseudolife-memory@pseudolife-mcp" "$plugin_registry" 2>/dev/null; then
     CLAUDE_PLUGIN_INSTALLED=1
     case " $CLIENTS " in *" claude "*)
+        # A plugin that is switched off, or installed for one project, gives
+        # the other sessions no rules, so there a requested append is written.
+        if [ "$instruction_choice" = append ] &&
+            ! SETTINGS_PATH="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" \
+                native_helper hook-settings plugin-active >/dev/null 2>&1; then
+            CLAUDE_BLOCK_WANTED=1
+        fi
         step "pseudolife-memory Claude Code plugin detected — skipping Claude"
-        echo "    hook and CLAUDE.md block (the plugin provides the hook, which serves a"
-        echo "    compact memory core; the full block stays optional). The plugin no"
-        echo "    longer bundles an MCP server, so the transport is still wired below." ;;
+        if [ -n "$CLAUDE_BLOCK_WANTED" ]; then
+            echo "    hook. The plugin is not switched on for all projects, so the full"
+            echo "    CLAUDE.md block is added, as requested. The plugin no longer"
+            echo "    bundles an MCP server, so the transport is still wired below."
+        else
+            echo "    hook and CLAUDE.md block (the plugin provides the hook, which serves a"
+            echo "    compact memory core; the full block stays optional). The plugin no"
+            echo "    longer bundles an MCP server, so the transport is still wired below."
+        fi ;;
     esac
 else
     CLAUDE_PLUGIN_INSTALLED=""
@@ -3587,10 +3602,12 @@ for selected_client in $CLIENTS; do
         # only briefing channel.
         continue
     fi
-    if [ "$selected_client" = claude ] && [ -n "$CLAUDE_PLUGIN_INSTALLED" ]; then
+    if [ "$selected_client" = claude ] && [ -n "$CLAUDE_PLUGIN_INSTALLED" ] && [ -z "$CLAUDE_BLOCK_WANTED" ] &&
+        ! grep -q "pseudolife-memory" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
         # The plugin's SessionStart hook serves a compact memory core. An
         # append is asked for the apps without hooks, so CLAUDE.md stays as it
-        # is; the summary names the block for whoever wants the full text.
+        # is; the summary names the block for whoever wants the full text. A
+        # file that already has the block is reported below.
         record_instr claude "covered-by-plugin"
         continue
     fi

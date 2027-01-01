@@ -201,7 +201,7 @@ def _gemini_settings() -> Path:
 def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     repo, step, args = Path(argv[0]), argv[1], argv[2:]
-    if step in NATIVE_STEPS:
+    if step in NATIVE_STEPS or [step, *args] == ["hook-settings", "plugin-active"]:
         binary = native_binary()
         if binary is None and args[:1] == ["gemini-guard"] and not _gemini_settings().exists():
             print(json.dumps({"status": "not-verified", "entry": "none"}))

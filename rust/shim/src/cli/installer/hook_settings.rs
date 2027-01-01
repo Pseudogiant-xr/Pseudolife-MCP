@@ -69,9 +69,10 @@ pub(super) fn run(args: &[String]) -> u8 {
     let result = match args {
         [mode] if mode == "install" => install(),
         [mode] if mode == "remove-legacy" => remove_legacy(),
+        [mode] if mode == "plugin-active" => plugin_state(),
         _ => {
             complain(
-                "installer hook-settings: usage: install | remove-legacy (settings from the environment)",
+                "installer hook-settings: usage: install | remove-legacy | plugin-active (settings from the environment)",
             );
             return 2;
         }
@@ -192,6 +193,20 @@ fn plugin_active(settings: &J, path: &Path) -> bool {
             !pyjson::has(record, "scope") || str_of(raw(record, "scope")) == Some("user")
         }
         _ => false,
+    })
+}
+
+/// `plugin-active`: 0 when the plugin gives every Claude Code session its
+/// rules, 3 when it is missing, switched off or there for one project only.
+fn plugin_state() -> Result<u8, String> {
+    let path = PathBuf::from(env("SETTINGS_PATH")?);
+    let settings = fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| pyjson::loads(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok())
+        .flatten();
+    Ok(match settings {
+        Some(settings) if plugin_active(&settings, &path) => 0,
+        _ => 3,
     })
 }
 

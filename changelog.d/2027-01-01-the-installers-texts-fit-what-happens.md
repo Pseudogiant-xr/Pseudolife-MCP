@@ -1,8 +1,10 @@
 ### Fixed (2027-01-01 — The installer's menu, help and written files say what happens)
 
 - `--instructions append` (`-Instructions append`) leaves Claude Code's
-  `CLAUDE.md` alone while the Claude Code plugin is installed. Asking for
-  Codex's written instructions used to put the same 9 KB there as well.
+  `CLAUDE.md` alone while the Claude Code plugin is switched on for all
+  projects. Asking for Codex's written instructions used to put the same 9 KB
+  there as well. Where the plugin is off, or installed for one project only,
+  the option writes the file as before.
 - The standing instructions that are written into your file no longer name a
   file of Pseudolife's source code.
 - The menu of agents always lists Google Antigravity, and says so when it was

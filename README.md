@@ -292,7 +292,7 @@ they do not.
   win.
 - **The memory loses** where an answer has to be put together across
   sessions.
-- **Read the cascade's row as an upper bound.** The table was judged by an
+- **Read the cascade's column as an upper bound.** The table was judged by an
   earlier model and has not been judged again. On the 78 questions about
   facts that changed, its successor
   Qwen3.8-27B puts the cascade at **0.846**, below the naive-RAG control —

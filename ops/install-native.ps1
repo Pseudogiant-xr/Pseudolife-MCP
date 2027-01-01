@@ -45,6 +45,10 @@
 # -ClaudeLegacyHooks ask|remove|keep: with the plugin installed, remove the
 #   hooks an earlier install wrote to ~/.claude/settings.json (default: ask -
 #   prompts; unattended runs keep them).
+# -Instructions append|skip|auto: standing memory block (default: auto -
+#   prompts only where no briefing hook exists). Claude Code's file is left
+#   alone while its plugin is switched on for all projects. -ClaudeMd
+#   append|skip is a compatibility alias with the same rule.
 # -Yes: no prompts; take documented defaults, not broad consent.
 # PSEUDOLIFE_UNATTENDED=1 is the explicit agent-under-pty signal; redirected
 # stdin also enables it. Omitted -Client detects installed CLIs (else generic);
@@ -151,7 +155,7 @@ param(
     [string]$ClaudeLegacyHooks = "ask",
     [switch]$Yes,
     [switch]$NoArt,
-    # Open-loopback install: mint no bearer token, so the agent board stays off.
+    # Refused: it asked for an install without a bearer token (see the header).
     [switch]$NoToken,
     # Client-only install against a daemon running elsewhere (see the header).
     [string]$DaemonUrl = "",
@@ -2227,8 +2231,8 @@ if ($claudeShimMode -and -not $Model) {
         Write-Host "Which Claude model should extract memories (the 'dreamer')?"
         # >>> extractor catalogue: claude menu >>>
         Write-Host "  1) claude-opus-5-6   - the default since 23 December 2026, run at high effort (not yet measured on the extraction ladder)"
-        Write-Host "  2) claude-opus-5-5   - the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
-        Write-Host "  3) claude-opus-5     - an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
+        Write-Host "  2) claude-opus-5-5   - the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (measured 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
+        Write-Host "  3) claude-opus-5     - an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it"
         Write-Host "  4) claude-sonnet-5-5 - the previous Sonnet"
         Write-Host "  5) claude-sonnet-5   - an earlier Sonnet"
         Write-Host "  6) claude-haiku-5-5  - fastest / lightest on plan usage"
@@ -3219,11 +3223,28 @@ if ($clients -contains "claude" -and $script:pluginClaude -ne "failed") {
     }
 }
 $instructionChoice = if ($Instructions) { $Instructions } elseif ($ClaudeMd) { $ClaudeMd } else { "auto" }
+$claudeBlockWanted = $false
 if ($claudePluginInstalled -and ($clients -contains "claude")) {
+    if ($instructionChoice -eq "append") {
+        # As in ops/install-native.sh: a plugin that is switched off, or
+        # installed for one project, gives the other sessions no rules.
+        $savedSettingsPath = $env:SETTINGS_PATH
+        try {
+            $env:SETTINGS_PATH = Join-Path $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE ".claude" }) "settings.json"
+            Invoke-NativeHelper hook-settings plugin-active *> $null
+            $claudeBlockWanted = $LASTEXITCODE -ne 0
+        } catch { $claudeBlockWanted = $true } finally { $env:SETTINGS_PATH = $savedSettingsPath }
+    }
     Step "pseudolife-memory Claude Code plugin detected - skipping Claude"
-    Write-Host "    hook and CLAUDE.md block (the plugin provides the hook, which serves a"
-    Write-Host "    compact memory core; the full block stays optional). The plugin no"
-    Write-Host "    longer bundles an MCP server, so the transport is still wired below."
+    if ($claudeBlockWanted) {
+        Write-Host "    hook. The plugin is not switched on for all projects, so the full"
+        Write-Host "    CLAUDE.md block is added, as requested. The plugin no longer"
+        Write-Host "    bundles an MCP server, so the transport is still wired below."
+    } else {
+        Write-Host "    hook and CLAUDE.md block (the plugin provides the hook, which serves a"
+        Write-Host "    compact memory core; the full block stays optional). The plugin no"
+        Write-Host "    longer bundles an MCP server, so the transport is still wired below."
+    }
 }
 
 $hookState = @{}
@@ -3467,9 +3488,11 @@ foreach ($selectedClient in $clients) {
         # only briefing channel.
         continue
     }
-    if (($selectedClient -eq "claude") -and $claudePluginInstalled) {
+    if (($selectedClient -eq "claude") -and $claudePluginInstalled -and -not $claudeBlockWanted -and
+        -not (Select-String -LiteralPath (Join-Path $env:USERPROFILE ".claude\CLAUDE.md") -Pattern "pseudolife-memory" -Quiet -ErrorAction SilentlyContinue)) {
         # As in ops/install-native.sh: an append is asked for the apps without
-        # hooks, so CLAUDE.md stays as it is beside the plugin.
+        # hooks, so CLAUDE.md stays as it is beside the plugin. A file that
+        # already has the block is reported below.
         $instrState["claude"] = "covered-by-plugin"
         continue
     }
