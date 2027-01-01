@@ -2172,6 +2172,42 @@ if [ -n "$codex_shim_mode" ] && ! command -v codex >/dev/null 2>&1; then
     echo "  install Codex and run \`codex login\`: https://developers.openai.com/codex/cli/" >&2
     exit 1
 fi
+# >>> extractor service check >>>
+# The CLI modes run a small service on this computer, which the install
+# registers with systemd --user at its end. Without that the install ended
+# with an extractor that does not run, after several GB of downloads. So it is
+# asked for first. A first install of a mode with nothing beside the service
+# is refused; where the bundled model takes over, and on a rerun (also after
+# docker compose down), the run goes on, because the service can be started by
+# hand there.
+extractor_service_check() {
+    local why="" login left="Nothing was changed."
+    if ! command -v systemctl >/dev/null 2>&1; then why="this computer has no systemctl"
+    elif ! systemctl --user show-environment >/dev/null 2>&1; then why="systemctl --user does not answer in this login"; fi
+    [ -n "$why" ] || return 0
+    login="On a computer with systemd, log in as this user directly (not with su or sudo), or run sudo loginctl enable-linger $(id -un) and then export XDG_RUNTIME_DIR=/run/user/$(id -u); in WSL, turn systemd on in /etc/wsl.conf and restart WSL with wsl --shutdown first."
+    case "$EXTRACTOR" in
+        *-only)
+            if [ -z "${INSTALLER_RERUN:-}${restored_extractor:-}" ] && ! docker container inspect pseudolife-mcp-daemon >/dev/null 2>&1; then
+                [ -z "${NATIVE_STAGED:-}" ] || left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
+                echo "Extractor mode $EXTRACTOR runs a small service of this user's, and $why, so dreams could not run after this install. $login Then rerun, or rerun with a mode that does not depend on it: --extractor sidecar, --extractor endpoint --extractor-url <url> --model <name>, or --extractor ${EXTRACTOR%-only}-fallback, which needs several GB more on the disk and where the bundled model dreams until you start the service by hand with the command that run prints. $left" >&2
+                exit 2
+            fi ;;
+    esac
+    echo "WARNING: extractor mode $EXTRACTOR runs a small service of this user's, and $why, so it cannot be registered here. Where you start it by hand, go on doing so. Otherwise: $login" >&2
+}
+# The service reads Claude Code's login from this user's own folder. A token or
+# CLAUDE_CONFIG_DIR of this shell does not reach it; the settings file does.
+claude_login_check() {
+    [ ! -s "$HOME/.claude/.credentials.json" ] || return 0
+    ! grep -qsE '"(apiKeyHelper|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_[A-Z]+)"' "$HOME/.claude/settings.json" || return 0
+    echo "WARNING: Claude Code does not look signed in for the extractor's service, and extractor mode $EXTRACTOR asks it for every dream. Run claude once and sign in, and if this run has ended by then, rerun the installer. Notes are kept meanwhile. A login that is only in this shell's environment, or under CLAUDE_CONFIG_DIR, does not reach the service." >&2
+}
+if [ "$(uname -s 2>/dev/null)" = Linux ]; then
+    if [ -n "$claude_shim_mode$codex_shim_mode" ]; then extractor_service_check; fi
+    if [ -n "$claude_shim_mode" ]; then claude_login_check; fi
+fi
+# <<< extractor service check <<<
 # >>> endpoint preflight >>>
 # An endpoint mode's server must answer before the stack is configured to
 # depend on it. Any HTTP answer from <url>/models counts: a server may list
@@ -4694,7 +4730,7 @@ if [ -n "$shim_autostart_family" ]; then
     elif [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
         echo "WARNING: shim autostart was not registered: the native client is unavailable (see above)" >&2
         EXTRACTOR_AUTOSTART_FAILURE="Shim autostart was not registered because the native client is unavailable. Fix the native client install and rerun the installer with the same extractor mode."
-        echo "  Re-run later: pseudolife-mcp ${shim_autostart_args[*]}" >&2
+        echo "  Re-run later: pseudolife-mcp$(printf ' %q' "${shim_autostart_args[@]}")" >&2
     # The stable launcher, not the numbered runtime it starts: the service
     # then runs whatever release a later update installs.
     elif "$SHIM_PATH" "${shim_autostart_args[@]}" --native-exe "$SHIM_PATH"; then
@@ -4710,8 +4746,8 @@ if [ -n "$shim_autostart_family" ]; then
         else
             echo "WARNING: shim autostart registration failed (see above: usually no systemd --user on this host)" >&2
             EXTRACTOR_AUTOSTART_FAILURE="Shim autostart registration or start failed. Fix the reported error and rerun the installer with the same extractor mode."
-            echo "  Re-run later: $SHIM_PATH ${shim_autostart_args[*]} --native-exe $SHIM_PATH" >&2
-            echo "  Or start it manually: $SHIM_PATH extractor-shim $shim_autostart_family --repo $repo --port $SHIM_PORT --model $MODEL" >&2
+            echo "  Re-run later:$(printf ' %q' "$SHIM_PATH" "${shim_autostart_args[@]}" --native-exe "$SHIM_PATH")" >&2
+            echo "  Or start it manually:$(printf ' %q' "$SHIM_PATH" extractor-shim "$shim_autostart_family" --repo "$repo" --port "$SHIM_PORT" --model "$MODEL")" >&2
         fi
     fi
 fi

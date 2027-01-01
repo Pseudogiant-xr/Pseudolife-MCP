@@ -527,13 +527,16 @@ fn read_overlay() -> Option<Value> {
 }
 
 /// The updater's 8 GiB floor, before a multi-GB pull and model download.
+/// Without a running container to ask, the install script's own disk check
+/// stands: it measures Docker's folder for what this run downloads.
 fn preflight_disk() -> Result<()> {
     crate::cli::update::disk::host(&data_dir())
         .map_err(|e| refusal(format!("{e} Nothing was started.")))?;
     let mut update = Update::new(Options::default());
     update
-        .disk_storage(DAEMON_CONTAINER, Some(PG_CONTAINER), None)
-        .map_err(|e| refusal(format!("{e} Nothing was started.")))
+        .running_storage(DAEMON_CONTAINER, Some(PG_CONTAINER))
+        .map_err(|e| refusal(format!("{e} Nothing was started.")))?;
+    Ok(())
 }
 
 /// Use Docker's architecture even for a translated shell on Apple silicon.

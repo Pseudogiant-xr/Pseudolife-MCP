@@ -366,6 +366,23 @@ fit is refused, with both numbers and the modes that need less.
   its own), a remote Docker, Docker's images and volumes on two disks, or a
   containerd that was started with options of its own.
 
+**The extractor's service (Linux).** The modes that ask Claude Code or Codex
+(`claude-only`, `openai-only` and the `-fallback` modes) run a small service
+on this computer, which `install.sh` registers with `systemd --user`. It
+checks that before anything is pulled:
+
+- On a first install with an `-only` mode, a computer where `systemctl --user`
+  does not answer is refused. The refusal says what to do and names the modes
+  that do not depend on the service.
+- A `-fallback` mode, whose bundled model does the work meanwhile, and a rerun,
+  also after `docker compose down`, go on with a warning. There you can start
+  the service by hand, with the command that the run prints at its end.
+
+`install.sh` on Linux and `install.ps1` also warn when a mode uses Claude Code
+and it does not look signed in for that service: in your `~/.claude` folder,
+not only in the shell's environment. Sign in, and rerun the installer if the
+run has ended by then. Notes are kept meanwhile.
+
 **A new install.** A new Docker install runs the Rust daemon, from the image
 the checkout's release publishes. Before any container starts, it:
 

@@ -496,7 +496,7 @@ def _run_extractor_fixture(runner, *, mode="", answer=None, locked=False, macos=
             registrar_output += "exit 19\n"
         _stub(launcher, registrar_output)
         _stub(runner.bin / "systemctl", "exit 1\n")
-        system = "Darwin" if macos else "Linux"
+        system = "Darwin" if macos else "MINGW64_NT-10.0-26300" if locked else "Linux"
         setup = (
             f"uname() {{ printf '%s\\n' '{system}'; }}\n"
             # A shim whose app is signed out answers, with an error status: -f makes that a failure.
@@ -867,5 +867,5 @@ def test_install_ps1_puts_the_launcher_on_the_user_path_and_says_so_in_the_summa
     summary = ps[ps.index('if ($script:shimPathNotes.Count -gt 0) {'):]
     assert summary.index("Launcher on PATH") < summary.index("# >>> board line >>>")
     assert '$pathMarker = if ($script:shimPathState -eq "failed") { "[!]" } else { "[x]" }' in summary
-    # the machine PATH is never written
-    assert "'Machine'" not in ps and '"Machine"' not in ps
+    # the machine's variables are never written (the login check reads them)
+    assert not re.search(r"SetEnvironmentVariable\(.*Machine", ps) and "LocalMachine" not in ps
