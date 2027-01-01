@@ -1364,12 +1364,18 @@ engine; it was deleted on 29 November 2026 with the other frozen Python evals.
 
 ## Dream runs — audit and rollback (schema v27)
 
-Every dream pass that produces claims records a **run row** and a per-claim
-**pre-image journal** — what each touched slot held before the write. The
-journal lives outside the facts supersession chain on purpose: superseded-row
-compaction purges that chain in steady state, so it was never durable enough
-to revert from. Passes that write nothing (outages, zero-claim batches)
-leave no row.
+Before it reads any notes, a dream saves the fact edits that the database
+refused earlier and that still wait in memory. If the database refuses them
+again, the dream does not start: it answers `pending_save_failed` with the
+database's own words and reads no note. Run it again once the database
+accepts writes. If the answer is `earlier_save_unconfirmed`, run the dream again
+at once: the daemon first reads what was saved.
+
+A dream opens a **run row** when it has claims or events to process.
+It saves each fact change together with a **journal** entry recording
+what was there before. A new chronicle event and its journal entry also
+commit together. If the database refuses the journal entry, the change
+does not go through. An outage before extraction can leave no run row.
 
 - `memory_dream(action="runs")` lists recent passes: id, cursor movement,
   tallies (including the literal-gate counters and, since 0.30.0,
@@ -1379,10 +1385,23 @@ leave no row.
   claim write or acknowledgement failed — partial claim writes are
   journaled. A lost acknowledgement response may require a retry to discover
   whether the database committed it.
-- `memory_dream(action="rollback")` reverts the **latest committed** pass by
-  replaying its journal in reverse: the value a dream replaced is current
-  again (history preserved, nothing deleted), a dream-inserted slot is
-  retired, member adds/removes are mirrored.
+- `memory_dream(action="rollback")` undoes the **newest remaining run**,
+  including a failed run or one interrupted by a restart. It restores replaced
+  values, retires inserted facts, reverses list changes and removes events the
+  run inserted. The journal and fact history remain.
+  Use `run_id` to name the run you intend to undo. If you get `stale_run_id`,
+  check `latest` and undo that run first. A failed or interrupted run proven
+  to have saved nothing is listed in `empty_runs` and skipped in the same call.
+  Naming that empty run explicitly ends the call there.
+  If a retry only confirmed or skipped a value saved before a failure,
+  the first undo leaves it in place. Check `memory_dream(action="runs")`
+  for earlier failed or interrupted runs. Increase `limit` to see older runs.
+  **Older banks.** A failed or interrupted run from before these writes were
+  saved together may have one unrecorded change. Rollback warns you even
+  when the journal is empty and stops at that run. It cannot identify the
+  missing change. Check `memory_history` for any fact that looks wrong.
+  If compaction removed the record needed to check the previous value's
+  sources, rollback leaves that slot alone (`skipped:history_gone`).
   **What came after the dream stays.** A slot the user or an agent has
   written since is left alone, and the answer's `details` name it with a
   `why`: `skipped:superseded_by_later` (another value is there now),
@@ -1394,13 +1413,12 @@ leave no row.
   the same value from a dream's confirm of it, the value stays too.
   **A slot is undone whole or not at all.** If the database fails part way,
   the answer has `finished: false`, a `next` sentence and
-  `outcome: "partial:..."` for what is still to do; the pass stays
-  `committed`, is kept from the retention prune, and running the rollback
-  again with its `run_id` does the rest. If only the answer to its last step
-  was lost, that call says `already_undone`, or `run_not_on_record` once the
-  retention prune has taken the run. If a later dream fails first, the
-  rollback is refused (`newer_unjournaled_runs`) and cannot be finished while
-  that failed run is on record; no command clears it.
+  `outcome: "partial:..."` for what is still to do. The run keeps its
+  original status and is protected from pruning. Repeat the rollback with
+  its `run_id` to finish. An earlier edit that the database refused is saved
+  first here too; while that fails, the slot is not undone. If only the answer to its last step was lost, that
+  call says `already_undone`, or `run_not_on_record` after pruning.
+  Undo newer runs first, even if they failed.
   **One at a time.** A rollback is refused with
   `{"error": "dream_in_progress"}` while a dream runs and with
   `{"error": "undo_in_progress"}` while another rollback does; ordinary
@@ -1413,23 +1431,21 @@ leave no row.
   wrote over it is still retired. A value another remaining note supplies,
   a direct write backs, or a daemon before 0.30.0 recorded, is restored as
   before.
-  Rollback covers fact writes only (not relations/lessons/graph), keeps the
-  source traces, and does not reset input acknowledgement or the display
-  cursor. It refuses when a newer
-  run is `failed`/`running` (unjournaled uncertainty) and on double
-  rollback. Both actions are full-tier tools — expand with
+  Rollback leaves relations, lessons, the graph and source traces alone.
+  It keeps the display cursor and input acknowledgement where they are.
+  The next dream may read unacknowledged notes again. Both actions are
+  full-tier tools. Expand with
   `memory_toolset(action="expand")` from a core-tier session.
 - `memory_history(entity, attribute, as_of=...)` answers "what did this slot
   say on date X?" from the version chain (ISO or epoch). Compaction keeps
   only the newest few non-live versions past ~30 days, so a very old
   `as_of` may return an incomplete chain. Since 0.30.0 it also keeps
   every version a rollback could still restore (one replaced during a run
-  that is running, committed after the last failed run, or whose rollback
-  is unfinished), because only that version records which notes supplied it.
+  that is running, committed or failed), because only that version records which notes supplied it.
 
 Retention: the newest `memory.dream.runs_keep` (default 50) runs survive;
-older rows and their journals are pruned on the sweep tick beside
-superseded-row compaction. Design doc:
+the sweep prunes older rows and their journals beside superseded-row
+compaction. It spares runs still in progress and unfinished rollbacks. Design doc:
 `docs/superpowers/specs/2026-08-01-dream-run-journal-design.md`.
 
 ## Consolidation quarantine — the two-man rule (opt-in)
