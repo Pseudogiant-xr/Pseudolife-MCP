@@ -225,7 +225,8 @@ def test_the_checks_see_each_kind_of_fault():
     for look in ("-LiteralPath '@\\ops\\backup.ps1'", "-Path ops/backup.ps1", '-literalpath "C:\\a b\\ops\\backup.ps1"'):
         assert not script_faults({"x": f"if (-not (Test-Path {look} -PathType Leaf)) {{"}), look
         assert script_faults({"x": f"Test-Path {look.replace('backup', 'bakcup')}"}), look
-    for call in ("& '@\\ops\\backup.ps1'", "pwsh -File ops/backup.ps1"):
+    for call in ("& '@\\ops\\backup.ps1'", "pwsh -File ops/backup.ps1", "Start-Process -FilePath ops/backup.ps1",
+                 "Set-Location -Path 'C:\\x'; & 'C:\\ops\\backup.ps1'"):
         assert script_faults({"x": f"{call} -PathType Leaf"}), call
     assert client_faults({"x": "run `pseudolife-mcp bakcup`"})
     # Words of the help that are no command.
