@@ -151,7 +151,7 @@ pub(crate) use crate::pg::resolution::says_no_container;
 thread_local! {
     /// Whether a command of this run ended other than by its own exit (a
     /// time limit, an interrupt, a signal), so that a part of it may still
-    /// be at work.
+    /// be at work; also after any failure of [`run_attended`].
     static CUT_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 pub(crate) fn cut_off() -> bool {
@@ -162,8 +162,8 @@ pub(crate) fn set_cut_off(cut: bool) {
 }
 
 /// Runs `command` on this process's own terminal and says whether it
-/// succeeded. Any failure counts as cut off: a failed passkey setup does not
-/// say whether its own `docker restart` is still at work.
+/// succeeded. Any failure counts as cut off: after a failed restart the
+/// passkey setup does not say whether its `docker restart` is still at work.
 pub(crate) fn run_attended(command: &mut std::process::Command) -> bool {
     let succeeded = command.status().is_ok_and(|status| status.success());
     if !succeeded {

@@ -9,4 +9,6 @@
   now frees the lock when it ends; the update that installs this release is
   still started by the older client. The lock stays held, as before, while a
   command that was cut off (by its time limit, an interrupt or a kill) is
-  still working.
+  still working, and after a passkey setup that failed or was refused while a
+  newer release's updater ran the update, until the programs it left running
+  have ended.

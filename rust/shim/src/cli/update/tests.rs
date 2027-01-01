@@ -2933,7 +2933,8 @@ fn a_computer_whose_bank_is_elsewhere_or_that_has_no_docker_hears_nothing() {
 }
 
 /// What decides whether an ended update frees its lock: a command counts as
-/// cut off unless it ended by its own exit, whatever its code is.
+/// cut off unless it ended by its own exit, whatever its code is. The passkey
+/// setup is stricter: any failure of it counts.
 #[cfg(unix)]
 #[test]
 fn a_command_is_cut_off_unless_it_exits_by_itself() {
@@ -2953,8 +2954,8 @@ fn a_command_is_cut_off_unless_it_exits_by_itself() {
     seams::set_cut_off(false);
     run_cli(&["/nonexistent/docker".to_owned()], None, 30, false);
     assert!(!seams::cut_off(), "nothing started");
-    // The passkey setup has the terminal to itself. Its exit code does not
-    // say whether its own `docker restart` was cut off, so a failure counts.
+    // The passkey setup has the terminal to itself. A failed restart does not
+    // say whether its `docker restart` was cut off, so every failure counts.
     let attended = |script: &str| {
         seams::set_cut_off(false);
         let ok = seams::run_attended(std::process::Command::new("/bin/sh").args(["-c", script]));
