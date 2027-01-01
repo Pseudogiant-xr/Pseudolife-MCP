@@ -4998,7 +4998,7 @@ function Get-ClientSetupWarnings {
         "The model that reads the notes (${Extractor}): The server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env, outside the installer's managed block, and rerun the installer."
     }
     if ($script:clientScheduleState -eq "failed") { "Automatic client updates were not scheduled. See the line about them above." }
-    $script:optionalStepsOpen
+    $script:optionalStepsOpen | Where-Object { $_ }
     if ($script:consoleSigninWarning) { "Console sign-in did not finish. Run pseudolife-mcp console once the reported problem is fixed." }
 }
 function Get-ClientCompletionReasons([string]$Provider, [string]$ConnectionFailure) {

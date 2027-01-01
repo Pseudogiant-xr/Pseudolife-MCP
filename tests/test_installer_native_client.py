@@ -2084,7 +2084,7 @@ def test_an_empty_antigravity_config_holds_no_settings(tmp_path, monkeypatch):
             data["mcpServers"][name]["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] = "http://127.0.0.1:9"
             config.write_text(json.dumps(data), encoding="utf-8")
             custom = config.read_bytes()
-            output = install()
+            output = install(5)
             assert "This needs you:" in output and "Connected to the memory" not in output
             assert "It names another bank, so Antigravity does not reach this one. Remove the pseudolife-memory entry" in output
             assert "then rerun" not in output, output
