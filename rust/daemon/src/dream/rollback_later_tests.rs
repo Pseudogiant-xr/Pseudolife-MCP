@@ -2956,10 +2956,7 @@ async fn undoing_a_conversion_is_not_held_up_by_an_older_value_that_came_back() 
     let rolled = rollback(&f.app, Some(json!(id))).await;
     assert_eq!(outcome(&rolled, attrs[0]), "reverted", "{rolled}");
     assert_eq!(outcome(&rolled, attrs[1]), "skipped:superseded_by_later");
-    let want = [
-        vec![scalar("granite", &["agent"], &[])],
-        both[1].clone(),
-    ];
+    let want = [vec![scalar("granite", &["agent"], &[])], both[1].clone()];
     for (attr, rows) in attrs.iter().zip(&want) {
         holds(&f.ready, "Sample", attr, rows.clone(), &rolled).await;
     }
