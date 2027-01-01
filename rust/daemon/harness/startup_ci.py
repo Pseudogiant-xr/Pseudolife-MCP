@@ -186,6 +186,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::journal::forget_pending_changes_by_stored_record",
     "dream::run::preimage_tests::forget_sources::journal::forget_pending_changes_on_retry",
     "dream::run::preimage_tests::forget_sources::journal::forget_pending_changes_needs_a_save_answer",
+    "dream::run::preimage_tests::forget_sources::journal::forget_pending_changes_before_commit",
+    "dream::run::preimage_tests::forget_sources::journal::forget_pending_changes_after_commit",
     "dream::run::preimage_tests::forget_sources::journal::forget_pending_changes_leaves_other_slots_alone",
     "dream::run::preimage_tests::forget_sources::journal::a_trace_under_an_old_name_reaches_the_removed_member",
     "dream::run::preimage_tests::forget_sources::journal::a_disconnect_after_forget_commit_stops_digest_writes",

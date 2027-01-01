@@ -799,8 +799,9 @@ async fn replacing_a_digest_stops_extraction_but_preserves_undo_sources() {
 }
 
 const NOTE: &str = "Bought Root on Saturday.";
+const SALE: &str = "Sold Root on Sunday.";
 
-async fn pending_change(traces: bool, attribute: &str) -> Fixture {
+async fn prepare_changes(traces: bool) -> Fixture {
     let config = format!(
         "memory:\n  traces:\n    enabled: {traces}\n  cortex:\n    dream_slot_match_threshold: 0.0\n"
     );
@@ -808,7 +809,7 @@ async fn pending_change(traces: bool, attribute: &str) -> Fixture {
     assert_eq!(f.svc.config.memory.traces_enabled, traces);
     let (svc, ready) = (&f.svc, &f.ready);
     let note = NOTE;
-    let sold = "Sold Root on Sunday.";
+    let sold = SALE;
     let a = store_note(svc, ready, &caller(), note).await;
     let b = store_note(svc, ready, &caller(), sold).await;
     dream(svc, ready, note, a, &[add("games", "Root")]).await;
@@ -832,15 +833,23 @@ async fn pending_change(traces: bool, attribute: &str) -> Fixture {
         WHEN (NEW.status = 'current' AND NEW.value = 'Root') EXECUTE FUNCTION refuse_add()",
     )
     .await;
-    let args = json!({"entity":"user","attribute":attribute,"member":"Root"});
-    let add = try_call(&f.app, "memory_set_add", args, Who::default()).await;
-    assert!(add.is_err(), "{add:?}");
-    assert_eq!(
-        resident(ready, "user", attribute),
-        [live("Root", "current", hand())]
-    );
-    assert!(stored(ready, "user", attribute).await.is_empty());
+    f
+}
 
+async fn failed_add(f: &Fixture, attribute: &str, member: &str) {
+    let args = json!({"entity":"user","attribute":attribute,"member":member});
+    let add = try_call(&f.app, "memory_set_add", args, Who::default()).await;
+    assert!(add.unwrap_err().to_string().contains("member save refused"));
+    assert_eq!(
+        resident(&f.ready, "user", attribute),
+        [live(member, "current", hand())]
+    );
+    assert!(stored(&f.ready, "user", attribute).await.is_empty());
+}
+
+async fn pending_change(traces: bool, attribute: &str) -> Fixture {
+    let f = prepare_changes(traces).await;
+    failed_add(&f, attribute, "Root").await;
     f
 }
 
@@ -988,4 +997,81 @@ async fn forget_pending_changes_leaves_other_slots_alone() {
     allow_save(&f.ready).await;
     assert!(resident(&f.ready, "user", "wishlist").is_empty());
     check_empty(&f).await;
+}
+
+async fn check_recovered(ready: &Ready, committed: bool) {
+    use crate::store::gate_tests::{resident_texts, stored_texts};
+
+    assert_eq!(resident_texts(ready), [SALE]);
+    assert_eq!(stored_texts(ready).await, [SALE]);
+    let saved = [live("Chess", "current", hand())];
+    assert_eq!(resident(ready, "user", "shelf"), saved);
+    assert_eq!(stored(ready, "user", "shelf").await, saved);
+    assert!(resident(ready, "user", "wishlist").is_empty());
+    assert!(stored(ready, "user", "wishlist").await.is_empty());
+    let games = resident(ready, "user", "games");
+    assert_eq!(games, stored(ready, "user", "games").await);
+    if committed {
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].0, "Root");
+        let backed = "SELECT count(*) FROM facts WHERE attribute='games' AND value='Root' \
+                      AND status='current' AND provenance ? 'hand'";
+        assert_eq!(count(ready, backed).await, 1);
+    } else {
+        assert!(games.is_empty());
+        assert_eq!(
+            values(ready, "games").await,
+            json!([[null, null], [null, null]])
+        );
+    }
+}
+
+async fn save_after_disconnect(committed: bool) {
+    let f = prepare_changes(false).await;
+    set_add(&f.svc, &f.ready, "shelf", "Chess", Source::Hand).await;
+    failed_add(&f, "games", "Root").await;
+    failed_add(&f, "wishlist", "Azul").await;
+    allow_save(&f.ready).await;
+    let ready = crate::store::lost_answer_tests::unanswered(
+        &f,
+        "memory_forget",
+        &json!({"scope":"memory","text":NOTE}),
+        committed,
+    )
+    .await;
+    assert_eq!(
+        crate::store::gate_tests::stored_texts(&ready).await,
+        [NOTE, SALE]
+    );
+    assert!(resident(&ready, "user", "wishlist").is_empty());
+    assert_eq!(
+        resident(&ready, "user", "games").len(),
+        usize::from(committed)
+    );
+    erase(&f.svc, NOTE).await;
+    check_recovered(&ready, committed).await;
+    let undo = roll_back(&f.svc, &ready).await;
+    let expected = if committed {
+        "reverted"
+    } else {
+        "partial:source_forgotten"
+    };
+    assert_eq!(outcomes(&undo), [expected], "{undo}");
+    assert!(!undo.to_string().contains("Root"));
+    check_recovered(&ready, committed).await;
+    drop(ready);
+    let f = Box::pin(f.reopen()).await;
+    check_recovered(&f.ready, committed).await;
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn forget_pending_changes_before_commit() {
+    Box::pin(save_after_disconnect(false)).await;
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn forget_pending_changes_after_commit() {
+    Box::pin(save_after_disconnect(true)).await;
 }
