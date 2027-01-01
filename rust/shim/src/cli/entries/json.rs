@@ -14,7 +14,7 @@ use crate::cli::connect::Refusal;
 use crate::cli::connect::files::{self, Fail, Read};
 use crate::cli::connect::paths;
 use crate::cli::connect::pyjson::{self, Dict, J};
-use crate::runtime::registrations::{self, Left, Stopped, held_open};
+use crate::runtime::registrations::{self, Copies, Left, Stopped, held_open};
 use std::path::{Path, PathBuf};
 
 /// Which of an app's places it is.
@@ -561,6 +561,17 @@ pub(in crate::cli) fn exchange(
     before: &[u8],
     after: &[u8],
 ) -> Result<PathBuf, Stopped> {
+    exchange_keeping(app, path, before, after, Copies::Newest)
+}
+
+/// [`exchange`], which says which copies of the file stay after it.
+pub(in crate::cli) fn exchange_keeping(
+    app: App,
+    path: &Path,
+    before: &[u8],
+    after: &[u8],
+    copies: Copies,
+) -> Result<PathBuf, Stopped> {
     retry_while(
         |stopped| again(app, stopped),
         || match app {
@@ -572,9 +583,9 @@ pub(in crate::cli) fn exchange(
                         why,
                         left: Left::Uncertain,
                     })?;
-                registrations::write_antigravity(path, before, after)
+                registrations::write_antigravity(path, before, after, copies)
             }
-            _ => registrations::write_shared(path, before, after),
+            _ => registrations::write_shared(path, before, after, copies),
         },
     )
 }

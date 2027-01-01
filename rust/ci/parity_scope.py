@@ -224,6 +224,9 @@ SHIM_COMMANDS = {
     # binaries test it), and nothing outside it imports it; it imports connect
     # and update, so its rows must stay among theirs.
     "installer": (),
+    # The same holds for `pseudolife-mcp uninstall`: its own cargo tests run it
+    # whole, and nothing outside it imports it; it imports the installer.
+    "uninstall": (),
     "episode.rs": ("episode",), "episode_input.rs": ("episode",),
     "briefing_hook.rs": ("hook",), "briefing_help.txt": ("hook",),
 }

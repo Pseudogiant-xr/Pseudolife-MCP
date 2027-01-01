@@ -278,7 +278,7 @@ def proof(binary, root, fixture, launcher_exe, provider, scenario="all", runtime
                      "ProcessIdentityChanged", "QueryInitialRetry", "QueryRollbackRetry", "QueryRemovalRetry", "QueryFailure",
                      "QueryAccessDenied", "QueryNamedAbsent", "DisabledReinstall", "QueryStopFailure", "QueryRemovalFailure",
                      "ForeignRemoval", "ForeignLegacy", "ForeignSibling", "ForeignUninstallLegacy", "ForeignNativeArguments",
-                     "CustomLauncherRemoval", "ForeignEncodedArguments", "ForeignNativeBasename", "DetachedClaude", "DetachedCodex",
+                     "CustomLauncherRemoval", "RemoveAlone", "ForeignEncodedArguments", "ForeignNativeBasename", "DetachedClaude", "DetachedCodex",
                      "DetachedCodexCli", "LateLauncherChild", "ProcessExitWait", "ProcessExitTimeout", "ProcessQueryFailure",
                      "ProcessPidReused", "ProcessPinnedExitRace", "ProcessHandleIdentityChanged", "ProcessHandleFailure", "ProcessStartTimeFailure",
                      "InitialForeignTask", "DeleteReplacedTask", "TaskQueryFailure", "StopQueryFailure", "RemovalQueryFailure",

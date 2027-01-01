@@ -22,7 +22,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// The 20-hex bundle directories setup ever wrote, sorted.
-fn bundles(home: &Path) -> Vec<PathBuf> {
+pub(in crate::cli) fn bundles(home: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(hooks_root(home))
         .into_iter()
         .flatten()

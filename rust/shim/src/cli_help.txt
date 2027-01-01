@@ -64,6 +64,11 @@ modes:
                  then the shim runtime, the plugin cache and the Codex step
                  (`--check` only reports whether a newer release exists;
                  `--tag X` pins one; pip installs upgrade the package)
+  uninstall      remove Pseudolife from this computer: its entries in your
+                 apps, what it runs in the background, its logins and the
+                 program; shows what goes and what stays and asks once
+                 (--dry-run only shows; --yes does not ask; --clients-only
+                 leaves everything in Docker as it is)
   backup         back up the bank: pg_dump + state archive with rotation
                  (Docker and pip tiers; no checkout needed)
   restore        replace a Docker bank from --backup-file and --state-archive,

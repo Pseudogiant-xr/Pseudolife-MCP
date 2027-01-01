@@ -201,6 +201,16 @@ fn leave_reason(table: &Value, target: &str) -> Option<String> {
     }
 }
 
+/// What the user chose in the marketplace `table` of their `config.toml`, or
+/// `None` when it is one that the pin would move from release to release.
+pub fn chosen(table: &toml::Value) -> Option<String> {
+    let Ok(table) = serde_json::to_value(table) else {
+        return Some("it could not be read".into());
+    };
+    // Any release is as good as another here.
+    leave_reason(&table, "v0.0.0").map(|why| why.replace(", so it is left as it is", ""))
+}
+
 /// The configuration layer kinds the pin recognises: the ones a real Codex
 /// reported to the pin's own app-server (`config/read` with `includeLayers`,
 /// Codex 0.164.0 and 0.177.1 on Linux, 0.177.1 on Windows, 12 December 2026):

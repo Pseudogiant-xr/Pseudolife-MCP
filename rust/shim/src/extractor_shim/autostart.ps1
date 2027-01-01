@@ -571,7 +571,7 @@ function Restart-UnchangedTask([string]$taskName, $ownership, [bool]$wasActive) 
 if ($c.Remove) {
     $script:removedRegistration = $false
     $names = @($name)
-    if ($name -eq 'Pseudolife Claude Shim') { $names += 'Pseudolife Sonnet Shim' }
+    if ($name -eq 'Pseudolife Claude Shim' -and -not $c.Alone) { $names += 'Pseudolife Sonnet Shim' }
     # Read-only, before anything stops: an Administrators-owned task cannot
     # be removed from this shell, and stopping its shim first would leave
     # the task in place with nothing running.

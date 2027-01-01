@@ -309,12 +309,12 @@ pub(in crate::cli) fn abspath(path: &Path) -> Option<PathBuf> {
 
 /// Unix paths have no verbatim prefix.
 #[cfg(unix)]
-pub(super) fn strip_verbatim(path: PathBuf) -> PathBuf {
+pub(in crate::cli) fn strip_verbatim(path: PathBuf) -> PathBuf {
     path
 }
 
 #[cfg(not(unix))]
-pub(super) fn strip_verbatim(path: PathBuf) -> PathBuf {
+pub(in crate::cli) fn strip_verbatim(path: PathBuf) -> PathBuf {
     let Some(text) = path.to_str() else {
         return path;
     };
