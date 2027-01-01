@@ -92,7 +92,7 @@ impl Bank {
         shadow
             .exec(
                 "DROP TRIGGER IF EXISTS refuse ON meta; DROP TRIGGER IF EXISTS refuse_late ON \
-                 meta; DELETE FROM store_decisions; DELETE FROM edges; \
+                 meta; DELETE FROM outcome_signals; DELETE FROM store_decisions; DELETE FROM edges; \
                  DELETE FROM entities; CREATE OR REPLACE FUNCTION refuse_write() \
                  RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
                  RAISE EXCEPTION 'the disk is full'; END $$",

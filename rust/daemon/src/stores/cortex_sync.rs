@@ -13,6 +13,8 @@ use tokio_postgres::Client;
 use super::cortex::{CortexRecord, CortexStore, SlotKey, norm_key};
 use super::cortex_write::norm_value;
 
+pub(crate) mod forget;
+
 /// `_CORTEX_LOG_KEY`, `_CORTEX_CURSOR_KEY` (`storage/sync.py`).
 const LOG_KEY: &str = "cortex_supersession_log";
 const CURSOR_KEY: &str = "cortex_dream_cursor";
@@ -70,9 +72,11 @@ pub async fn sync_slots(
 }
 
 /// Deletes every row of `slots`, one transaction.
-pub(crate) async fn delete_slots(db: &Client, slots: &BTreeSet<SlotKey>) -> Result<()> {
+pub(crate) async fn delete_slots(db: &Client, slots: &BTreeSet<SlotKey>) -> Result<forget::Counts> {
     crate::txn::run(db, |db| async move {
-        replace_slot_rows(db, slots, &[]).await.map(|_| ())
+        let counts = forget::clean(db, slots).await?;
+        replace_slot_rows(db, slots, &[]).await?;
+        Ok(counts)
     })
     .await
 }

@@ -1317,6 +1317,22 @@ fn a_docker_that_does_not_answer_keeps_the_note() {
     assert_eq!(host.notes().len(), 1);
 }
 
+/// Whether the update lock that nobody unlocked is free, or soon is: a
+/// program that another test is starting has a copy of it until its exec.
+#[cfg(unix)]
+fn comes_free(data: &std::path::Path) -> bool {
+    let started = std::time::Instant::now();
+    loop {
+        if UpdateLock::acquire_in(data, None).is_ok() {
+            return true;
+        }
+        if started.elapsed() > std::time::Duration::from_secs(1) {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// The repair's own commands hold the update lock too: one that outlives a
 /// killed repair may still stop what the next run started. A question, which
 /// changes nothing, does not hold it.
@@ -1340,16 +1356,40 @@ fn a_stop_that_outlived_its_repair_holds_the_lock() {
             }
             engine.lock().unwrap().answer(args)
         }));
+        seams::set_cut_off(true);
         update.settle_interrupted().unwrap();
+        seams::set_cut_off(false);
         assert!(!survivors.lock().unwrap().is_empty(), "{command}");
-        let free = UpdateLock::acquire_in(&host.data, None).is_ok();
+        let free = comes_free(&host.data);
         assert_eq!(free, !holds, "{command}");
         for child in survivors.lock().unwrap().iter_mut() {
             child.kill().unwrap();
             child.wait().unwrap();
         }
-        assert!(UpdateLock::acquire_in(&host.data, None).is_ok());
+        assert!(comes_free(&host.data));
     }
+}
+
+/// An update that ran to its end frees the lock, whatever its commands left
+/// running: such a program may stay for days.
+#[cfg(unix)]
+#[test]
+fn a_program_that_outlived_an_ended_update_does_not_hold_the_lock() {
+    let _alone = Turn::take(true);
+    let host = Host::beside(vec![]);
+    let lock = UpdateLock::acquire_in(&host.data, None).unwrap();
+    let mut left = {
+        let _shared = lock.shared();
+        std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap()
+    };
+    drop(lock);
+    let free = UpdateLock::acquire_in(&host.data, None).is_ok();
+    left.kill().unwrap();
+    left.wait().unwrap();
+    assert!(free);
 }
 
 /// A `docker compose up` that outlives its killed updater still works on the
@@ -1379,7 +1419,9 @@ fn a_compose_that_outlived_its_updater_holds_the_lock() {
     let mut gone = start("0");
     let ended = gone.id();
     gone.wait().unwrap();
+    seams::set_cut_off(true);
     lock.take();
+    seams::set_cut_off(false);
     fs::write(&pid, format!("{ended}\n")).unwrap();
     let refused = || {
         UpdateLock::acquire_in(&host.data, None)
@@ -1407,7 +1449,7 @@ fn a_compose_that_outlived_its_updater_holds_the_lock() {
     assert!(error.message.starts_with(LEFT_BEHIND), "{error}");
     survivor.kill().unwrap();
     survivor.wait().unwrap();
-    assert!(UpdateLock::acquire_in(&host.data, None).is_ok());
+    assert!(comes_free(&host.data));
     for child in [&mut other, &mut after] {
         child.kill().unwrap();
         child.wait().unwrap();

@@ -9,10 +9,10 @@ use sha2::{Digest, Sha256};
 use std::cell::Cell;
 
 /// Fixed sequences, so a failure repeats (splitmix64).
-struct Seeded(u64);
+pub(super) struct Seeded(pub u64);
 
 impl Seeded {
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -20,13 +20,13 @@ impl Seeded {
         ((z ^ (z >> 31)) % n as u64) as usize
     }
 
-    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+    pub fn pick<T: Copy>(&mut self, from: &[T]) -> T {
         from[self.below(from.len())]
     }
 
     /// Up to `most` words: repeats, mixed case, identifiers, numbers, stop
     /// words, time words and pieces that hold no word at all.
-    fn text(&mut self, most: usize) -> String {
+    pub fn text(&mut self, most: usize) -> String {
         const WORDS: &str = "deploy Deploy DEPLOY staging the The a IS are port \
              process_chunk_v2 Process_Chunk_V2 process_chunk processes v1.2.3 V1.2.3 v1.2 \
              3.14 8080 80 don't x_y xy x Zz zz_a zza a.b.c last when before \
