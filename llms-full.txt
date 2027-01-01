@@ -1144,6 +1144,11 @@ If no last backup can be made, because the bank does not run, the small
 container `pseudolife-mcp-keep-volumes` stays as well: it keeps `docker
 volume prune -a` from deleting your memory.
 
+If nothing could open the bank again afterwards, for example because an
+update failed and another server runs than the one that was accepted last,
+the command changes nothing and names what to run first. Images that a
+Compose file of your own may have chosen or built stay, too.
+
 On a computer that uses a bank elsewhere, that bank is not touched.
 `--clients-only` does the same on the bank's own computer: the bank goes on
 running for your other computers, but without its daily backup, which needs
