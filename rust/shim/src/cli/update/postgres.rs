@@ -606,6 +606,19 @@ pub(crate) fn rollback_reference(image: &str, suffix: &str) -> String {
 /// The longest tag Docker accepts.
 const MAX_TAG: usize = 128;
 
+/// `image`'s repository and tag without what an earlier rollback tag added:
+/// the installer keeps a PostgreSQL that was rolled back on its rollback tag,
+/// and a second suffix on that one is longer than Docker accepts.
+fn without_rollback(image: &str) -> String {
+    let (repository, tag) = repository_and_tag(image);
+    let end = ["-pre-update-", "-pre-install-"]
+        .iter()
+        .filter_map(|mark| tag.find(mark))
+        .min()
+        .unwrap_or(tag.len());
+    format!("{repository}:{}", &tag[..end])
+}
+
 fn repository_and_tag(image: &str) -> (&str, &str) {
     let name = image.split('@').next().unwrap_or(image);
     match name.rsplit_once(':') {
@@ -1385,11 +1398,12 @@ impl Update {
         // stack that pins an image with a long tag has no room for it: the
         // short form still names the way back, and no retention removes it.
         let own = self.o.rollback_suffix.is_empty();
-        let short = || rollback_reference(&plan.image, &format!("pre-update-{}", stamp()));
+        let named = without_rollback(&plan.image);
+        let short = || rollback_reference(&named, &format!("pre-update-{}", stamp()));
         let mut tag = if own && self.rollback_scope.is_none() {
             short()
         } else {
-            rollback_reference(&plan.image, &self.rollback_suffix())
+            rollback_reference(&named, &self.rollback_suffix())
         };
         if own && repository_and_tag(&tag).1.len() > MAX_TAG {
             tag = short();

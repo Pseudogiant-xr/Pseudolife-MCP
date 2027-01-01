@@ -404,6 +404,7 @@ def native_images(images):
 
 
 LOCAL_POSTGRES = "pseudolife-pg:18"  # the name the checkout's Compose files build it under
+LAST_TO_BUILD_POSTGRES = (0, 35, 0)  # later installers run the release's image, so a local build is a fault
 
 
 def stock_images(images, release, *, updated):
@@ -421,7 +422,7 @@ def stock_images(images, release, *, updated):
             or daemon_ref not in daemon["repository_digests"]):
         return False
     if not updated and pg["image"] == LOCAL_POSTGRES:
-        return True
+        return tuple(int(part) for part in release.version.split(".")) <= LAST_TO_BUILD_POSTGRES
     return f"ghcr.io/pseudogiant-xr/pseudolife-pg@{release.pg_digest}" in pg["repository_digests"]
 
 

@@ -812,7 +812,7 @@ def test_an_unreleased_checkout_is_refused_before_anything_is_pulled(tmp_path):
 PG_RELEASE = "ghcr.io/pseudogiant-xr/pseudolife-pg"
 
 
-def _postgres_step(tmp_path, *, container=None, here=(), volume=False, override=None, pull=0, silent=""):
+def _postgres_step(tmp_path, *, container=None, here=(), volume=False, bind=False, override=None, pull=0, silent=""):
     """`engine prepare` against a docker that has the images in ``here`` and, with ``volume``, the bank.
     ``container`` is the image that PostgreSQL's container was made from, ``override`` what the user's
     override file makes of the service, and ``silent`` a command that Docker does not answer."""
@@ -821,8 +821,11 @@ def _postgres_step(tmp_path, *, container=None, here=(), volume=False, override=
     repo = _fixture_repo(tmp_path, "1.2.3")
     (repo / "ops").mkdir()
     (repo / "ops" / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    assert volume or not bind
     service = {"image": "pseudolife-pg:18", "build": {"context": str(repo / "ops"), "dockerfile": "Dockerfile.pg"},
                "volumes": [{"type": "volume", "source": "bank", "target": "/var/lib/postgresql"}]}
+    if bind:  # the bank in a folder of the user's own
+        service["volumes"] = [{"type": "bind", "source": str(tmp_path), "target": "/var/lib/postgresql"}]
     config = {"services": {"pseudolife-pg": {**service, **(override or {})}}, "volumes": {"bank": {"name": "the-bank"}}}
     calls = tmp_path / "docker-calls.txt"
     env = _fixture_env(tmp_path / "env")
@@ -843,6 +846,8 @@ elif args[0] == 'inspect' and args[-1] == 'pseudolife-mcp-postgres' and {contain
     print({container!r})
 elif args[0] == 'inspect':
     sys.exit('Error: No such object: ' + args[-1])
+elif args[:2] == ['image', 'ls']:
+    print('\\n'.join(image for image in {list(here)!r} if image.startswith(args[-1])))
 elif args[:2] == ['image', 'inspect'] and args[-1] not in {list(here)!r}:
     sys.exit('Error: No such image: ' + args[-1])
 elif args[:2] == ['volume', 'inspect'] and args[-1] == 'the-bank' and not {volume!r}:
@@ -859,7 +864,10 @@ elif args[0] == 'pull' and {PG_RELEASE!r} in line:
 
 @pytest.mark.parametrize("state", [
     {}, {"volume": True}, {"here": ["pseudolife-pg:18"]}, {"here": [f"{PG_RELEASE}:18-1.2.3"], "pull": 1},
-], ids=["clean-machine", "bank-without-an-image", "image-of-a-removed-install", "image-here-and-no-network"])
+    # Interrupted after it pulled and created the bank, on a machine with an old local build.
+    {"volume": True, "here": ["pseudolife-pg:18", f"{PG_RELEASE}:18-1.2.3"], "pull": 1},
+], ids=["clean-machine", "bank-without-an-image", "image-of-a-removed-install", "image-here-and-no-network",
+        "interrupted-beside-an-old-build"])
 def test_a_first_install_names_the_releases_postgresql_image(tmp_path, state):
     # Issue #2226: it built one from the checkout, on a base that moves with its publisher.
     proc, overlays, pulled = _postgres_step(tmp_path, **state)
@@ -874,7 +882,19 @@ def test_a_first_install_names_the_releases_postgresql_image(tmp_path, state):
     assert len(pulled) == (0 if state.get("pull") else 1)
 
 
-@pytest.mark.parametrize("tag", ["18-1.2.3", "18-1.1.0", "18-1.1.0-pre-update-pl-pseudolife-mcp-20261231-101112"])
+@pytest.mark.parametrize("bind", [False, True], ids=["volume", "folder"])
+def test_a_bank_without_its_container_returns_on_the_newest_release_image(tmp_path, bind):
+    # After `docker compose down`: the local build stays behind when an update moves PostgreSQL off it.
+    here = ["pseudolife-pg:18", *(f"{PG_RELEASE}:{tag}" for tag in (
+        "18-1.1.0", "18-1.10.0", "18-1.9.0", "18-1.11.0-pre-update-pl-" + "a" * 64 + "-20261231-101112", "18"))]
+    proc, overlays, pulled = _postgres_step(tmp_path, volume=True, bind=bind, here=here)
+    assert proc.returncode == 0, proc.stderr
+    with open(overlays[0], encoding="utf-8") as written:
+        assert f'image: "{PG_RELEASE}:18-1.10.0"' in written.read()
+    assert pulled == []
+
+
+@pytest.mark.parametrize("tag", ["18", "18-1.2.3", "18-1.1.0", "18-1.1.0-pre-update-pl-" + "a" * 64 + "-20261231-101112"])
 def test_a_rerun_keeps_the_release_image_postgresql_runs(tmp_path, tag):
     # The checkout's own file would take it back to a local build.
     proc, overlays, pulled = _postgres_step(tmp_path, container=f"{PG_RELEASE}:{tag}", volume=True,
@@ -888,10 +908,11 @@ def test_a_rerun_keeps_the_release_image_postgresql_runs(tmp_path, tag):
 @pytest.mark.parametrize("state", [
     {"container": "pseudolife-pg:18", "volume": True},
     {"volume": True, "here": ["pseudolife-pg:18"]},
+    {"volume": True, "bind": True, "here": ["pseudolife-pg:18"]},
     {"override": {"image": "my-postgres:18"}},
     {"override": {"build": {"context": "/elsewhere", "dockerfile": "Dockerfile.pg"}}},
     {"container": f"{PG_RELEASE}:18-1.1.0", "override": {"image": f"{PG_RELEASE}:18-1.0.0"}},
-], ids=["built-by-an-older-installer", "its-container-removed", "image-of-the-users", "recipe-of-the-users",
+], ids=["built-by-an-older-installer", "its-container-removed", "its-bank-in-a-folder", "image-of-the-users", "recipe-of-the-users",
         "image-pinned-by-the-user"])
 def test_a_postgresql_that_is_not_ours_to_choose_stays_with_its_files(tmp_path, state):
     proc, overlays, pulled = _postgres_step(tmp_path, **state)
@@ -904,8 +925,10 @@ def test_a_postgresql_that_is_not_ours_to_choose_stays_with_its_files(tmp_path, 
     ({"pull": 1}, f"Cannot pull {PG_RELEASE}:18-1.2.3"),
     ({"silent": "inspect -f {{.Config.Image}}"}, "Docker did not say"),
     ({"silent": "image inspect"}, "Cannot inspect"),
-    ({"silent": "volume inspect the-bank", "here": ["pseudolife-pg:18"]}, "Cannot inspect the volume the-bank"),
-], ids=["no-network", "container", "image", "volume"])
+    ({"silent": "volume inspect the-bank"}, "Cannot inspect the volume the-bank"),
+    ({"silent": "image ls", "volume": True}, "Docker did not say"),
+    ({"silent": "compose"}, "Cannot render the stack's Compose configuration"),
+], ids=["no-network", "container", "image", "volume", "images", "definition"])
 def test_an_install_that_cannot_settle_postgresqls_image_starts_nothing(tmp_path, state, said):
     proc, _, _ = _postgres_step(tmp_path, **state)
     assert proc.returncode == 1 and proc.stdout == "", proc.stdout

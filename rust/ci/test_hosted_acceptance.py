@@ -166,7 +166,7 @@ def test_the_stock_stack_is_its_two_containers_with_or_without_the_one_that_keep
 def test_the_published_stack_is_accepted_beside_the_container_that_keeps_its_volumes():
     from ops.acceptance import hosted_linux as linux
 
-    release = SimpleNamespace(daemon_digest="sha256:" + "1" * 64, pg_digest="sha256:" + "2" * 64)
+    release = SimpleNamespace(version="0.35.0", daemon_digest="sha256:" + "1" * 64, pg_digest="sha256:" + "2" * 64)
 
     def image(container, reference, architecture="arm64"):
         return {"container": container, "image": reference, "architecture": architecture, "os": "linux",
@@ -181,6 +181,9 @@ def test_the_published_stack_is_accepted_beside_the_container_that_keeps_its_vol
     assert not linux.stock_images([*stack, {**keeper, "container": "<unrecognized container>"}], release, updated=False)
     assert not linux.stock_images([stack[0], keeper], release, updated=False)
     assert not linux.stock_images([*stack, None], release, updated=False)
+    # Only the installers up to this release build PostgreSQL themselves.
+    release.version = "0.36.0"
+    assert not linux.stock_images(stack, release, updated=False)
     # An installer that names the release's PostgreSQL image: that image, not any other.
     pg = image(linux.POSTGRES, "ghcr.io/pseudogiant-xr/pseudolife-pg:18-1.2.3")
     assert not linux.stock_images([stack[0], pg], release, updated=False)
@@ -1755,12 +1758,13 @@ def test_arm_stack_requires_both_release_indexes_for_the_same_tag():
 ])
 @pytest.mark.parametrize("built_here", [True, False], ids=["postgres-built-here", "postgres-of-the-release"])
 def test_arm_acceptance_checks_install_then_backed_up_update(tmp_path, monkeypatch, fault, built_here):
-    if built_here == fault.startswith("release-image") or (fault == "same-container" and not built_here):
+    if (built_here and fault.startswith("release-image")) or (fault == "same-container" and not built_here):
         pytest.skip("this fault belongs to the other way to get PostgreSQL")
     from ops.acceptance import hosted_linux as linux
     from rust.ci import pg_image_identity as identity
 
-    release = SimpleNamespace(version="1.2.3", daemon_digest="sha256:" + "1" * 64, pg_digest="sha256:" + "2" * 64)
+    release = SimpleNamespace(version="0.35.0" if built_here else "1.2.3", daemon_digest="sha256:" + "1" * 64,
+                              pg_digest="sha256:" + "2" * 64)
     daemon = {"container": linux.DAEMON, "architecture": "arm64", "os": "linux", "build_source": "release",
               "engine_from_image": "rust", "repository_digests": [
                   f"ghcr.io/pseudogiant-xr/pseudolife-daemon-rust@{release.daemon_digest}"]}
@@ -1792,7 +1796,7 @@ def test_arm_acceptance_checks_install_then_backed_up_update(tmp_path, monkeypat
                                                                 else fault != "same-container") else b"old", 0)
 
     def command(argv, **kwargs):
-        assert argv == ["launcher", "update", "--daemon-only", "--tag", "1.2.3", "--reinstall", "--json"]
+        assert argv == ["launcher", "update", "--daemon-only", "--tag", release.version, "--reinstall", "--json"]
         assert kwargs["stdout_only"]
         updated.append(True)
         dump = tmp_path / "backup.sql.gz"

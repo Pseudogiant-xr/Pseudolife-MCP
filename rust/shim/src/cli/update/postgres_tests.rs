@@ -886,6 +886,34 @@ fn the_python_steps_versioned_bundle_counts_as_packaged() {
 }
 
 #[test]
+fn a_rolled_back_postgres_gets_a_rollback_tag_docker_accepts() {
+    // The installer keeps the service on the rollback tag it runs.
+    let scope = "a".repeat(64);
+    let rolled_back = format!("{PG_REPOSITORY}:18-0.35.0-pre-update-pl-{scope}-20270101-101112");
+    for (image, named) in [
+        (rolled_back.as_str(), format!("{PG_REPOSITORY}:18-0.35.0")),
+        (
+            "pseudolife-pg:18-pre-install-20270101-101112",
+            "pseudolife-pg:18".to_owned(),
+        ),
+        (
+            "registry:5000/my-pre-update-pg",
+            "registry:5000/my-pre-update-pg:latest".to_owned(),
+        ),
+        (IMAGE, IMAGE.to_owned()),
+    ] {
+        assert_eq!(without_rollback(image), named);
+        for suffix in [
+            format!("pre-update-pl-{scope}-20270102-101112"),
+            "pre-install-20270102-101112".to_owned(),
+        ] {
+            let tag = rollback_reference(&without_rollback(image), &suffix);
+            assert!(repository_and_tag(&tag).1.len() <= MAX_TAG, "{tag}");
+        }
+    }
+}
+
+#[test]
 fn rollback_references_drop_digests_and_keep_registry_ports() {
     assert_eq!(rollback_reference(IMAGE, "s"), format!("{IMAGE}-s"));
     assert_eq!(
