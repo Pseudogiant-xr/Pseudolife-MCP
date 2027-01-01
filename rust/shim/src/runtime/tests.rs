@@ -1097,7 +1097,10 @@ fn an_antigravity_without_an_entry_is_named_wherever_it_came_from() {
     let own = provider.join("mcp_config.json");
     fs::write(&own, "{}").unwrap();
     let said = found().unwrap();
-    assert!(said.contains("here, in T3 Code") && said.contains("no thread titles"), "{said}");
+    assert!(
+        said.contains("here, in T3 Code") && said.contains("no thread titles"),
+        "{said}"
+    );
     // An entry in T3 Code's own file works without the other folder.
     let entry = r#"{"mcpServers":{"pseudolife-memory":{"command":"x"}}}"#;
     fs::write(&own, entry).unwrap();
@@ -1127,7 +1130,10 @@ fn an_antigravity_without_an_entry_is_named_wherever_it_came_from() {
     assert_eq!(found(), None, "an empty file takes the entry over");
     fs::remove_file(&file).unwrap();
     fs::remove_dir_all(home.join(".t3")).unwrap();
-    assert!(!found().unwrap().contains("T3 Code"), "nothing about it without it");
+    assert!(
+        !found().unwrap().contains("T3 Code"),
+        "nothing about it without it"
+    );
 
     fs::write(&file, other).unwrap();
     assert!(found().is_some());
