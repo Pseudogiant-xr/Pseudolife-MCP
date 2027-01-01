@@ -428,6 +428,10 @@ $result=[System.UIntPtr]::Zero
 "#;
 
     fn run(layout: &Layout, remove: bool) -> Result<String, String> {
+        #[cfg(test)]
+        if super::super::whole_tests::windows_is_not_asked() {
+            return Ok("absent".into());
+        }
         let bin = layout.launcher.parent().unwrap_or(Path::new(""));
         let argv = crate::windows_powershell::encoded(SCRIPT)?;
         let mut environment: std::collections::BTreeMap<String, String> = std::env::vars_os()

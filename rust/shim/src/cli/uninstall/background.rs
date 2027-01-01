@@ -557,6 +557,10 @@ fn task_names() -> [&'static str; 6] {
 
 fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     use crate::cli::update::schedules::{Definition, windows_removal_refused, windows_tasks};
+    #[cfg(test)]
+    if super::whole_tests::windows_is_not_asked() {
+        return;
+    }
     let all = match windows_tasks(&task_names()) {
         Ok(all) => all,
         Err(why) => {

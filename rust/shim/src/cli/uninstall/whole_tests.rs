@@ -7,6 +7,8 @@ use crate::cli::installer::codex_hooks::definitions::launcher_definitions;
 use std::collections::BTreeMap;
 
 const ARGUMENTS: &str = "PSEUDOLIFE_UNIT_TEST_UNINSTALL";
+/// Set to anything: see [`windows_is_not_asked`].
+const WINDOWS: &str = "PSEUDOLIFE_UNIT_TEST_WINDOWS";
 const BLOCK: &str = include_str!("../../../../../examples/CLAUDE.memory.md");
 
 struct Home(PathBuf);
@@ -285,6 +287,7 @@ impl Home {
             .env("XDG_CACHE_HOME", self.path(".cache"))
             .env("XDG_RUNTIME_DIR", &tools)
             .env("CODEX_HOME", self.path(".codex"))
+            .env(WINDOWS, "not asked")
             .current_dir(&self.0)
             .stdin(std::process::Stdio::null());
         for name in [
@@ -332,6 +335,14 @@ fn hooks(ours: &[serde_json::Value]) -> String {
     )
 }
 
+/// Whether the child of `run_until` takes it as read that Windows has no
+/// scheduled task and no entry in `PATH` of ours. Each question starts a
+/// PowerShell, and a test that runs the whole command some fifty times was
+/// not done after the two minutes that CI gives it.
+pub(super) fn windows_is_not_asked() -> bool {
+    std::env::var_os(WINDOWS).is_some_and(|said| !said.is_empty())
+}
+
 /// The child of `run_until`; run with the other tests it does nothing.
 #[test]
 fn an_uninstall_that_these_tests_run() {
@@ -351,7 +362,9 @@ fn an_uninstall_leaves_the_users_files_as_they_were() {
     let home = Home::new();
     let before = home.files();
     home.install();
-    let (code, text) = home.run(&["--yes"]);
+    // This one asks the real Windows, too.
+    let asked = [(WINDOWS, Path::new(""))];
+    let (code, text) = home.run_in(&asked, None, &["--yes"]);
     assert_eq!(code, 0, "{text}");
     assert_eq!(home.files(), before, "{text}");
     for gone in [".pseudolife-mcp", ".codex/pseudolife"] {
