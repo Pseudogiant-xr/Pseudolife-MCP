@@ -1,6 +1,7 @@
 """CPU-only tests for deterministic disposable-bank dumps."""
 
 import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -488,6 +489,19 @@ def test_name_allocator_keeps_long_labels_distinct_and_stable():
     assert names.name("pl_cf_" + "a" * 40, max_length=46) == a
     assert all(_bank._NAME.fullmatch(name) for name in (a, b))
     assert names.owns(a) and not RunNames().owns(a)
+
+
+def test_name_allocator_keeps_labels_apart_whose_digests_begin_alike():
+    from rust.cli_harness.run_names import RunNames
+
+    # Two labels of one run as the startup cases make them: the same start,
+    # and SHA-256 digests that share their first six hex digits.
+    labels = ["pl_cf_pgs_identity_" + clock for clock in ("1798760000000001693", "1798760000000003477")]
+    assert len({hashlib.sha256(label.encode()).hexdigest()[:6] for label in labels}) == 1
+    names = RunNames()
+    allocated = [names.name(label, max_length=50) for label in labels]
+    assert len(set(allocated)) == 2
+    assert all(len(name) <= 50 for name in allocated)
 
 
 def test_normalizer_only_replaces_exact_allocated_names():

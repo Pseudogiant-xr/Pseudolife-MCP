@@ -339,6 +339,23 @@ impl Service {
                 .wait_anew(next.dream.sweep_interval_seconds);
         }
         self.runtime_config.send_replace(Arc::new(next));
+        // After the settings count: a dream that ends now under the old ones
+        // either sees the new ones or has its record judged by them here.
+        self.settle_stall();
+    }
+
+    /// Ends a stall that the running settings answer.
+    pub(crate) fn settle_stall(&self) {
+        self.dream_run
+            .stall
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .settings_changed(&self.runtime_config().dream);
+    }
+
+    /// Whether the dream settings are still those that `cfg` was taken from.
+    pub(crate) fn dreams_by(&self, cfg: &crate::config::DreamConfig) -> bool {
+        Arc::ptr_eq(&self.runtime_config().dream.revision, &cfg.revision)
     }
 
     /// Install the handles the background dream work needs (once, at

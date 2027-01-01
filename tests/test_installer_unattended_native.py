@@ -77,7 +77,7 @@ def test_explicit_agent_signal_disables_questions_even_with_a_tty(bash, tmp_path
     shell = _Shell(bash, tmp_path)
     proc = shell.run("[() { if test \"${1:-}\" = -t; then return 0; fi; "
                      "if test \"${1:-}\" = '!' && test \"${2:-}\" = -t; then return 1; fi; builtin [ \"$@\"; }\n"
-                     + f"YES='{yes}'\n"
+                     + f"YES='{yes}' EXTRACTOR='' CLIENT_ONLY='' DAEMON_URL=''\n"
                      + _block("unattended mode") + _block("bank location")
                      + "\nif bank_can_ask; then echo WOULD_PROMPT; fi\n",
                      extra_env={"PSEUDOLIFE_UNATTENDED": signal})

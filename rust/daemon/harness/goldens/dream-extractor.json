@@ -263,18 +263,24 @@
   },
   {
    "body": "{\"choices\": [{\"message\": {\"content\": \"{\\\"claims\\\": {\\\"a\\\": 1}, \\\"events\\\": \\\"x\\\"}\"}}], \"model\": \"m\"}",
+   "error": [
+    "extractor_error",
+    "NoClaimsList"
+   ],
    "headers": {},
    "method": "extract",
    "name": "claims_not_list",
-   "ok": "[]",
    "status": 200
   },
   {
    "body": "{\"choices\": [{\"message\": {\"content\": \"[{\\\"entity\\\": \\\"a\\\"}]\"}}], \"model\": \"m\"}",
+   "error": [
+    "extractor_error",
+    "NoClaimsList"
+   ],
    "headers": {},
    "method": "extract",
    "name": "claims_array_top",
-   "ok": "[]",
    "status": 200
   },
   {

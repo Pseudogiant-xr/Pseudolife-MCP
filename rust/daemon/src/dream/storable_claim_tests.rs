@@ -23,8 +23,16 @@ fn model(claims: Value, lessons: Value) -> Extractor {
     model_with(move |_| (200, claims.clone()), lessons)
 }
 
+/// A model that reads every memory and finds nothing to keep.
+pub(crate) fn finds_nothing() -> Extractor {
+    model(json!({"claims": []}), json!({"lessons": []}))
+}
+
 #[path = "retry_tests.rs"]
 mod retry;
+
+#[path = "unread_tests.rs"]
+mod unread;
 
 fn model_with(
     mut claims: impl FnMut(&str) -> (u16, Value) + Send + 'static,
@@ -65,7 +73,7 @@ fn model_with(
                     json!({"events": [], "relations": [], "lessons": [], "outcomes": []}),
                 )
             };
-            let answer = if status == 200 {
+            let answer = if status == 200 && content.get("choices").is_none() {
                 let text = content
                     .as_str()
                     .map_or_else(|| content.to_string(), str::to_string);

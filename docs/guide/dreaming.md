@@ -57,7 +57,7 @@ required** if you'd rather not run one:
 
 | Tier | How it runs | Needs | Quality |
 |------|-------------|-------|---------|
-| **0 — none** | no extractor configured — the dream still runs, prunes and acknowledges input batches, but writes no canonical facts | nothing | none (single-writer cortex: `memory_fact_set` is your only writer) |
+| **0 — none** | no extractor configured — new memories wait and stay searchable, and no canonical facts are written | nothing | none (single-writer cortex: `memory_fact_set` is your only writer) |
 | **1 — agent-driven** | the **agent itself** is the gateway: the `/dream` judgment session (its manual-extraction branch fires only when no endpoint is configured or reachable) | the agent you already run | highest |
 | **2 — shipped default** | daemon auto-sweep calls an OpenAI-compatible endpoint — the bundled sidecar out of the box, or any endpoint you point it at | nothing (sidecar) / one base-URL + key + model | high; free if local |
 
@@ -73,10 +73,19 @@ deployments the agent is the sole cortex writer. To run it on a cadence
 instead of by hand, point a scheduled agent/cron job at the same prompt.
 
 **Tier 0 — no extractor.** With no endpoint configured the cortex has no
-automatic writer: `memory_dream(action="run")` still drains the backlog,
-prunes outcome signals and acknowledges its input batch, but extracts no facts, and
-`/health` reports `"extractor": "none"`. Populate the cortex with deliberate
+automatic writer. No dream takes a memory: new ones wait, however many, and
+the first dreams after you set an extractor up read them.
+`memory_dream(action="run")` says what to set and still prunes outcome
+signals, `/health` reports `"extractor": "none"`, and `pseudolife-mcp doctor`
+treats it as your choice. Populate the cortex with deliberate
 `memory_fact_set` calls, or configure tier 1 or 2.
+
+Where an address is set and the rest is not (the endpoint has no model name,
+or the extractor mode needs the other endpoint), a setting is missing. No
+dream takes a memory then either, and the
+[stall record](#when-dreaming-stalls), `doctor` and the Console name the
+setting. The next dream after you fill it in in the Console runs. A restart is
+needed only where the panel asks for one.
 
 ## Tier 2 — headless auto-sweep
 
@@ -104,20 +113,30 @@ The daemon runs a background sweep every
 `memory.dream.sweep_interval_seconds`; each tick it checks the same
 backlog+quiescence trigger and, if it fires, runs a dream with the
 configured extractor. Under the single-writer cortex a *successful* pass
-that finds no canonical facts writes no facts and acknowledges the input
-batch. If the extractor is unavailable, refuses a login or model, times
-out or returns an unrecognisable response envelope, the memories stay
-**pending**. The next automatic attempt waits one sweep interval (normally
-10 minutes). The delay doubles on consecutive service failures up to one
-hour. If the model gives an unreadable answer between two service failures,
-the second failure restarts the delay at one interval (normally 10 minutes).
+that finds no canonical facts (an empty `claims` list) writes no facts and
+acknowledges the input batch. If the extractor is unavailable, refuses a
+login or model, times out or returns an unrecognisable response envelope, the
+memories stay **pending**. The next automatic attempt waits one sweep interval
+(normally 10 minutes). The delay doubles on consecutive service failures up to one
+hour. If the dream learns between two service failures that a memory was at
+fault, the second failure restarts the delay at one interval (normally 10
+minutes).
 The sweep and SessionEnd share that pause even when new notes arrive.
 A successful extraction, changed dream settings, a restart or a manual run
 clears it. A manual run can try straight away. The stall notice gives the
 earliest retry time. A sweep still needs a due backlog.
 
-An unreadable model answer inside a valid response, or a refusal the
-daemon recognises as an input length error, counts against the input. After
+An answer is unreadable when it holds no list of claims: no text, prose, a
+refusal (also one that quotes an empty list mid-sentence), or JSON of another
+form. It counts against the memory only if the
+same service, with the same model and settings, has read another memory since
+the daemon started or the dream settings last changed. Until then the model
+may be one that never answers in the asked form, so the dream marks nothing
+as read and pauses as for a service failure. Each later attempt then asks
+about a single memory, the newest first, so the attempt costs one call
+however many memories wait. Once the model reads one, the dream goes on with
+all of them. A refusal the daemon recognises
+as an input length error always counts against the memory. After
 three such failures on a lone memory the dream sets it aside and moves on.
 It reports the count in `quarantined` and the memory IDs in
 `quarantined_ids`. The notes remain searchable.
@@ -133,7 +152,8 @@ unexplained refusals to reach later notes. A definite service failure
 stops the check immediately.
 
 If no note works, the whole batch stays pending. The automatic delay
-also applies when these individual calls get unexplained refusals.
+also applies when these individual calls get unexplained refusals or
+unreadable answers.
 With the default batch of 40 notes this can mean 41 extraction calls
 in one attempt, then a pause before the next attempt. If at least one
 note works and the check finishes, the dream sets aside the notes that
@@ -376,8 +396,7 @@ fill in everything you rely on, because `config` ignores those variables: the
 endpoint URL and the model, the fallback URL and model if you use a fallback,
 and the timeout (240 seconds unless you set it; the Docker stack uses 480 for
 the bundled CPU extractor). Do not leave the endpoint or the model empty:
-without an extractor, dreams mark the waiting memories as processed and
-extract no facts.
+without an extractor, no dream runs and new memories wait.
 
 The API keys (primary and fallback) are not on the panel either way: each
 comes from its env variable, else from `memory.dream.extractor_api_key` /
@@ -1119,14 +1138,16 @@ stall record and reports it:
 
 - **When it opens.** On the second consecutive failed extraction (one is
   noise; a run whose per-memory retry set aside every memory it pulled
-  counts as a failure too), or when the backlog is due (`backlog ≥
+  counts as a failure too), at the first dream that finds the address or the
+  model name of its endpoint missing, or when the backlog is due (`backlog ≥
   min_batch` and the sweep would fire) and no dream has succeeded for three
   sweep intervals. That rule is checked at each sweep, so it fires at the
   first sweep past three intervals: 30 to about 40 minutes at the default
   600 s. A claim write that fails holds the cursor too, but it is the
   database, not the extractor, and never opens a stall.
-- **When it closes.** At the next dream the primary serves that pulled at
-  least one memory and extracted any of them, which records `recovered_at`
+- **When it closes.** A stall over a missing setting closes with the save that
+  fills it in, and every stall with one that leaves no extractor set up, as
+  `recovered_by: "settings"`. Any other closes at the next dream the primary serves that pulled at least one memory and extracted any of them, which records `recovered_at`
   and `recovered_by: "dream"`. An empty pull says nothing about the
   extractor and closes nothing. The primary answering its health check
   (HTTP 200 from `/health`, or from `/models` where `/health` is a 404)
@@ -1228,7 +1249,9 @@ stall record and reports it:
   `bad_output` (a reply whose content is not the JSON the dream asked for:
   the model, not the endpoint; a bare JSON list of items, or the asked-for object
   beginning its line with other text after it, is read as the answer unless
-  that text may hold another one), `overdue` (the overdue rule, when no pass recorded
+  that text may hold another one), `missing_url` and `missing_model` (the
+  settings name no address, or no model, for the endpoint that the extractor
+  mode uses), `overdue` (the overdue rule, when no pass recorded
   a failure) or `unknown`. `endpoint` is the URL the daemon dialled, without
   userinfo or query; with `extractor_mode` `fallback`, `endpoint_role:
   "fallback"` says it is the fallback, and the fixes name its settings
@@ -1425,7 +1448,7 @@ does not go through. An outage before extraction can leave no run row.
 - `memory_dream(action="runs")` lists recent passes: id, cursor movement,
   tallies (including the literal-gate counters and, since 0.30.0,
   `source_forgotten` for a claim whose note was forgotten while the pass
-  ran, and `older_note` for one whose note is older than somebody's correction;
+  ran, and `older_note` for one that somebody's later correction keeps out;
   both write nothing), and lifecycle status
   (`running | committed | failed | rolled_back`). A `failed` run means a
   claim write or acknowledgement failed — partial claim writes are
@@ -1434,7 +1457,9 @@ does not go through. An outage before extraction can leave no run row.
 - `memory_dream(action="rollback")` undoes the **newest remaining run**,
   including a failed run or one interrupted by a restart. It restores replaced
   values, retires inserted facts, reverses list changes and removes events the
-  run inserted. The journal and fact history remain.
+  run inserted. The journal and fact history remain. A question that a dream
+  had left open, and that a claim of this run replaced with its own, is not
+  opened again.
   Use `run_id` to name the run you intend to undo. If you get `stale_run_id`,
   check `latest` and undo that run first. A failed or interrupted run proven
   to have saved nothing is listed in `empty_runs` and skipped in the same call.

@@ -137,8 +137,17 @@ pub(crate) struct Journal {
 }
 
 impl Journal {
+    /// Notes the slot as the dream's write finds it: `store` is the private
+    /// copy that the write changes and saves. Every journaled write of a fact
+    /// calls this first, under the write lock it also saves under. An event
+    /// does not: it copies nothing from memory.
     #[allow(clippy::result_large_err)]
     pub(crate) fn capture(&mut self, store: &CortexStore) -> Result<(), ToolError> {
+        // The resident slot may lack what a lost COMMIT saved, and the copy
+        // replaces the whole slot. The next call reads the bank again.
+        if crate::txn::commit_outcome_unknown() {
+            return Err(super::internal("a COMMIT went unanswered"));
+        }
         let row = &mut self.row;
         (row.prev_kind, row.prev) = pre_image(
             store,
@@ -187,11 +196,6 @@ impl Pending {
         let Some(mut journal) = journal.cloned() else {
             return Ok((ready.cortex.write(change), None));
         };
-        // The resident slot may lack what a lost COMMIT saved, and the copy
-        // replaces the whole slot. The next call reads the bank again.
-        if crate::txn::commit_outcome_unknown() {
-            return Err(super::internal("a COMMIT went unanswered"));
-        }
         let row = &journal.row;
         let key = slot_key(&row.entity, &row.attribute);
         let mut copy = ready.cortex.snapshot().slot_copy(&key);

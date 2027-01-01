@@ -2745,7 +2745,7 @@ async fn a_dream_waits_for_an_earlier_hand_edit_before_reading_notes() {
     let before = ready.cortex.snapshot().dream_cursor;
     let who = caller();
     let config = svc.runtime_config();
-    let extractor = Extractor::NoOp;
+    let extractor = super::super::storable_claims::finds_nothing();
     let start = || {
         let flight = ready.dream_run.flight.begin(Trigger::Sweep, 1.0).unwrap();
         Box::pin(dream_run(
@@ -2845,6 +2845,67 @@ async fn a_dream_never_saves_an_older_history_over_an_unanswered_commit() {
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_dream_never_saves_an_older_slot_over_an_unanswered_commit() {
     Box::pin(dream_after_an_unanswered_commit("desk")).await;
+}
+
+/// Somebody drops a parked value while a dream runs. That is saved, but the
+/// COMMIT's answer is lost, so memory still holds the value as parked. The
+/// dream must not promote it from there over what the bank holds. The lost
+/// answer is staged: after a real one the connection is gone, and the dream,
+/// which holds the same connection, can save nothing.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_promotion_never_brings_back_a_value_dropped_by_an_unanswered_commit() {
+    use crate::fact_resolve::{ResolveArgs, cortex_resolve};
+
+    let (svc, ready) = fixture_service_with(|c| c.dream.quarantine_low_trust = true).await;
+    fact(&app(&svc), "Cache", "eviction", "FIFO", None).await;
+    for (text, source) in GATE_NOTES {
+        note(&svc, &ready, text, source).await;
+    }
+    let pulled = {
+        let _ws = ready.write.lock().await;
+        crate::dream::service::pull(&ready, &svc.runtime_config().dream, 50)
+            .await
+            .unwrap()
+    };
+    let who = caller();
+    let run = start_run(&ready, 0.0, 3, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &who, run);
+    pass.entries = parse_entries(&pulled);
+    let sighting = |pass: &Pass<'_>, n: usize| {
+        let at = pass.entries.iter().position(|e| e.text == GATE_NOTES[n].0);
+        let (claim, src) = said("Cache", "eviction", "LRU", 0.7, at);
+        (claim, pass.entries[src.unwrap()].db_id, src)
+    };
+    let (claim, id, src) = sighting(&pass, 0);
+    pass.claim(&claim, id, src, &HashSet::new(), &mut vec![])
+        .await
+        .unwrap();
+    let both = [("FIFO", "current"), ("LRU", "contested")];
+    left(&ready, "Cache", "eviction", &both, &Value::Null).await;
+
+    crate::txn::lost_answer::arm(1);
+    let drop = ResolveArgs::new("Cache", "eviction", false);
+    let dropped = cortex_resolve(&svc, &ready, drop).await;
+    assert!(dropped.is_err(), "{dropped:?}");
+    let kept = [("FIFO".to_string(), "current".to_string())];
+    assert_eq!(saved(&ready, "Cache", "eviction").await, kept);
+    assert_eq!(values(&ready, "Cache", "eviction").len(), 2);
+
+    let (claim, id, src) = sighting(&pass, 2);
+    let promoted = pass
+        .claim(&claim, id, src, &HashSet::new(), &mut vec![])
+        .await;
+    assert_eq!(
+        saved(&ready, "Cache", "eviction").await,
+        kept,
+        "{promoted:?}"
+    );
+    assert!(promoted.is_err(), "{promoted:?}");
+    // The next call reads the bank again.
+    svc.ensure_init().await.unwrap();
+    let want = [("FIFO", "current")];
+    left(&ready, "Cache", "eviction", &want, &Value::Null).await;
 }
 
 /// A Python list under the old spelling survived a forget. On upgrade
