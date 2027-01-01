@@ -315,8 +315,8 @@ type CommandProbe = fn(&[String]) -> (i32, String);
 #[cfg(test)]
 pub(crate) type CommandScript = Box<dyn Fn(&[String]) -> (i32, String) + Send + Sync>;
 
-/// Whether this computer runs the bank, and what was done about its volumes.
-type KeepVolumes = fn(bool) -> Option<crate::cli::restore_cli::keeper::Done>;
+/// Why a client update skips volume protection, or `None` to set it up.
+type KeepVolumes = fn(Option<&str>) -> Option<crate::cli::restore_cli::keeper::Done>;
 /// The daily backup step: `script` is asked before the update and `set_up`
 /// runs after it; `script_ran` follows the checkout's own backup script.
 #[derive(Clone, Copy)]
@@ -737,7 +737,7 @@ impl Update {
             #[cfg(test)]
             keep_volumes: |_| None,
             #[cfg(not(test))]
-            keep_volumes: |here| crate::cli::restore_cli::keeper::set_up(here, &data_dir()),
+            keep_volumes: |skip| crate::cli::restore_cli::keeper::set_up(skip, &data_dir()),
             backup_job: BackupJob::default(),
             clients_handed: false,
             tunnel_refused: None,
@@ -1366,7 +1366,15 @@ impl Update {
         {
             return;
         }
-        let Some(done) = (self.keep_volumes)(here) else {
+        // A client update can succeed without ever reaching a Docker engine.
+        let skip = if here {
+            None
+        } else if self.no_container.get() {
+            Some("Bank volumes: no bank was found in the Docker engine selected for this update")
+        } else {
+            Some("Bank volumes: this client update skipped volume protection")
+        };
+        let Some(done) = (self.keep_volumes)(skip) else {
             return;
         };
         if done.failed {
