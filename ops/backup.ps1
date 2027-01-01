@@ -67,6 +67,19 @@ if (-not ($null -ne $count -and $count -ge 0 -and $count -le 10000 -and $count -
 }
 $MirrorKeep = [int]$count
 $repo = Split-Path -Parent $PSScriptRoot
+
+# One word of a command that a person can paste into PowerShell, and the
+# container, database and login options that differ from the defaults, as a
+# printed command must repeat them to reach the same bank.
+function Format-ShellWord([string]$Word) { "'" + ($Word -replace "['\u2018\u2019\u201a\u201b]", '$0$0') + "'" }
+function Get-TargetOptions {
+    $options = ""
+    if ($Container -ne "pseudolife-mcp-postgres") { $options += " -Container $(Format-ShellWord $Container)" }
+    if ($DaemonContainer -ne "pseudolife-mcp-daemon") { $options += " -DaemonContainer $(Format-ShellWord $DaemonContainer)" }
+    if ($Db -cne "pseudolife_memory") { $options += " -Db $(Format-ShellWord $Db)" }
+    if ($User -cne "pseudolife") { $options += " -User $(Format-ShellWord $User)" }
+    $options
+}
 if (-not $OutDir) { $OutDir = Join-Path $repo "data\backups" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
@@ -262,10 +275,13 @@ if ($drops) {
     $note = ("fell by more than $MaxRowDropPercent% since $($baseline.Name): " +
              ($drops -join "; ") + "; last good dump: $goodDump")
     # restore.ps1 skips held dumps when no file is named; naming the last
-    # good one is still the unambiguous way back.
-    $restoreHint = (" To restore the last good backup instead: ops\restore.ps1 " +
-                    "-Apply -BackupFile '$(Join-Path $baseline.Dir $goodDump)' " +
-                    "(without -Apply it only rehearses, and the bank stays as it is).")
+    # good one is still the unambiguous way back. Only the rehearsal is named
+    # here: the earlier backup may be of another database than this one, and
+    # a rehearsal that passes prints the command that replaces the bank.
+    $restoreHint = ("`nTo go back to the last good backup, first try it. This changes nothing in the bank, " +
+                    "and when it passes, it prints the command that replaces the bank:`n" +
+                    "    & $(Format-ShellWord (Join-Path $PSScriptRoot "restore.ps1")) " +
+                    "-BackupFile $(Format-ShellWord (Join-Path $baseline.Dir $goodDump))$(Get-TargetOptions)")
 } elseif ($blind) {
     $note = "no usable baseline among $history earlier backup record(s)"
     foreach ($d in $listFailures) { $note += "; could not list $d" }
@@ -281,8 +297,8 @@ if ($drops) {
 } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $manifestOut -Encoding utf8NoBOM
 if ($rotation -eq "held") {
     Write-Warning ("ROW-COUNT GATE: $note. Rotation and mirror pruning are HELD: " +
-        "nothing older is deleted and the new dump is kept.$restoreHint If this " +
-        "is intended, re-run with -AcceptRowDrop; until then every backup holds.")
+        "nothing older is deleted and the new dump is kept. If this " +
+        "is intended, re-run with -AcceptRowDrop; until then every backup holds.$restoreHint")
 } elseif ($rotation -eq "accepted") {
     Write-Warning ("ROW-COUNT GATE: $note. Accepted (-AcceptRowDrop): rotating, " +
         "and this backup is the new baseline.")

@@ -1009,9 +1009,10 @@ fn settings_row(ctx: &Ctx, registration: &Row) -> Result<Row, Refusal> {
 
 /// The manual row for a Desktop entry this client's registrar wrote under the
 /// old server name.
-fn legacy_desktop_note() -> String {
+/// `install` is the installer run for this bank ([`desktop_install_command`]).
+fn legacy_desktop_note(install: &str) -> String {
     format!(
-        "the entry's old name {SERVER}: the Desktop registrar moves it to {DESKTOP_SERVER} (rerun ops/install.sh --client claude-desktop, on Windows ops\\install.ps1 -Client claude-desktop, with PSEUDOLIFE_SHIM_ENGINE=native set); re-run connect after that"
+        "the entry's old name {SERVER}: the Desktop registrar moves it to {DESKTOP_SERVER}; {install}; re-run connect after that"
     )
 }
 
@@ -1046,7 +1047,11 @@ fn desktop_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
                 Some(path),
                 Some(earlier.key()),
                 if own {
-                    legacy_desktop_note()
+                    legacy_desktop_note(&desktop_install_command(
+                        ctx.remote,
+                        &ctx.url,
+                        ctx.logins.file_to_name(),
+                    ))
                 } else {
                     format!(
                         "a {SERVER} entry the Desktop registrar did not write (its env does not set PSEUDOLIFE_WRITER_ID=claude-desktop); left as it is"
@@ -1328,10 +1333,18 @@ mod tests {
 
     #[test]
     fn the_legacy_desktop_note_names_the_installer_step() {
-        let note = legacy_desktop_note();
+        // For a bank on another computer the run must name that bank: a plain
+        // rerun would set up a daemon here.
+        let note = legacy_desktop_note(&desktop_install_command(
+            true,
+            "https://bank.example.com",
+            None,
+        ));
         assert!(
             note.contains(
-                "(rerun ops/install.sh --client claude-desktop, on Windows ops\\install.ps1 -Client claude-desktop, with PSEUDOLIFE_SHIM_ENGINE=native set)"
+                "ops/install.sh --client claude-desktop --daemon-url https://bank.example.com"
+            ) && note.contains(
+                "ops\\install.ps1 -Client claude-desktop -DaemonUrl https://bank.example.com"
             ),
             "{note}"
         );

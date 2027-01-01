@@ -68,6 +68,7 @@ import gzip
 import json
 import os
 import re
+import shlex
 import sys
 import sys
 import time
@@ -290,6 +291,8 @@ class GateCase:
     accept: bool = False
     max_drop: int | None = None
     daemon_down: bool = False
+    # A backup of a bank that is not the stock one: container, database, login.
+    target: tuple[str, str, str] | None = None
     # Manifests staged with raw text (corrupt, empty): (stamp, text).
     raw_local: tuple[tuple[str, str], ...] = ()
     # The mirror exists but listing it fails (offline share, permissions).
@@ -319,6 +322,8 @@ GATE_SCENARIOS: dict[str, GateCase] = {
     "gate_small_drop": GateCase(dump=_counts(entries=90, slots=5), local=_GOOD),
     "gate_wipe_entries": GateCase(dump=WIPED, local=_GOOD, mirror=(),
                                   mirror_keep=1),
+    "gate_wipe_another_bank": GateCase(dump=WIPED, local=_GOOD,
+                                       target=("pgc", "mydb", "alice")),
     "gate_wipe_facts": GateCase(dump=_counts(facts=0), local=_GOOD),
     "gate_lessons_table_gone": GateCase(dump=NO_LESSONS, local=_GOOD),
     "gate_sticky": GateCase(dump=WIPED,
@@ -799,6 +804,8 @@ def _ps1_scenarios(root: Path) -> list[Scenario]:
             args += " -AcceptRowDrop"
         if case.max_drop is not None:
             args += f" -MaxRowDropPercent {case.max_drop}"
+        if case.target is not None:
+            args += " -Container '{}' -Db '{}' -User '{}'".format(*case.target)
         scenarios.append(Scenario(name, setup, f'& "{BACKUP_PS1}" {args}'))
     return scenarios
 
@@ -866,6 +873,8 @@ def _sh_scenarios(root: Path) -> list[Scenario]:
             args += " --accept-row-drop"
         if case.max_drop is not None:
             args += f" --max-row-drop-percent {case.max_drop}"
+        if case.target is not None:
+            args += " --container '{}' --db '{}' --user '{}'".format(*case.target)
         scenarios.append(Scenario(
             name, setup, f'bash "{BACKUP_SH.as_posix()}" {args}'))
     return scenarios
@@ -1501,6 +1510,31 @@ def test_a_wipe_holds_rotation_and_deletes_nothing(gate, name):
     good = f"pseudolife_memory-{BASELINE_STAMP}.sql.gz"
     assert good in out and good in manifest["note"], (out, manifest)
     assert "-BackupFile" in out or "--backup-file" in out, out
+
+
+@pytest.mark.parametrize(("name", "options"), [
+    ("gate_wipe_entries", {}),
+    ("gate_wipe_another_bank", {"container": "pgc", "db": "mydb", "user": "alice"}),
+])
+def test_the_way_back_is_first_a_rehearsal_for_the_same_bank(gate, name, options):
+    """The earlier backups in the folder may be of another bank than the one
+    just backed up, so the printed command must not replace anything: it is a
+    rehearsal, with the options that reach this bank (#2750)."""
+    res, out_dir, _, _ = gate(name)
+    lines = (res.stdout + res.stderr).rstrip().splitlines()
+    told = next(i for i, line in enumerate(lines) if "To go back to the last good backup" in line)
+    assert "changes nothing in the bank" in lines[told], res.detail()
+    words = shlex.split(lines[told + 1])  # PowerShell quotes these words in the same way
+    dump = out_dir / f"pseudolife_memory-{BASELINE_STAMP}.sql.gz"
+    script, given = Path(words[1]), dict(zip(words[2::2], words[3::2]))
+    assert script.is_file() and script.stem == "restore", words
+    if script.suffix == ".ps1":
+        expected = {f"-{option.capitalize()}": value for option, value in options.items()}
+        assert words[0] == "&" and Path(given.pop("-BackupFile")) == dump, words
+    else:
+        expected = {f"--{option}": value for option, value in options.items()}
+        assert words[0] == "bash" and Path(given.pop("--backup-file")) == dump, words
+    assert given == expected and len(words) == 4 + 2 * len(options), words
 
 
 def test_a_wipe_does_not_prune_the_mirror(gate):

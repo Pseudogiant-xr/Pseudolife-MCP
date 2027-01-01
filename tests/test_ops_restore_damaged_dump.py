@@ -100,6 +100,14 @@ if [ -e checked ]; then gzip -d "$@" | head -c 2000; echo "gzip: Input/output er
 exec gzip -d "$@"
 """
 _GUNZIP_LOSES_THE_COPY = '#!/bin/sh\nrm -f "$2"\nexec gzip -d "$@"\n'
+# The daemon answers /health after a real restore that starts it again.
+_SH_HEALTH = """
+curl() { echo '{"status":"ok"}'; }
+export -f curl
+"""
+_PS1_HEALTH = """
+function global:Invoke-RestMethod { return [pscustomobject]@{status="ok"} }
+"""
 _AWK_CANNOT_RUN = "#!/bin/sh\necho 'awk: cannot run' >&2\nexit 126\n"
 
 _SH_STUB = r'''
@@ -168,6 +176,41 @@ def _stage(root: Path, name: str, mode: str, suffix: str) -> Path:
     return sdir
 
 
+# The options a rehearsal runs with -> what a restore must then reach.
+PRINTED = {
+    "the_stock_bank": ((), ("pseudolife-mcp-postgres", "pseudolife-mcp-daemon", "pseudolife_memory", "pseudolife")),
+    "another_bank": (("pgc", "dmn", "mydb", "alice"), ("pgc", "dmn", "mydb", "alice")),
+}
+
+
+def _printed(root: Path, suffix: str, target: str) -> Scenario:
+    """A rehearsal, and then the last line that it printed, run as printed.
+    Its dump is the older of two, in a folder whose name needs quoting."""
+    name = f"printed_{target}"
+    sdir = _stage(root, "whole", name, suffix)
+    sdir = sdir.rename(sdir.with_name(name))
+    backups = sdir / "repo" / "data" / "backups"
+    (backups / "pseudolife_memory-20261002-000000.sql.gz").write_bytes(FILES["cut"])
+    folder = sdir / "last month's copy"
+    folder.mkdir()
+    dump = (backups / NAME).rename(folder / NAME).as_posix()
+    script = (sdir / "repo" / "ops" / f"restore{suffix}").as_posix()
+    options, _ = PRINTED[target]
+    if suffix == ".ps1":
+        names = ("-Container", "-DaemonContainer", "-Db", "-User")
+        given = "".join(f" {option} {value}" for option, value in zip(names, options))
+        return Scenario(name, f"$global:Bash = '{BASH}'\n{_PS1_STUB}{_PS1_HEALTH}", (
+            f"& {{ & \"{script}\" -BackupFile \"{dump}\"{given} 6>&1 | Set-Content -LiteralPath \"{sdir}/rehearsal.txt\"; "
+            f"Add-Content -LiteralPath \"{sdir}/calls.log\" -Value 'the printed command'; "
+            f"Invoke-Expression (Get-Content -LiteralPath \"{sdir}/rehearsal.txt\" | Select-Object -Last 1) }}"))
+    names = ("--container", "--daemon-container", "--db", "--user")
+    given = "".join(f" {option} {value}" for option, value in zip(names, options))
+    return Scenario(name, _SH_STUB + _SH_HEALTH, (
+        f'bash "{script}" --backup-file "{dump}"{given} > "$SCENARIO_DIR/rehearsal.txt" && '
+        'echo "the printed command" >> "$SCENARIO_DIR/calls.log" && '
+        'eval "$(tail -n 1 "$SCENARIO_DIR/rehearsal.txt")"'))
+
+
 def _runs(root: Path, suffix: str):
     scenarios = []
     for mode in MODES:
@@ -184,6 +227,7 @@ def _runs(root: Path, suffix: str):
                 invoke = f'bash "{script}" --backup-file "{dump}"'
                 apply = " --container pgc --db mydb --apply --no-start"
             scenarios.append(Scenario(f"{mode}_{name}", setup, invoke + (apply if mode == "apply" else "")))
+    scenarios += [_printed(root, suffix, target) for target in PRINTED]
     run = run_ps1_batch if suffix == ".ps1" else run_sh_batch
     return run(root, scenarios, env=hermetic_env())
 
@@ -241,6 +285,27 @@ def test_a_whole_dump_is_restored(restore, name, mode):
     assert ("Restore complete" if mode == "apply" else "Rehearsal PASSED") in _said(res), res.detail()
     replayed = (res.dir / "container" / "replayed.sql").read_bytes()
     assert replayed == SOUND[name][1], f"{len(replayed)} bytes were replayed" + res.detail()
+
+
+@pytest.mark.parametrize("target", list(PRINTED))
+def test_a_passed_rehearsal_prints_the_command_that_restores_that_dump(restore, target):
+    """Run as printed, it replaces the bank that was rehearsed for, with the
+    dump that was rehearsed: not the default bank, and not a newer dump."""
+    res = restore[f"printed_{target}"]
+    container, daemon, db, user = PRINTED[target][1]
+    rehearsal = (res.dir / "rehearsal.txt").read_text(encoding="utf-8-sig")
+    assert "Rehearsal PASSED" in rehearsal and f"To replace the database '{db}' with this backup" in rehearsal, rehearsal
+    assert res.returncode == 0 and "Restore complete" in _said(res), rehearsal + res.detail()
+    calls = res.lines("calls.log")
+    start = calls.index("the printed command")
+    assert not any(f"DATABASE IF EXISTS {db}" in c or "docker stop" in c for c in calls[:start]), res.detail()
+    after = calls[start:]
+    assert "backup" in after and f"docker stop {daemon}" in after, res.detail()
+    dropped = next(c for c in after if "DROP DATABASE" in c)
+    assert dropped == (f"docker exec {container} psql -q -U {user} -d postgres -c "
+                       f"DROP DATABASE IF EXISTS {db}"), res.detail()
+    assert any(f"ON_ERROR_STOP=1 -U {user} -d {db}" in c for c in after), res.detail()
+    assert (res.dir / "container" / "replayed.sql").read_bytes() == WHOLE, res.detail()
 
 
 def test_an_unpacking_that_fails_during_the_replay_names_the_way_back(restore):

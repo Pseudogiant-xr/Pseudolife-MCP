@@ -5,11 +5,17 @@ follows the text literally.
 The texts are read from the sources, so a new message is covered without an
 entry here. Three things are checked:
 
-- a script under ``ops/`` exists, and each option beside it is one that the
-  script takes, in that script's spelling (``--client`` for ``install.sh``,
-  ``-Client`` for ``install.ps1``);
-- a ``pseudolife-mcp`` command exists, with the options beside it;
-- a named evaluation script or document is in the repository.
+- a script named with its folder ``ops/`` exists, and each option beside it is
+  one that the script takes, in that script's spelling (``--client`` for
+  ``install.sh``, ``-Client`` for ``install.ps1``);
+- a ``pseudolife-mcp`` command that a backtick opens exists, and each option
+  beside it is an option of some command of the client. Whether it is one of
+  that command, and its subcommands, are not checked;
+- a named evaluation script, guide or runbook is in the repository.
+
+The restore command that a backup and a rehearsal print is put together when
+they run, so ``test_ops_backup_integrity.py`` and
+``test_ops_restore_damaged_dump.py`` check it there.
 """
 
 from __future__ import annotations
@@ -78,7 +84,8 @@ COMMAND_END = re.compile(r"[`;|)\"]|\.\s|,\s|\n\s*\n|\bops[/\\]|\bpseudolife-mcp
 def _options(text: str, start: int) -> list[str]:
     """The options of the command that ends at ``start``: what follows it
     directly, each with its value, and not an option named later in prose."""
-    tail = text[start:start + 400]
+    # "`ops/install.sh` with `--client codex`" closes the script's backtick.
+    tail = re.sub(r"^`,? with `?", " ", text[start:start + 400])
     end = COMMAND_END.search(tail)
     tail = re.sub(r"\n\s*#?\s*", " ", tail[:end.start()] if end else tail)
     tail = re.sub(r"<[^>]*>", "<value>", tail)
@@ -99,8 +106,11 @@ def _script_options(name: str, kind: str) -> set[str]:
         name = "install-native"  # which install.sh runs with its own arguments
     source = (ROOT / "ops" / f"{name}.{kind}").read_text(encoding="utf-8-sig")
     if kind == "sh":
-        return set(re.findall(r"(?<![\w-])--[a-z][a-z0-9-]*(?=[=*|)\s])", "\n".join(
-            line for line in source.splitlines() if re.match(r"\s*(?:-\w\|)?--[a-z]", line))))
+        # The arms of the script's own ``case``, not an option that it gives
+        # to another program.
+        arms = re.findall(r"^\s*((?:-{1,2}[\w-]+(?:=[\w*]+)?\s*\|\s*)*-{1,2}[\w-]+(?:=[\w*]+)?)\)", source,
+                          flags=re.M)
+        return {option.strip().split("=")[0] for arm in arms for option in arm.split("|")}
     block = re.search(r"^param\s*\((.*?)^\)", source, flags=re.S | re.M)
     names = re.findall(r"\$([A-Za-z]\w*)", block.group(1)) if block else []
     return {f"-{option}" for option in names}
@@ -128,14 +138,26 @@ def script_faults(texts: dict[str, str]) -> list[str]:
     return faults
 
 
+# Commands that the help leaves out, because the installers, the client or a
+# service run them and not a person.
+INTERNAL_COMMANDS = {
+    "extractor-shim": "a login task or service starts it",
+    "installer": "the installers run its steps",
+    "move-target": "`move` runs it on the other computer",
+    "private-path-check": "the client asks a new release before it switches to it",
+    "token-address-check": "the client asks a new release before it switches to it",
+    "tunnel": "retired; it only answers what to use instead",
+}
+
+
 def _client_commands() -> set[str]:
-    listed = re.findall(r"^  ([a-z][a-z-]+)(?:  |$)", (CLIENT / "cli_help.txt").read_text(encoding="utf-8"),
-                        flags=re.M)
-    assert len(listed) > 20, "the client's help lists its commands differently now"
-    # Commands that only a program runs are not in the help.
-    dispatch = "".join((CLIENT / name).read_text(encoding="utf-8") 
-                       for name in ("main.rs", "cli.rs", "extractor_shim/mod.rs"))
-    return set(listed) | set(re.findall(r'"([a-z][a-z-]+)"', dispatch))
+    text = (CLIENT / "cli_help.txt").read_text(encoding="utf-8")
+    # A command stands at the modes' own depth, its description deeper.
+    modes = text.split("\nmodes:\n", 1)[1].split("\n\n", 1)[0]
+    listed = set(re.findall(r"^  ([a-z][a-z-]+) ", modes, flags=re.M))
+    assert {"doctor", "update", "conductor-watch", "maintainer"} <= listed, listed
+    assert not listed & set(INTERNAL_COMMANDS), "a command in the help is not internal"
+    return listed | set(INTERNAL_COMMANDS)
 
 
 def client_faults(texts: dict[str, str]) -> list[str]:
@@ -177,19 +199,6 @@ def test_a_named_file_is_in_the_repository():
     assert file_faults(_texts()) == []
 
 
-def test_a_restore_that_is_offered_as_the_way_back_restores():
-    """`restore` without its apply option only rehearses, so a text that
-    offers it as the way back must name that option."""
-    for script, option in (("backup.sh", "--apply"), ("backup.ps1", "-Apply")):
-        source = (ROOT / "ops" / script).read_text(encoding="utf-8-sig")
-        hint = source.split("To restore the last good backup instead:", 1)[1][:200]
-        assert option in hint, script
-    for script, option in (("restore.sh", "--apply"), ("restore.ps1", "-Apply")):
-        source = (ROOT / "ops" / script).read_text(encoding="utf-8-sig")
-        passed = next(line for line in source.splitlines() if "Rehearsal PASSED" in line)
-        assert f"run the same command with {option}" in passed, script
-
-
 def test_the_checks_see_each_kind_of_fault():
     """The faults of #2750, and beside each the text that is right."""
     assert script_faults({"x": "re-run ops/install.* --client <client>"})
@@ -201,7 +210,15 @@ def test_the_checks_see_each_kind_of_fault():
     assert script_faults({"x": "`ops/install.ps1|.sh\n# -Extractor claude-only`"})
     assert script_faults({"x": "ops/installer.sh"})
     assert not script_faults({"x": r"ops/install.sh --client codex (Windows: ops\install.ps1 -Client codex)"})
+    # An option beside a script, across the backtick that closes its name.
+    assert script_faults({"x": "run `ops/backup.sh` with `--no-such-option`"})
+    assert not script_faults({"x": "run `ops/backup.sh` with `--keep-days 3`"})
+    # An option that the script only gives to another program.
+    assert script_faults({"x": "ops/restore.sh --volumes-from x"})
     assert client_faults({"x": "run `pseudolife-mcp bakcup`"})
+    # Words of the help that are no command.
+    for word in ("sanitize", "are", "file", "help-options"):
+        assert client_faults({"x": f"run `pseudolife-mcp {word}`"}), word
     assert client_faults({"x": "run `pseudolife-mcp backup --no-such-option`",
                           "rust/shim/a.rs": '"--out"'})
     assert not client_faults({"x": "run `pseudolife-mcp backup --out <folder>`",

@@ -917,7 +917,7 @@ async fn admit(
         .ok_or_else(|| query_refusal("read import target metadata"))?;
     if others != "0" && !force {
         return Err(Stop::Refuse(format!(
-            "{others} other connection(s) hold this database — a running daemon? Stop it first (`docker stop pseudolife-mcp-daemon`), import again, then start it (`docker start pseudolife-mcp-daemon`). Pass --force only if you know the connections are inert."
+            "{others} other connection(s) hold this database — a running daemon? Stop what holds them, then retry. If this is the bank of this machine's Docker daemon: `docker stop pseudolife-mcp-daemon`, import again, then `docker start pseudolife-mcp-daemon`, also when the import fails. Pass --force only if you know the connections are inert."
         )));
     }
     // psycopg uses the server encoding; the native client decodes UTF-8.
