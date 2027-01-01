@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "53620d016628fb1a",
+  "fingerprint": "d92591884698935f",
+  "reason": "The scope map names the extractor's model move, extractor_model.rs, with the harness rows of update, like restore_cli. No suite, shard or step changed, so a full run does the same work as before."
+}
