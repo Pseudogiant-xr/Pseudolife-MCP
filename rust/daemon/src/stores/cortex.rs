@@ -182,6 +182,26 @@ impl CortexRecord {
         crate::session_handoff::is_handoff_key(&self.key)
     }
 
+    /// The spelling a list entry had before somebody gave it this one. An
+    /// entry the old-names migration made of a single value can keep that
+    /// value's own link, to other words.
+    pub fn respelled_from(&self) -> Option<&str> {
+        self.other_spelling(&self.supersedes_value)
+    }
+
+    /// The spelling somebody gave this list entry next, on the row that
+    /// keeps the old one (`respell_member`).
+    pub fn respelled_to(&self) -> Option<&str> {
+        self.other_spelling(&self.superseded_by_value)
+    }
+
+    fn other_spelling<'a>(&self, link: &'a Option<String>) -> Option<&'a str> {
+        use super::cortex_write::norm_value;
+        let other = link.as_deref()?;
+        let same = other != self.value && norm_value(other) == norm_value(&self.value);
+        (self.kind == "member" && same).then_some(other)
+    }
+
     /// `CortexRecord.origin`: the strongest tier in `support`, or "".
     pub fn origin(&self) -> &'static str {
         SUPPORT_PRECEDENCE

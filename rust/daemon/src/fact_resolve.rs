@@ -34,6 +34,10 @@ pub(crate) struct ResolveArgs {
     pub support: String,
     pub dream: bool,
     pub expect_value: Option<String>,
+    /// `asserted_at` of the parked record the caller looked at. Another one
+    /// in its place, also of the same value in other capitals, is not
+    /// accepted.
+    pub expect_parked_at: Option<f64>,
     pub journal: Option<Journal>,
     /// Whose accept this is (#2377): `Hand` only from the MCP, REST and
     /// Console bindings, the claim's entry for the quarantine's promotion,
@@ -52,6 +56,7 @@ impl ResolveArgs {
             support: RESOLVE_SUPPORT.into(),
             dream: false,
             expect_value: None,
+            expect_parked_at: None,
             journal: None,
             source: Default::default(),
         }
@@ -168,6 +173,11 @@ pub(crate) async fn cortex_resolve(
     let mut journal = a.journal.clone();
     if let Some(j) = &mut journal {
         j.capture(&copy.store)?;
+    }
+    let parked = copy.store.contenders_for(&a.entity, &a.attribute);
+    let another = |at: f64| parked.first().is_some_and(|c| c.asserted_at != at);
+    if a.accept && a.expect_parked_at.is_some_and(another) {
+        return Ok(a.unresolved("contender_changed"));
     }
     let res = copy.store.resolve(
         &a.entity,

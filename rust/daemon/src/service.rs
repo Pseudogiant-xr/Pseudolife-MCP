@@ -211,6 +211,15 @@ pub struct Service {
             tokio::sync::oneshot::Receiver<()>,
         )>,
     >,
+    /// Test seam: a dream that is about to promote a parked value signals
+    /// the first channel, then waits for the second before it does (taken).
+    #[cfg(test)]
+    pub(crate) promote_gate: std::sync::Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
     /// Test seam: the next commit-unknown re-read fails after its read.
     #[cfg(test)]
     pub(crate) reread_fails: std::sync::atomic::AtomicBool,
@@ -285,6 +294,8 @@ impl Service {
             preread_gate: std::sync::Mutex::new(None),
             #[cfg(test)]
             reread_gate: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            promote_gate: std::sync::Mutex::new(None),
             #[cfg(test)]
             reread_fails: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
@@ -597,6 +608,26 @@ impl Service {
     #[cfg(test)]
     pub(crate) async fn use_embedder(&self, embedder: Arc<Embedder>) {
         self.inner.lock().await.embedder = Some(embedder);
+    }
+
+    /// Test seam: end this service's session, and with it the writer lease,
+    /// so that a test can open the same bank again.
+    #[cfg(test)]
+    pub(crate) async fn release_bank(&self) {
+        let storage = {
+            let mut inner = self.inner.lock().await;
+            inner.ready = None;
+            inner.storage.take().expect("an open session")
+        };
+        self.update(|s| {
+            s.storage = None;
+            s.ready = None;
+            s.startup = None;
+        });
+        let Ok(storage) = Arc::try_unwrap(storage) else {
+            panic!("something still holds the session");
+        };
+        storage.close().await;
     }
 
     pub async fn ensure_init(self: &Arc<Self>) -> Result<Arc<Ready>, String> {

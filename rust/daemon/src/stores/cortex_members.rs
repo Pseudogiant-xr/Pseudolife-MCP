@@ -86,6 +86,9 @@ pub struct MemberWrite<'a> {
     pub source: super::sources::Source,
     /// A dream member op.
     pub dream: bool,
+    /// `memory_set_add`'s own add, as for [`FactWrite::deliberate`]: the same
+    /// member in other capitals takes the new spelling.
+    pub deliberate: bool,
     /// Confirm an existing current member or write nothing: the dream's
     /// literal-gate exemption (#2352 A3) holds only while the member it
     /// matched is still current, and this is checked under the write lock.
@@ -125,6 +128,7 @@ impl MemberWrite<'_> {
             stance: None,
             force_contend: false,
             dream: self.dream,
+            deliberate: self.deliberate,
         }
     }
 }
@@ -133,12 +137,14 @@ impl MemberWrite<'_> {
 /// None for a record Python never stores (invalid, capped, not found), and
 /// for `member_added` the values of the current members whose words contain
 /// or are contained in the new one's (`contained_members`), which the
-/// answer reports and nothing in the store reads.
+/// answer reports and nothing in the store reads. `replaced` is the old
+/// spelling of a `member_respelled`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberOutcome {
     pub action: &'static str,
     pub record: Option<usize>,
     pub contained: Vec<String>,
+    pub replaced: Option<String>,
 }
 
 fn outcome(action: &'static str, record: Option<usize>) -> MemberOutcome {
@@ -146,6 +152,7 @@ fn outcome(action: &'static str, record: Option<usize>) -> MemberOutcome {
         action,
         record,
         contained: Vec::new(),
+        replaced: None,
     }
 }
 
@@ -343,6 +350,53 @@ impl CortexStore {
         outcome("member_confirmed", Some(i))
     }
 
+    /// The member at `i` takes the spelling of a deliberate add. It stays the
+    /// same member: since when it holds, who backed it and the number of
+    /// members do not change. A `retired` row keeps the old spelling for the
+    /// history: an undo looks for what a dream replaced among `superseded` and
+    /// `removed` rows only. A value parked in any spelling of the member is
+    /// settled.
+    fn respell_member(&mut self, key: &SlotKey, i: usize, w: &MemberWrite<'_>) -> MemberOutcome {
+        let mut past = self.records[i].clone();
+        past.id = 0;
+        past.status = "retired".into();
+        past.superseded_at = Some(w.now);
+        past.superseded_by_value = Some(w.member.to_string());
+        past.raw.remove("superseded_by_value");
+        self.records.push(past);
+        self.confirm_member(key, i, w);
+        let anchor = LogAnchor::of(&self.records[i]);
+        let m = &mut self.records[i];
+        let old = std::mem::replace(&mut m.value, w.member.to_string());
+        m.raw.remove("value");
+        m.raw.remove("supersedes_value");
+        m.supersedes_value = Some(old.clone());
+        m.embedding = Some(w.embedding.clone());
+        m.refresh_derived();
+        m.tx_time = Some(w.now);
+        m.hlc_phys = Some(w.hlc.0);
+        m.hlc_logical = Some(w.hlc.1 as i32);
+        m.writer_id = w.writer_id.clone();
+        m.session_id = w.session_id.clone();
+        self.log_row(
+            &anchor,
+            &LogRow {
+                new_value: json!(w.member),
+                new_conf: w.confidence,
+                t: w.now,
+                decision: "member_respelled",
+                reason: "deliberate_spelling",
+                writer_id: w.writer_id.as_deref(),
+                session_id: w.session_id.as_deref(),
+            },
+        );
+        self.settle_matching_contender(key, i, &w.as_fact(None));
+        MemberOutcome {
+            replaced: Some(old),
+            ..outcome("member_respelled", Some(i))
+        }
+    }
+
     /// `add_member` (`cortex.py:754-1032`).
     pub fn add_member(&mut self, w: &MemberWrite<'_>) -> MemberOutcome {
         let key = slot_key(w.entity, w.attribute);
@@ -371,7 +425,7 @@ impl CortexStore {
             if is_aggregate_value(&self.records[idx].value) {
                 // A number-led total is protected, never converted.
                 self.dirty_slots.insert(key.clone());
-                if nv == norm_value(&self.records[idx].value) {
+                if self.says(&w.as_fact(None), idx) {
                     return self.confirm_scalar_by_member(idx, w);
                 }
                 let slot_embedding = self.records[idx].slot_embedding.clone();
@@ -392,7 +446,7 @@ impl CortexStore {
                 // The one-way conversion never runs against a value this
                 // add may not change; it parks (or confirms an equal value).
                 self.dirty_slots.insert(key.clone());
-                if nv == norm_value(&self.records[idx].value) {
+                if self.says(&w.as_fact(None), idx) {
                     return self.confirm_scalar_by_member(idx, w);
                 }
                 let reason = if assistant_blocked {
@@ -411,7 +465,8 @@ impl CortexStore {
             }
         }
         // Dedup against the current members: only the same normalised value
-        // confirms. Python also confirmed on a claim-embedding cosine of 0.9
+        // confirms, and a deliberate add in other capitals respells it.
+        // Python also confirmed on a claim-embedding cosine of 0.9
         // (`MEMBER_DEDUP_COSINE`, `cortex.py:157`), but under the default
         // embedder members that state different facts and differ in one word
         // score 0.92-0.99 once the entity and attribute are prefixed ("every
@@ -422,7 +477,11 @@ impl CortexStore {
         let members = self.members.get(&key).cloned().unwrap_or_default();
         for &i in &members {
             if norm_value(&self.records[i].value) == nv {
-                return self.confirm_member(&key, i, w);
+                return if self.says(&w.as_fact(None), i) {
+                    self.confirm_member(&key, i, w)
+                } else {
+                    self.respell_member(&key, i, w)
+                };
             }
         }
         if sup == Some("assistant")
@@ -608,6 +667,7 @@ mod tests {
             provenance: Vec::new(),
             source: Default::default(),
             dream: false,
+            deliberate: false,
             confirm_only: false,
         }
     }
@@ -1316,6 +1376,107 @@ mod tests {
         ));
         assert_eq!(r.action, "member_confirmed");
         assert_eq!(s.members("Alex", "routines").len(), 1);
+    }
+
+    /// A deliberate add in other capitals respells the member in place: same
+    /// row, tiers and first date, with the new text, vector and stamps. It
+    /// works at a full list.
+    #[test]
+    fn a_deliberate_add_respells_the_member_in_place() {
+        let named = |m: &'static str, t: f64| MemberWrite {
+            deliberate: true,
+            ..add("docs", "files", m, vec![0.0, 1.0], t)
+        };
+        let mut s = store(vec![]);
+        let names: Vec<String> = (0..MAX_CURRENT_MEMBERS).map(|i| format!("f{i}")).collect();
+        let mut first = add("docs", "files", "docs/manual.md", vec![1.0, 0.0], 1.0);
+        first.support = Some("user".into());
+        s.add_member(&first);
+        for n in &names[1..] {
+            s.add_member(&add("docs", "files", n, vec![1.0, 0.0], 1.0));
+        }
+        let parked = MemberWrite {
+            support: Some("assistant".into()),
+            ..add("docs", "files", "other", vec![1.0, 0.0], 2.0)
+        };
+        assert_eq!(s.add_member(&parked).action, "contested");
+
+        let r = s.add_member(&named("docs/MANUAL.md", 5.0));
+        assert_eq!((r.action, r.record), ("member_respelled", Some(0)));
+        assert_eq!(r.replaced.as_deref(), Some("docs/manual.md"));
+        let m = &s.records[0];
+        assert_eq!(m.value, "docs/MANUAL.md");
+        assert_eq!(m.supersedes_value.as_deref(), Some("docs/manual.md"));
+        assert_eq!(m.embedding.as_deref(), Some(&[0.0, 1.0][..]));
+        assert_eq!((m.asserted_at, m.tx_time), (1.0, Some(5.0)));
+        assert_eq!(
+            (m.hlc_phys, m.support.as_slice()),
+            (Some(5000), &["user".to_string()][..])
+        );
+        assert_eq!(s.members("docs", "files").len(), MAX_CURRENT_MEMBERS);
+        // The old spelling is a row of its own, with what was true of it.
+        let past = s.records.last().unwrap();
+        assert_eq!((past.value.as_str(), past.id), ("docs/manual.md", 0));
+        assert_eq!(
+            (past.status.as_str(), past.superseded_at),
+            ("retired", Some(5.0))
+        );
+        assert_eq!(past.superseded_by_value.as_deref(), Some("docs/MANUAL.md"));
+        assert_eq!((past.last_confirmed, past.tx_time), (1.0, Some(1.0)));
+        let row = s.supersession_log.last().unwrap();
+        assert_eq!(
+            (&row["decision"], &row["old_value"], &row["new_value"]),
+            (
+                &json!("member_respelled"),
+                &json!("docs/manual.md"),
+                &json!("docs/MANUAL.md")
+            )
+        );
+        // The unrelated parked value stays; a dream's old spelling changes nothing.
+        assert!(
+            s.records
+                .iter()
+                .any(|r| r.status == "contested" && r.value == "other")
+        );
+        let mut dream = add("docs", "files", "docs/manual.md", vec![1.0, 0.0], 6.0);
+        dream.dream = true;
+        assert_eq!(s.add_member(&dream).action, "member_confirmed");
+        assert_eq!(s.records[0].value, "docs/MANUAL.md");
+    }
+
+    /// A spelling parked beside the list is no open question once somebody
+    /// chose one; another parked value stays.
+    #[test]
+    fn a_respelled_member_settles_only_its_own_parked_spelling() {
+        for (parked, want) in [("Docs/Manual.md", "superseded"), ("other", "contested")] {
+            let mut member = rec("docs", "files", "docs/manual.md");
+            member.kind = "member".into();
+            let mut waiting = rec("docs", "files", parked);
+            waiting.status = "contested".into();
+            let mut s = store(vec![member, waiting]);
+            let w = MemberWrite {
+                deliberate: true,
+                ..add("docs", "files", "docs/MANUAL.md", vec![0.0, 1.0], 5.0)
+            };
+            assert_eq!(s.add_member(&w).action, "member_respelled");
+            assert_eq!(s.records[1].status, want, "{parked}");
+        }
+    }
+
+    /// A total and a stronger writer's value are not turned into a list, so
+    /// another spelling of them parks like any other value.
+    #[test]
+    fn a_deliberate_add_in_other_capitals_parks_where_no_list_may_begin() {
+        let cur = rec("docs", "pages", "32 Pages");
+        let mut s = store(vec![cur]);
+        for (member, want) in [("32 Pages", "confirmed"), ("32 pages", "contested")] {
+            let w = MemberWrite {
+                deliberate: true,
+                ..add("docs", "pages", member, vec![1.0, 0.0], 5.0)
+            };
+            assert_eq!(s.add_member(&w).action, want, "{member}");
+        }
+        assert_eq!(s.lookup("docs", "pages").unwrap().value, "32 Pages");
     }
 
     /// A confirm-only add (the dream's literal-gate exemption, #2352 A3)

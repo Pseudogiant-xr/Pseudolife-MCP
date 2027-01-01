@@ -500,6 +500,7 @@ async fn db_autosave_saves_dirty_canonical_slots() {
         stance: None,
         force_contend: false,
         dream: false,
+        deliberate: false,
     };
     // A current value, saved as `memory_fact_set` saves it.
     ready
@@ -854,6 +855,7 @@ async fn db_compaction_stops_after_a_save_loses_its_commit() {
                 stance: None,
                 force_contend: false,
                 dream: false,
+                deliberate: false,
             })
         })
         .unwrap();

@@ -252,6 +252,7 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
             a.authority = authority;
             a.distortion_tolerance = distortion;
             a.source = crate::stores::sources::Source::Hand;
+            a.deliberate = true;
             fact = Some(a);
         }
         "/api/reinforce" => id = integer(&b["entry_id"])?,

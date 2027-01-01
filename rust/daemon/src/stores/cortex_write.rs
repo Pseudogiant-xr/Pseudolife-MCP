@@ -120,6 +120,12 @@ pub fn norm_value(s: &str) -> String {
     py_casefold(s.trim_matches(py_isspace))
 }
 
+/// The same text apart from outer spaces, which is what a deliberate write
+/// must repeat to confirm a value ([`FactWrite::deliberate`]).
+pub(super) fn same_text(a: &str, b: &str) -> bool {
+    a.trim_matches(py_isspace) == b.trim_matches(py_isspace)
+}
+
 /// `_norm_freshness` (`cortex.py:62`): a known class, else `evergreen`.
 pub fn norm_freshness(c: &str) -> String {
     let c = py_casefold(c.trim_matches(py_isspace));
@@ -383,6 +389,12 @@ pub struct FactWrite<'a> {
     pub force_contend: bool,
     /// A dream claim write.
     pub dream: bool,
+    /// Somebody named the slot and the value in the call: only the bindings
+    /// of `memory_fact_set`, `memory_set_add` and `POST /api/facts/set` set
+    /// it. Such a write confirms a value only with the same text
+    /// ([`same_text`]); any other spelling or shorter wording is a new value.
+    /// Everything the daemon reads out of a note by itself leaves it false.
+    pub deliberate: bool,
 }
 
 /// The record a `_log` row is written against: its slot, its value
@@ -446,6 +458,17 @@ impl CortexStore {
             .iter()
             .copied()
             .find(|&i| self.records[i].status == "contested")
+    }
+
+    /// Whether the write says the value the record at `i` holds: the same
+    /// text for a deliberate write, any capitals for every other.
+    pub(super) fn says(&self, w: &FactWrite<'_>, i: usize) -> bool {
+        let value = &self.records[i].value;
+        if w.deliberate {
+            same_text(value, w.value)
+        } else {
+            norm_value(value) == norm_value(w.value)
+        }
     }
 
     fn reinforce(&self, c: f64) -> f64 {
@@ -731,7 +754,7 @@ impl CortexStore {
             None => slot_key(w.entity, w.attribute),
         };
         if let Some(e) = self.active_contender(&key)
-            && norm_value(&self.records[e].value) == norm_value(w.value)
+            && self.says(w, e)
         {
             let conf = self.confirmed_confidence(self.records[e].confidence, w.confidence);
             let ex = &mut self.records[e];
@@ -845,10 +868,10 @@ impl CortexStore {
         if handoff_rewrite {
             return Ok(self.supersede(idx, key, w));
         }
-        if norm_value(&self.records[idx].value) == norm_value(w.value) {
+        if self.says(w, idx) {
             return Ok(self.confirm(idx, w, w.support));
         }
-        if is_compression_echo(w.value, &self.records[idx].value) {
+        if !w.deliberate && is_compression_echo(w.value, &self.records[idx].value) {
             self.log(
                 idx,
                 w.value,
@@ -1118,6 +1141,7 @@ mod tests {
             stance: None,
             force_contend: false,
             dream: false,
+            deliberate: false,
         }
     }
 
@@ -1285,6 +1309,83 @@ mod tests {
         d.dream = true;
         fresh.write_fact(&d).unwrap();
         assert!(fresh.lookup(H, "handoff").is_none());
+    }
+
+    /// Signs, units, decimals and versions that differ only in what a word
+    /// comparison drops, and texts that say it shorter (#2637).
+    #[test]
+    fn a_deliberate_write_keeps_its_exact_text() {
+        for (cur, new) in [
+            ("-5 degrees", "5 degrees"),
+            ("2-5 percent", "2.5 percent"),
+            ("1 to 5 hours", "1.5 hours"),
+            ("versions 1.2 and 3.4", "1.2.3.4"),
+            ("5 °F", "5 °C"),
+            ("€5", "$5"),
+            ("10 gbps", "10 mbps"),
+            ("Miter angle is 45° for this cut", "Miter angle is 45°"),
+            (
+                "Battery charge is 5%. Reading verified.",
+                "Battery charge is 5%",
+            ),
+            ("Lunch costs 5€ for this meal", "Lunch costs 5€."),
+            ("Lunch costs €5 for this meal", "Lunch costs € 5"),
+        ] {
+            let mut s = store(vec![]);
+            for (value, now) in [(cur, 1.0), (new, 2.0)] {
+                let w = FactWrite {
+                    deliberate: true,
+                    ..write("d", "a", value, "agent", 0.8, now)
+                };
+                s.write_fact(&w).unwrap();
+            }
+            assert_eq!(s.lookup("d", "a").unwrap().value, new);
+        }
+    }
+
+    /// Only the named caller's write counts by its exact text. The dream and
+    /// a promoted note say the same thing in other words and change nothing,
+    /// also after somebody respelled or shortened the value.
+    #[test]
+    fn only_a_deliberate_write_replaces_a_near_repeat() {
+        for (cur, near) in [
+            ("docs/manual.md", "docs/MANUAL.md"),
+            ("Dana and Robin may deploy", "Dana may deploy"),
+        ] {
+            for (deliberate, dream) in [(true, false), (false, false), (false, true)] {
+                let mut s = store(vec![]);
+                s.write_fact(&write("d", "a", cur, "agent", 0.8, 1.0))
+                    .unwrap();
+                let w = FactWrite {
+                    deliberate,
+                    dream,
+                    ..write("d", "a", near, "agent", 0.8, 2.0)
+                };
+                let got = s.write_fact(&w).unwrap();
+                let want = if deliberate {
+                    ("superseded", near)
+                } else {
+                    ("confirmed", cur)
+                };
+                let value = s.records[got.record].value.as_str();
+                assert_eq!((got.action, value), want, "{near} {deliberate} {dream}");
+            }
+        }
+        // The dream reads the old spelling again.
+        let mut s = store(vec![]);
+        let deliberate = |v, t| FactWrite {
+            deliberate: true,
+            ..write("d", "a", v, "agent", 0.8, t)
+        };
+        s.write_fact(&deliberate("docs/manual.md", 1.0)).unwrap();
+        s.write_fact(&deliberate("docs/MANUAL.md", 2.0)).unwrap();
+        let w = FactWrite {
+            dream: true,
+            ..write("d", "a", "docs/manual.md", "agent", 0.8, 3.0)
+        };
+        let got = s.write_fact(&w).unwrap();
+        assert_eq!(got.action, "confirmed");
+        assert_eq!(s.records[got.record].value, "docs/MANUAL.md");
     }
 
     #[test]
@@ -2111,6 +2212,7 @@ mod tests {
                     provenance: strings(&x["provenance"]),
                     source: Default::default(),
                     dream,
+                    deliberate: false,
                     confirm_only: false,
                 };
                 let got = s.add_member(&mw);
@@ -2147,6 +2249,7 @@ mod tests {
                     stance: x["stance"].as_str().map(str::to_string),
                     force_contend: x["force_contend"].as_bool().unwrap_or(false),
                     dream,
+                    deliberate: false,
                 };
                 let got = s.write_fact(&fw).unwrap();
                 (got.action, Some(got.record), None)

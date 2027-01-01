@@ -306,6 +306,7 @@ async fn db_a_full_list_refuses_an_item_that_cannot_be_logged() {
                 provenance: Vec::new(),
                 source: Source::Hand,
                 dream: false,
+                deliberate: false,
                 confirm_only: false,
             });
         }
