@@ -340,10 +340,6 @@ fn console_reads_take_their_parameters_through_the_route() {
 }
 
 async fn console_reads() {
-    // An extractor address nothing listens on.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let nowhere = format!("http://{}/v1", closed.local_addr().unwrap());
-    drop(closed);
     let (svc, ready) = bank(|c| {
         c.memory.recall.default_hops = 2;
         c.memory.recall.default_top_k = 1;
@@ -352,8 +348,9 @@ async fn console_reads() {
         c.memory.recall.time_budget_seconds = 0.0;
         // Every note is a search hit, so the width alone sets the count.
         c.memory.search.min_score = 0.0;
-        // No pass runs here; only doctor's question below dials it.
-        c.dream.extractor_base_url = Some(nowhere);
+        // No pass runs here; only doctor's question below dials it. Nothing
+        // listens on port 1, and the system hands it to no other test.
+        c.dream.extractor_base_url = Some("http://127.0.0.1:1/v1".into());
         c.dream.extractor_model = Some("extractor".into());
         c.dream.extractor_mode = "primary".into();
     })

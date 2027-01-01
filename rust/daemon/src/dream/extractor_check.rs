@@ -173,11 +173,13 @@ mod tests {
         url
     }
 
-    /// An address nothing listens on.
+    /// An address nothing listens on, with a port that the system hands to no
+    /// other test.
     fn closed() -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}/v1", listener.local_addr().unwrap())
+        "http://127.0.0.1:1/v1".into()
     }
+    /// A second one.
+    const CLOSED_TOO: &str = "http://127.0.0.1:9/v1";
 
     async fn ask(cfg: &DreamConfig, dreaming: bool, vars: &[(&str, &str)]) -> (String, String) {
         let vars: HashMap<String, String> = vars
@@ -274,7 +276,7 @@ mod tests {
         let (state, line) = ask(&cfg, false, &with_fallback(&down, &up)).await;
         assert_eq!(state, FALLBACK, "{line}");
         assert!(line.contains("the fallback is serving"), "{line}");
-        let (state, line) = ask(&cfg, false, &with_fallback(&down, &closed())).await;
+        let (state, line) = ask(&cfg, false, &with_fallback(&down, CLOSED_TOO)).await;
         assert_eq!(state, UNREACHABLE, "{line}");
         assert!(line.contains("the fallback extractor"), "{line}");
         // Mode `primary` never uses the fallback.
