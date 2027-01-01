@@ -803,4 +803,6 @@ fn remove_task(machine: &Machine, name: &str, planned: &Task) -> Result<(), Stri
 
 #[cfg(test)]
 #[path = "background_tests.rs"]
-pub(super) mod tests;
+mod tests;
+#[cfg(test)]
+pub(super) use tests::machine as test_machine;
