@@ -1164,7 +1164,11 @@ impl Update {
     /// The model of an extractor image that an older install built moves to
     /// its Docker volume (`extractor_model`). It never fails the update.
     pub(super) fn extractor_model(&mut self) {
-        if self.o.clients_only || !super::extractor_model::old_image(self) {
+        let data = data_dir();
+        if self.o.clients_only
+            || !(super::extractor_model::cut_short(&data)
+                || super::extractor_model::old_image(self))
+        {
             return;
         }
         // A run that found the daemon current has not looked at its project.
@@ -1175,7 +1179,7 @@ impl Update {
         let step = super::extractor_model::Move {
             compose: &compose,
             env: &env,
-            data: &data_dir(),
+            data: &data,
             installer: false,
         };
         let _ = step.run(self);

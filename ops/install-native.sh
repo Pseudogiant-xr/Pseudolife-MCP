@@ -2662,13 +2662,15 @@ if [ -z "$CLIENT_ONLY" ]; then
     if ! extractor_disables_sidecar; then
         # The local extractor's model comes into its Docker volume here: copied
         # out of the image that an older release built, or downloaded. Exit 10
-        # says that the extractor stays on that image; a refusal names its fix.
+        # says that the extractor stays on that image, 12 that it stays on one
+        # of your own; a refusal names its fix.
         NATIVE_HOST_CHANGING=1
         extractor_model=0
         native_helper extractor-model --repo "$repo" --env-file "$env_file" --override "$override_file" ${engine_state_args[@]+"${engine_state_args[@]}"} || extractor_model=$?
         case "$extractor_model" in
             0) ;;
             10) engine_state_args+=(--overlay "$repo/ops/docker-compose.keep-extractor.yml") ;;
+            12) engine_state_args+=(--overlay "$repo/ops/docker-compose.keep-extractor-build.yml") ;;
             *) exit 1 ;;
         esac
     fi

@@ -471,12 +471,15 @@ the model inside: `pseudolife-mcp update` and the installer move the model into
 the volume. They copy it out of the old image instead of downloading it again,
 start the sidecar on the new image, ask it for one real extraction, and only
 then remove the old image and the copies of the model in Docker's build cache.
-The old sidecar works on until the new one starts. Nothing moves, and the run
-says why, when the disk has no room for a second copy (7.3 GB free), when the
-new sidecar does not answer (the old one is started again), or when the image
-holds a model of your own. A `build:` for `pseudolife-extractor` in your
-override file keeps working while the image it built is there; for a new
-install use the two lines above instead.
+The old sidecar works on until the new one starts. An image from a release up
+to 0.12.0 holds an earlier model; there the current one is downloaded. Nothing
+moves, and the run says why, when the disk has no room for a second copy
+(7.3 GB free), when the new sidecar does not answer (the old one is started
+again), or when the image holds any other model, such as one of your own. Where
+the build cache has two copies that look alike, one may be yours, so the run
+prints the commands that remove them and removes neither. A `build:` for
+`pseudolife-extractor` in your override file keeps working while the image it
+built is there; for a new install use the two lines above instead.
 
 ## Extractor modes and dreamer models
 

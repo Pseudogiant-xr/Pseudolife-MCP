@@ -526,13 +526,14 @@ def test_engine_stage_keeps_the_installed_engine_and_refuses_python(tmp_path, sc
 
 
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
-@pytest.mark.parametrize("answer", [0, 10, 1, None],
-                         ids=["model-in-its-volume", "extractor-stays-on-the-old-image", "refused", "no-local-extractor"])
+@pytest.mark.parametrize("answer", [0, 10, 12, 1, None],
+                         ids=["model-in-its-volume", "extractor-stays-on-the-old-image", "on-the-users-image", "refused",
+                              "no-local-extractor"])
 def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script, answer):
     """The local extractor's model is settled first (`installer
     extractor-model`): one that stays on an older release's image is one
     overlay more, after the engine's."""
-    keep = answer == 10
+    keep = {10: "docker-compose.keep-extractor.yml", 12: "docker-compose.keep-extractor-build.yml"}.get(answer)
     if script.endswith(".ps1"):
         stage = _stage(script, "# -- 7. bring the stack up", "# -- 8b. Claude Code plugin")
         ps = _PowerShell(tmp_path)
@@ -555,7 +556,9 @@ def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script, answer)
                          "override_file=missing.yml\nengine_files=(/fixture/engine.yml)\n"
                          "repo=/repo\nset -euo pipefail\n"
                          f"extractor_disables_sidecar() {{ {'true' if answer is None else 'false'}; }}\n"
-                         'installer_state() { printf "state|%s\\n" "$*" >>"$CALL_LOG"; echo \'{"action":"start"}\'; }\n'
+                         # It reads what it is given, or the writer fails on a closed pipe now and then.
+                         'installer_state() { case "$*" in *--expected-stdin*) cat >/dev/null ;; esac;'
+                         ' printf "state|%s\\n" "$*" >>"$CALL_LOG"; echo \'{"action":"start"}\'; }\n'
                          'native_helper() { if [ "$1" = json-field ]; then cat >/dev/null; echo start;'
                          ' else printf "Invoke-NativeHelper|%s\\n" "$*" >>"$CALL_LOG"; fi;'
                          f' if [ "$1" = extractor-model ]; then return {answer or 0}; fi; }}\n'
@@ -576,8 +579,8 @@ def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script, answer)
     planner = [call for call in calls if call.startswith("state|")]
     assert len(planner) == 2 and all(f"--overlay {overlay}" in call for call in planner)
     for call in (up_call, *planner):
-        assert call.count("--overlay ") == 1 + keep, call
-        assert not keep or call.replace("\\", "/").endswith("--overlay /repo/ops/docker-compose.keep-extractor.yml"), call
+        assert call.count("--overlay ") == 1 + bool(keep), call
+        assert not keep or call.replace("\\", "/").endswith(f"--overlay /repo/ops/{keep}"), call
 
 
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])

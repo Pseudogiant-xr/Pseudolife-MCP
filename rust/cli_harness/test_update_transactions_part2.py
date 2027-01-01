@@ -1127,11 +1127,17 @@ def test_every_update_moves_an_old_extractors_model(tmp_path, run):
         state["config"]["services"]["pseudolife-extractor"] = {
             "image": "ghcr.io/ggml-org/llama.cpp:fixture",
             "volumes": [{"type": "volume", "source": "model", "target": "/extractor-model"}]}
+        # An installer run that had to leave the extractor on the old image
+        # started the daemon with this file, which would keep it there.
+        kept = repo / "ops/docker-compose.keep-extractor.yml"
+        kept.write_text("services: {}\n")
+        state["running"]["Config"]["Labels"]["com.docker.compose.project.config_files"] += f",{kept}"
         if "current" in run or "cut" in run:
             state["running_version"] = "0.21.1"
         state_path.write_text(json.dumps(state))
+        under_way = Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "extractor-move"
         if "cut" in run:
-            (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "extractor-move").touch()
+            under_way.write_text("copying")
         args = ["--unattended"] if "unattended" in run else ["--clients-only"] if "clients" in run else ["--daemon-only"]
         result = run_arm(repo, env, binary, [*args, "--tag", "0.21.1", "--json", "--health-retries", "1"])
         report = json.loads(result.stdout)
@@ -1143,6 +1149,9 @@ def test_every_update_moves_an_old_extractors_model(tmp_path, run):
             return
         assert result.returncode == (3 if "cut" in run else 0), (report, result.stderr)
         assert len(copies) == 1, (report, calls)
+        assert not [call for call in calls if str(kept) in call], calls
+        # It said why it stopped, so no later run has to finish it.
+        assert not under_way.exists()
         assert not [call for call in calls if call[0] == "compose" and "up" in call and call[-1] == "pseudolife-extractor"]
         if run in ("attended", "unattended"):
             deployed = [i for i, call in enumerate(calls) if call[0] == "compose" and "up" in call and call[-1] == SERVICE]

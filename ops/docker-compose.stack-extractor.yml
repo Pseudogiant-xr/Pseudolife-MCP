@@ -49,17 +49,21 @@ services:
         has=$$(sha256sum "$$own" | cut -d' ' -f1)
         if [ "$$has" != "$$sha" ]; then echo "$$has"; exit 10; fi
         [ ! -f "$$model" ] || exit 0
+        # What a copy that was cut short left is not needed.
+        rm -f "$$part"
         room_for "$$(bytes "$$own")"
         cp "$$own" "$$part"
       elif [ ! -f "$$model" ]; then
-        if [ "$${1:-}" != fetch ] && [ "$$(cat "$$store/refused" 2>/dev/null)" = "$$url $$sha" ]; then
-          say "$$url does not have the SHA-256 $$sha, so it is not downloaded again. Correct PSEUDOLIFE_EXTRACTOR_MODEL_URL or PSEUDOLIFE_EXTRACTOR_MODEL_SHA256"
+        # The address can hold a key, so it is neither shown nor kept.
+        source=$$(echo "$$url $$sha" | sha256sum)
+        if [ "$${1:-}" != fetch ] && [ "$$(cat "$$store/refused" 2>/dev/null)" = "$$source" ]; then
+          say "the file at PSEUDOLIFE_EXTRACTOR_MODEL_URL does not have the SHA-256 $$sha, so it is not downloaded again. Correct PSEUDOLIFE_EXTRACTOR_MODEL_URL or PSEUDOLIFE_EXTRACTOR_MODEL_SHA256"
           sleep 60
           exit 1
         fi
         size=$$(curl -fsSIL --retry 3 "$$url" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: *//p' | tail -1)
         size=$${size:-0}
-        say "downloading $$(gb "$$size") GB from $$url, once: it stays in a Docker volume"
+        say "downloading $$(gb "$$size") GB, once: it stays in a Docker volume"
         room_for "$$((size - $$(bytes "$$part")))"
         curl -fsSL --retry 5 --retry-delay 5 -C - "$$url" -o "$$part" &
         got=0
@@ -69,7 +73,14 @@ services:
           [ "$$((now - got))" -lt 500000000 ] || { got=$$now; say "$$(gb "$$now") GB of $$(gb "$$size") GB"; }
         done
         # A file that was complete already makes curl fail too.
-        if ! wait $$! && { [ "$$size" = 0 ] || [ "$$(bytes "$$part")" != "$$size" ]; }; then
+        failed=0
+        wait $$! || failed=$$?
+        if [ "$$failed" != 0 ] && { [ "$$size" = 0 ] || [ "$$(bytes "$$part")" != "$$size" ]; }; then
+          if [ "$$failed" = 33 ]; then
+            rm -f "$$part"
+            say "this server cannot go on with a download that stopped, so the next start begins it again"
+            exit 1
+          fi
           say "the download stopped at $$(gb "$$(bytes "$$part")") GB, and goes on from there at the next start"
           exit 1
         fi
@@ -77,8 +88,8 @@ services:
       if [ ! -f "$$model" ]; then
         if ! is_it "$$part"; then
           : >"$$part"
-          echo "$$url $$sha" >"$$store/refused"
-          say "the file from $$url does not have the SHA-256 $$sha and was thrown away"
+          echo "$$source" >"$$store/refused"
+          say "the file at PSEUDOLIFE_EXTRACTOR_MODEL_URL does not have the SHA-256 $$sha and was thrown away"
           exit 1
         fi
         sync "$$part"

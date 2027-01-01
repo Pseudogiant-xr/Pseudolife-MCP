@@ -11,7 +11,8 @@
   remove the old image and the model's copies in Docker's build cache. If the
   new one does not answer, the old one is started again. With less than 7.3 GB
   free, or with a model of your own in the image, everything stays as it is and
-  the run says so.
+  the run says so. An image from 0.12.0 or earlier holds an earlier model, so
+  there the current one is downloaded.
 - Another model is now two lines in `ops/.env`
   (`PSEUDOLIFE_EXTRACTOR_MODEL_URL` and `PSEUDOLIFE_EXTRACTOR_MODEL_SHA256`)
   instead of a `build:` in `docker-compose.override.yml`. Such a `build:` keeps

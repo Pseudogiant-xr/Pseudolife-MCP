@@ -6,6 +6,7 @@ const NEW_IMAGE: &str = "ghcr.io/ggml-org/llama.cpp:server-b12767@sha256:b2";
 
 /// A Docker whose extractor still runs in the image an older release built.
 struct Docker {
+    data: std::path::PathBuf,
     calls: Vec<String>,
     config: Value,
     old: Option<&'static str>,
@@ -28,6 +29,10 @@ const CLAIMS: &str = r#"{"choices":[{"message":{"content":"{\"claims\":[{\"entit
 impl Docker {
     fn new() -> Self {
         Self {
+            data: crate::cli::update::seams::temp_root().join(format!(
+                "pseudolife-extractor-{}",
+                uuid::Uuid::new_v4().simple()
+            )),
             calls: vec![],
             config: json!({
                 "name": "pseudolife-mcp",
@@ -49,6 +54,10 @@ impl Docker {
             back: 0,
         }
     }
+    /// The step that the next run would find if this one ended now.
+    fn noted(&self) -> String {
+        std::fs::read_to_string(self.data.join("extractor-move")).unwrap_or_default()
+    }
     fn act(&mut self, args: &[String]) -> (i32, String) {
         let line = args.join(" ");
         self.calls.push(line.clone());
@@ -62,6 +71,7 @@ impl Docker {
             }
             "compose" if line.ends_with(" copy") => {
                 assert!(keep, "the old image copies its model: {line}");
+                assert!(["copying", "replacing"].contains(&self.noted().as_str()));
                 (self.copy.0, self.copy.1.into())
             }
             "compose" if line.ends_with(" fetch") => {
@@ -73,6 +83,7 @@ impl Docker {
                 done(i32::from(!self.pulls))
             }
             "compose" if line.contains(" up -d --no-deps --no-build ") => {
+                assert_eq!(self.noted(), "replacing");
                 self.running = Some(true);
                 done(if keep { self.back } else { 0 })
             }
@@ -83,7 +94,10 @@ impl Docker {
                 };
                 id.map_or((1, "No such image".into()), ok)
             }
-            "image" if args[1] == "rm" => done(0),
+            "image" if args[1] == "rm" => {
+                assert_eq!(self.noted(), "clearing");
+                done(0)
+            }
             "inspect" => ok(&json!([{"State": {"Running": self.running}}]).to_string()),
             "exec" if line.ends_with("/health") => done(i32::from(!self.ready)),
             "exec" => ok(self.answer),
@@ -103,18 +117,15 @@ struct Ran {
     /// The calls that change something, in order.
     changes: Vec<String>,
     said: String,
-    marked: bool,
+    /// The step noted for the next run; empty without a note.
+    noted: String,
 }
 
-fn run_in(docker: Docker, installer: bool, marked: bool) -> Ran {
-    let data = crate::cli::update::seams::temp_root().join(format!(
-        "pseudolife-extractor-{}",
-        uuid::Uuid::new_v4().simple()
-    ));
+fn run_in(docker: Docker, installer: bool, noted: &str) -> Ran {
+    let data = docker.data.clone();
     std::fs::create_dir(&data).unwrap();
-    let marker = data.join("extractor-move");
-    if marked {
-        std::fs::write(&marker, "").unwrap();
+    if !noted.is_empty() {
+        write_atomic(&data.join("extractor-move"), noted.as_bytes()).unwrap();
     }
     let docker = Arc::new(Mutex::new(docker));
     let mut update = Update::new(Options {
@@ -155,30 +166,32 @@ fn run_in(docker: Docker, installer: bool, marked: bool) -> Ran {
         })
         .map(|call| call.split(" curl").next().unwrap().to_owned())
         .collect();
-    let marked = marker.exists();
+    let noted = docker.lock().unwrap().noted();
     let _ = std::fs::remove_dir_all(&data);
     Ran {
         outcome,
         changes,
         said: update.report.steps.join("\n"),
-        marked,
+        noted,
     }
 }
 
 fn updated(change: impl FnOnce(&mut Docker)) -> Ran {
     let mut docker = Docker::new();
     change(&mut docker);
-    run_in(docker, false, false)
+    run_in(docker, false, "")
 }
 
 fn installed(change: impl FnOnce(&mut Docker)) -> Ran {
     let mut docker = Docker::new();
     change(&mut docker);
-    run_in(docker, true, false)
+    run_in(docker, true, "")
 }
 
-const COPY: &str = "old run --rm --no-deps -T pseudolife-extractor copy";
-const FETCH: &str = "new run --rm --no-deps -T pseudolife-extractor fetch";
+const COPY: &str =
+    "old run --rm --no-deps -T --label com.pseudolife.extractor-move=1 pseudolife-extractor copy";
+const FETCH: &str =
+    "new run --rm --no-deps -T --label com.pseudolife.extractor-move=1 pseudolife-extractor fetch";
 const PULL: &str = "new pull -q pseudolife-extractor";
 const UP: &str = "new up -d --no-deps --no-build pseudolife-extractor";
 const BACK: &str = "old up -d --no-deps --no-build pseudolife-extractor";
@@ -197,8 +210,9 @@ fn the_model_is_copied_and_the_old_image_goes_after_the_new_one_answered() {
     let mut expected = vec![COPY, PULL, UP, ASKED, ASKED];
     expected.extend(GONE);
     assert_eq!(ran.changes, expected);
-    assert!(!ran.marked);
+    assert_eq!(ran.noted, "");
     assert!(!ran.said.contains("WARNING"), "{}", ran.said);
+    assert!(!ran.said.contains("cache keeps"), "{}", ran.said);
     // The wait for the answer can be long, so it is announced.
     assert!(
         ran.said.contains("asking it one test question"),
@@ -228,7 +242,7 @@ fn an_extractor_that_does_not_answer_goes_back_and_loses_nothing() {
             "{}",
             ran.said
         );
-        assert!(!ran.marked);
+        assert_eq!(ran.noted, "");
     }
     let ran = updated(|d| d.ready = false);
     assert_eq!(ran.outcome, Ok(Outcome::Kept));
@@ -250,7 +264,7 @@ fn an_old_extractor_that_does_not_come_back_is_said_and_tried_again() {
         ran.said
     );
     // Its container may be stopped now, and the next run goes on all the same.
-    assert!(ran.marked);
+    assert_eq!(ran.noted, "replacing");
 }
 
 #[test]
@@ -259,7 +273,7 @@ fn a_model_of_the_users_own_stays_where_it_is() {
     for installer in [false, true] {
         let mut docker = Docker::new();
         docker.copy = (10, own);
-        let ran = run_in(docker, installer, false);
+        let ran = run_in(docker, installer, "");
         assert_eq!(ran.outcome, Ok(Outcome::Kept));
         assert_eq!(ran.changes, [COPY]);
         assert!(!ran.said.contains("WARNING"), "{}", ran.said);
@@ -271,6 +285,10 @@ fn another_model_in_the_settings_is_downloaded_before_ours_goes() {
     let ours = "3d5930dd81308fadd4f461437d353abacce9c161d9e1dbb70d14c54c1e575980\n";
     let ran = updated(|d| d.copy = (10, ours));
     assert_eq!(ran.outcome, Ok(Outcome::Moved));
+    assert_eq!(ran.changes[..4], [COPY, FETCH, PULL, UP]);
+    // What releases up to 0.12.0 put into the image is ours too.
+    let earlier = "69ea042d3d5bc9e45b78d3a2705c6ab54ccfeebaf56bf985becf8599df6cc04d\n";
+    let ran = updated(|d| d.copy = (10, earlier));
     assert_eq!(ran.changes[..4], [COPY, FETCH, PULL, UP]);
     let ran = updated(|d| (d.copy, d.fetch) = ((10, ours), 1));
     assert_eq!(ran.outcome, Ok(Outcome::Kept));
@@ -335,12 +353,82 @@ fn a_move_that_was_cut_short_is_finished() {
     let mut docker = Docker::new();
     docker.running = Some(false);
     docker.has_new = true;
-    let ran = run_in(docker, false, true);
+    let ran = run_in(docker, false, "replacing");
     assert_eq!(ran.outcome, Ok(Outcome::Moved));
-    assert!(!ran.marked);
+    assert_eq!(ran.noted, "");
     // Killed before the old image went: the new one runs already.
     let ran = updated(|d| d.has_new = true);
     assert_eq!(ran.changes[ran.changes.len() - 2..], GONE);
+    // Killed between the old image and the build cache.
+    let mut docker = Docker::new();
+    docker.old = None;
+    docker.cache = Some(json!([record("one", BUILD_STEPS[0], "5.34GB")]));
+    let ran = run_in(docker, false, "clearing");
+    assert_eq!(ran.changes, ["builder prune -af --filter id=one"]);
+    assert_eq!(ran.noted, "");
+}
+
+#[test]
+fn a_repair_that_cannot_go_on_stays_noted() {
+    // None of them may be running, so the next run has to look again.
+    let mut docker = Docker::new();
+    (docker.running, docker.pulls) = (Some(false), false);
+    let ran = run_in(docker, false, "replacing");
+    assert_eq!(ran.outcome, Ok(Outcome::Kept));
+    assert_eq!(ran.noted, "replacing");
+    // A copy that could not even start changed nothing.
+    let ran = updated(|d| d.pulls = false);
+    assert_eq!(ran.noted, "");
+    // One that the user has stopped since is theirs to start.
+    let mut docker = Docker::new();
+    docker.running = Some(false);
+    let ran = run_in(docker, false, "copying");
+    assert_eq!((ran.changes.len(), ran.noted.as_str()), (0, ""));
+}
+
+#[test]
+fn nothing_is_replaced_that_the_next_run_could_not_repair() {
+    let docker = Docker::new();
+    let data = docker.data.clone();
+    // A folder where the note belongs: it cannot be written.
+    std::fs::create_dir_all(data.join("extractor-move/in-the-way")).unwrap();
+    let docker = Arc::new(Mutex::new(docker));
+    let mut update = Update::new(Options {
+        as_json: true,
+        ..Options::default()
+    });
+    let answering = docker.clone();
+    update.command_script = Some(Box::new(move |args| answering.lock().unwrap().act(args)));
+    let outcome = Move {
+        compose: &words("-f base.yml"),
+        env: &Environment::new(),
+        data: &data,
+        installer: false,
+    }
+    .run(&mut update);
+    let _ = std::fs::remove_dir_all(&data);
+    assert_eq!(outcome, Ok(Outcome::Kept));
+    let calls = docker.lock().unwrap().calls.join("\n");
+    assert!(
+        !calls.contains(" up -d ") && !calls.contains(" copy"),
+        "{calls}"
+    );
+    let said = update.report.steps.join("\n");
+    assert!(said.contains("cannot write to"), "{said}");
+}
+
+#[test]
+fn an_image_that_the_settings_name_is_never_taken_for_the_new_one() {
+    // The old image itself, or one of the user's own.
+    for image in [OLD_IMAGE, "example.com/mine:1"] {
+        for installer in [false, true] {
+            let mut docker = Docker::new();
+            docker.config["services"][SERVICE]["image"] = json!(image);
+            let ran = run_in(docker, installer, "");
+            assert_eq!(ran.outcome, Ok(Outcome::Current), "{image}");
+            assert_eq!(ran.changes, [""; 0], "{image}");
+        }
+    }
 }
 
 #[test]
@@ -359,14 +447,43 @@ fn a_users_build_stays_on_the_image_they_built() {
     });
     let refusal = ran.outcome.unwrap_err();
     assert!(
-        refusal.contains("PSEUDOLIFE_EXTRACTOR_MODEL_URL=https://example.com/m.gguf"),
+        refusal.contains("as PSEUDOLIFE_EXTRACTOR_MODEL_URL"),
         "{refusal}"
     );
-    assert!(
-        refusal.contains("PSEUDOLIFE_EXTRACTOR_MODEL_SHA256=ab"),
-        "{refusal}"
-    );
+    // The address can hold a key.
+    assert!(!refusal.contains("example.com"), "{refusal}");
     assert_eq!(ran.changes.len(), 0);
+}
+
+#[test]
+fn an_image_that_the_user_builds_under_their_own_name_stays_in_use() {
+    let folder = crate::cli::update::seams::temp_root().join(format!(
+        "pseudolife-recipe-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("Mine"), "FROM scratch\n").unwrap();
+    let build = |recipe: &str, here: bool, old: bool| {
+        let build = json!({"context": &folder, "dockerfile": recipe});
+        installed(|d| {
+            let service = &mut d.config["services"][SERVICE];
+            (service["build"], service["image"]) = (build, json!("mine:1"));
+            d.has_new = here;
+            d.old = d.old.filter(|_| old);
+        })
+    };
+    for old in [false, true] {
+        // The recipe of older releases, which Compose no longer finds.
+        let ran = build("Dockerfile", true, old);
+        assert_eq!(ran.outcome, Ok(Outcome::KeptBuild));
+        assert_eq!(ran.changes.len(), 0);
+        assert!(build("Dockerfile", false, old).outcome.is_err());
+        // A recipe of their own works as ever.
+        for here in [false, true] {
+            assert_eq!(build("Mine", here, old).outcome, Ok(Outcome::Current));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 #[test]
@@ -394,7 +511,8 @@ fn only_our_own_copies_leave_the_build_cache() {
         d.cache = Some(json!([
             record("one", &folded, "5.34GB"),
             record("packed-too", BUILD_STEPS[1], "10.67GB"),
-            record("copied", BUILD_STEPS[2], "5.335GB"),
+            record("oldest", BUILD_STEPS[2], "5.34GB"),
+            record("copied", BUILD_STEPS[3], "5.335GB"),
             // The user's own model, built with our file: the same text.
             record("lighter", BUILD_STEPS[0], "2.44GB"),
             record("theirs", other, "5.34GB"),
@@ -409,11 +527,38 @@ fn only_our_own_copies_leave_the_build_cache() {
     let by_id = |id: &str| format!("builder prune -af --filter id={id}");
     assert_eq!(
         pruned,
-        [&by_id("one"), &by_id("packed-too"), &by_id("copied")]
+        [
+            &by_id("one"),
+            &by_id("packed-too"),
+            &by_id("oldest"),
+            &by_id("copied")
+        ]
     );
     assert!(ran.said.contains("keeps 2.44GB"), "{}", ran.said);
     assert!(ran.said.contains("--filter id=lighter"), "{}", ran.said);
     assert!(!ran.said.contains("theirs"), "{}", ran.said);
+}
+
+#[test]
+fn of_two_copies_that_look_alike_none_is_removed() {
+    // One of them can be a model of the user's own, built with our file.
+    let ran = updated(|d| {
+        d.cache = Some(json!([
+            record("one", BUILD_STEPS[1], "5.34GB"),
+            record("another", BUILD_STEPS[1], "5.33GB"),
+            record("copied", BUILD_STEPS[3], "5.34GB"),
+        ]));
+    });
+    let pruned: Vec<_> = ran
+        .changes
+        .iter()
+        .filter(|c| c.starts_with("builder"))
+        .collect();
+    assert_eq!(pruned, ["builder prune -af --filter id=copied"]);
+    for id in ["one", "another"] {
+        assert!(ran.said.contains(&format!("--filter id={id}")));
+    }
+    assert!(!ran.said.contains("cache are gone"), "{}", ran.said);
 }
 
 #[test]
@@ -467,6 +612,8 @@ fn the_texts_match_the_files_in_ops() {
         .filter(|l| !l.starts_with('#'))
         .collect();
     assert_eq!(overlay, KEEP);
+    let other = read("docker-compose.keep-extractor-build.yml");
+    assert!(other.ends_with("\n  pseudolife-extractor:\n    build: !reset null\n"));
     let base = read("docker-compose.yml");
     assert!(
         base.contains(&format!(":-{}}}", RELEASED[0])) && base.contains(&format!(":{STORE}\n"))

@@ -2513,11 +2513,14 @@ if (-not $ClientOnly) {
     if (-not (Test-ExtractorDisablesSidecar)) {
         # The local extractor's model comes into its Docker volume here: copied
         # out of the image that an older release built, or downloaded. Exit 10
-        # says that the extractor stays on that image; a refusal names its fix.
+        # says that the extractor stays on that image, 12 that it stays on one
+        # of your own; a refusal names its fix.
         $script:nativeHostChanging = $true
         Invoke-NativeHelper extractor-model --repo $repo --env-file $envFile --override $overrideFile @engineStateArgs
         if ($LASTEXITCODE -eq 10) {
             $engineStateArgs += @("--overlay", (Join-Path $repo "ops\docker-compose.keep-extractor.yml"))
+        } elseif ($LASTEXITCODE -eq 12) {
+            $engineStateArgs += @("--overlay", (Join-Path $repo "ops\docker-compose.keep-extractor-build.yml"))
         } elseif ($LASTEXITCODE -ne 0) { throw "The installer stopped at the local extractor; fix the cause above and rerun the installer." }
     }
     $composeSnapshotJson = Invoke-InstallerState plan --snapshot --repo $repo --env-file $envFile --override $overrideFile @engineStateArgs

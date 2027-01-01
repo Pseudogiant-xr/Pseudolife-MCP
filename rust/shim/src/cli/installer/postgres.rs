@@ -144,7 +144,9 @@ pub(super) fn run(args: &[String]) -> u8 {
 /// O [--overlay X]...`, before anything compares or starts the stack
 /// (`extractor_model`): exit 0 to start it as its files say, 10 to add
 /// ops/docker-compose.keep-extractor.yml, because the extractor stays on the
-/// image an older release built, 1 with a refusal on stderr.
+/// image an older release built, 12 to add
+/// ops/docker-compose.keep-extractor-build.yml, because it stays on one that
+/// the user built, 1 with a refusal on stderr.
 pub(super) fn extractor_model(args: &[String]) -> u8 {
     let args = match parse(args, false) {
         Ok(args) => args,
@@ -171,6 +173,7 @@ pub(super) fn extractor_model(args: &[String]) -> u8 {
     };
     match step.run(&mut Update::new(Options::default())) {
         Ok(Outcome::Kept) => 10,
+        Ok(Outcome::KeptBuild) => 12,
         Ok(_) => 0,
         Err(message) => {
             let _ = writeln!(io::stderr().lock(), "{message}");

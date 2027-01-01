@@ -674,6 +674,9 @@ pub(crate) fn engine_overlay(path: &Path) -> bool {
             "docker-compose.rust-ghcr.yml"
                 | "docker-compose.rust-daemon.yml"
                 | "docker-compose.rust-shadow.yml"
+                // The installers' answer on the day they ran; the update asks again.
+                | "docker-compose.keep-extractor.yml"
+                | "docker-compose.keep-extractor-build.yml"
         )
 }
 
