@@ -538,6 +538,11 @@ fn link_folder(to: &Path, link: &Path) {
 /// way it is.
 #[test]
 fn nothing_goes_through_a_link_of_the_users() {
+    let cache = if cfg!(target_os = "macos") {
+        "Library/Caches/pseudolife-mcp"
+    } else {
+        ".cache/pseudolife-mcp"
+    };
     for link in [
         ".codex/plugins/cache/pseudolife-mcp",
         ".codex/plugins/cache",
@@ -548,10 +553,10 @@ fn nothing_goes_through_a_link_of_the_users() {
         ".claude/plugins/marketplaces",
         ".claude/plugins/data",
         ".pseudolife-mcp/downloads",
-        ".cache/pseudolife-mcp",
+        cache,
     ] {
         // On Windows that one is the program's folder (the next test).
-        if cfg!(windows) && link.starts_with(".cache") {
+        if cfg!(windows) && link == cache {
             continue;
         }
         let home = Home::new();
