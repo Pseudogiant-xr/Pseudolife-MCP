@@ -310,7 +310,7 @@ pub enum EntryState {
     Live,
     /// Present but superseded: no longer a live source, never stripped.
     Superseded,
-    /// Deleted by a forget this process ran.
+    /// Deleted by a forget in this process, or a digest retired by a forget.
     Forgotten,
     /// No longer in the bank, not by a forget this process ran: the
     /// capacity limit dropped it (or a forget before a restart, whose

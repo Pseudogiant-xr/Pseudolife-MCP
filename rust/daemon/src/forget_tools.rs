@@ -464,8 +464,9 @@ async fn journal_scrub(
             .await?;
         let rows = c
             .query(
-                "SELECT id, entity, attribute, prev_value, new_value, src_entry_id \
-             FROM dream_run_slots WHERE kind <> 'event'",
+                "SELECT id, entity, attribute, prev_value, new_value, src_entry_id, \
+                        entity_norm, attribute_norm \
+                 FROM dream_run_slots WHERE kind <> 'event'",
                 &[],
             )
             .await?;
@@ -476,19 +477,19 @@ async fn journal_scrub(
         .iter()
         .map(|&i| store.records[i].key.clone())
         .collect();
-    touched.extend(
-        traces
-            .iter()
-            .map(|r| (r.get::<_, String>(0), r.get::<_, String>(1))),
-    );
+    let traced: HashSet<(String, String)> = traces.iter().map(|r| (r.get(0), r.get(1))).collect();
+    touched.extend(traced.iter().cloned());
     let rows: Vec<_> = rows
         .into_iter()
         .map(|row| {
-            // As in undo, use the original names even on banks with older folds.
+            // A trace has no original spelling. An older bank may only
+            // have it under the name stored with this row. Follow both
+            // links but compare support under the name undo uses today.
             let key = slot_key(row.get(1), row.get(2));
-            if row
-                .get::<_, Option<i64>>(5)
-                .is_some_and(|id| forgotten.contains(&id))
+            if traced.contains(&(row.get(6), row.get(7)))
+                || row
+                    .get::<_, Option<i64>>(5)
+                    .is_some_and(|id| forgotten.contains(&id))
             {
                 touched.insert(key.clone());
             }

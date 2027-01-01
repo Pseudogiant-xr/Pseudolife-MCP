@@ -336,34 +336,49 @@ pub(crate) fn state_of(
 }
 
 /// What PostgreSQL holds now of each of `ids`, the caller holding the
-/// write lock (`_ws`, its guard): live or superseded; an entry absent from
+/// write lock (`_ws`, its guard): live, superseded or retired by a forget.
+/// An entry absent from
 /// the map is no longer in the bank ([`state_of`]). No query for no ids.
 pub(crate) async fn entry_states(
     ready: &Ready,
     _ws: &crate::episodes::WriteState,
     ids: Vec<i64>,
 ) -> Result<HashMap<i64, crate::stores::sources::EntryState>, ToolError> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    crate::txn::with_client(ready.storage.client(), |c| async move {
+        read_entry_states(c, &ids).await
+    })
+    .await
+    .map_err(internal)
+}
+
+/// Read on the caller's connection so a dream can check the inputs in
+/// its write transaction. A forget leaves a digest row behind. Its
+/// retirement survives a lost COMMIT answer and an empty in-memory set.
+pub(crate) async fn read_entry_states(
+    c: &tokio_postgres::Client,
+    ids: &[i64],
+) -> Result<HashMap<i64, crate::stores::sources::EntryState>, tokio_postgres::Error> {
     use crate::stores::sources::EntryState;
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows = crate::txn::with_client(ready.storage.client(), |c| {
-        let ids = &ids;
-        async move {
-            c.query(
-                "SELECT id, superseded_at IS NOT NULL FROM entries WHERE id = ANY($1)",
-                &[ids],
-            )
-            .await
-        }
-    })
-    .await
-    .map_err(internal)?;
+    let rows = c.query(
+        "SELECT id, superseded_at IS NOT NULL, \
+                source = 'digest' AND COALESCE(superseded_by_text, '') ~ '^forgotten source entry [0-9]+$' \
+         FROM entries WHERE id = ANY($1) FOR SHARE",
+        &[&ids],
+    ).await?;
     Ok(rows
         .iter()
         .map(|r| {
             let superseded: bool = r.get(1);
-            let state = if superseded {
+            let retired_digest: bool = r.get(2);
+            let state = if superseded && retired_digest {
+                EntryState::Forgotten
+            } else if superseded {
                 EntryState::Superseded
             } else {
                 EntryState::Live

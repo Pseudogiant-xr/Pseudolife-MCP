@@ -433,3 +433,214 @@ async fn a_contender_forgotten_after_undo_is_absent_from_the_reply() {
     );
     assert!(!rolled.to_string().contains("Catan"), "{rolled}");
 }
+
+/// The add's run is gone. Only its trace and the removal row still
+/// carry the spelling used before the bank was upgraded.
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn a_trace_under_an_old_name_reaches_the_removed_member() {
+    let f = open("older-trace", "").await;
+    let (svc, ready) = (&f.svc, &f.ready);
+    let old = "The latency list includes red.";
+    let other = "The other two lists include blue and green.";
+    let removed = "Take red off the latency list.";
+    let a = store_note(svc, ready, &caller(), old).await;
+    let b = store_note(svc, ready, &caller(), other).await;
+    let c = store_note(svc, ready, &caller(), removed).await;
+    dream(svc, ready, old, a, &[add("latency µs", "red")]).await;
+    dream(
+        svc,
+        ready,
+        other,
+        b,
+        &[add("latency μs", "blue"), add("other", "green")],
+    )
+    .await;
+    as_written_before_the_fix(svc, ready).await;
+    let live_note = "The list also includes amber.";
+    let live_id = store_note(svc, ready, &caller(), live_note).await;
+    dream(
+        svc,
+        ready,
+        live_note,
+        live_id,
+        &[add("latency μs", "amber")],
+    )
+    .await;
+    dream(
+        svc,
+        ready,
+        removed,
+        c,
+        &[(claim("user", "latency µs", "red", Some("remove")), 0.9)],
+    )
+    .await;
+    execute(
+        ready,
+        "DELETE FROM dream_runs WHERE id=(SELECT min(id) FROM dream_runs);
+        UPDATE dream_run_slots SET attribute_norm='latency-μs' WHERE attribute='latency µs';
+        UPDATE memory_traces SET attribute_norm='latency-μs' WHERE attribute_norm='latency-µs';
+        UPDATE facts SET attribute_norm='latency-μs' WHERE attribute='latency µs'",
+    )
+    .await;
+    let f = f.reopen().await;
+    let (svc, ready) = (&f.svc, &f.ready);
+    assert_eq!(values(ready, "latency µs").await, json!([["red", "red"]]));
+    async fn facts(ready: &Ready) -> Value {
+        ready
+            .storage
+            .client()
+            .query_one(
+                "SELECT jsonb_agg(to_jsonb(f) ORDER BY id) FROM facts f",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0)
+    }
+    let before = facts(ready).await;
+    erase(svc, old).await;
+    assert_eq!(facts(ready).await, before);
+    assert_eq!(values(ready, "latency µs").await, json!([[null, null]]));
+    assert_eq!(
+        values(ready, "latency μs").await,
+        json!([[null, null], [null, "amber"]])
+    );
+    assert_eq!(values(ready, "other").await, json!([[null, "green"]]));
+    let out = roll_back(svc, ready).await;
+    assert_eq!(
+        out["details"][0]["outcome"], "partial:source_forgotten",
+        "{out}"
+    );
+    assert_eq!(facts(ready).await, before);
+    assert!(resident(ready, "user", "latency µs").is_empty());
+    assert_eq!(
+        resident(ready, "user", "latency μs"),
+        [
+            live("amber", "current", known(&[live_id], false)),
+            live("blue", "current", Attribution::Unknown)
+        ]
+    );
+}
+
+async fn digest_after_disconnect(committed: bool) {
+    let f = open("digest-disconnect", "").await;
+    let (svc, ready) = (&f.svc, &f.ready);
+    let who = caller();
+    ready
+        .write
+        .lock()
+        .await
+        .log
+        .start_session("fixture session".into(), None);
+    let note = "We met in Perth.";
+    let digest = "Session digest: Perth hosted the fair.";
+    store_note(svc, ready, &who, note).await;
+    let args = json!({"text":digest,"source":"digest"});
+    crate::store::memory_store(
+        svc,
+        ready,
+        &svc.config.memory,
+        &who,
+        "fixture",
+        args.as_object().unwrap(),
+    )
+    .await
+    .unwrap();
+    let d = *live_digests(ready).first().unwrap();
+    let b = store_note(svc, ready, &who, "Azul joined the games.").await;
+    let entries = parse_entries(
+        &json!({"entries":[{"db_id":d,"text":digest},{"db_id":b,"text":"Azul joined the games."}]}),
+    );
+    let run = start_run(ready, 0.0, 2, "fixture").await.unwrap();
+    let recovered = crate::store::lost_answer_tests::unanswered(
+        &f,
+        "memory_forget",
+        &json!({"scope":"memory","text":note}),
+        committed,
+    )
+    .await;
+    assert_eq!(live_digests(&recovered).contains(&d), !committed);
+    assert!(!recovered.write.lock().await.forgotten_entries.contains(&d));
+    let mut p = pass(svc, &recovered, &who, run);
+    p.entries = entries;
+    p.batch_text = digest.into();
+    let event = Event {
+        actor: "Perth".into(),
+        description: "hosted the fair".into(),
+        date: None,
+        date_phrase: None,
+        source: None,
+    };
+    if !committed {
+        // The digest survived. An unreadable source must fail the write,
+        // not count as a forgotten note or let the batch move on.
+        let dsn = crate::storage::parse_dsn(&crate::store::gate_tests::fixture_dsn()).unwrap();
+        let (side, _task) = crate::storage::connect(&dsn, std::time::Duration::from_secs(10))
+            .await
+            .unwrap();
+        side.batch_execute("BEGIN; SELECT id FROM entries WHERE source='digest' FOR UPDATE")
+            .await
+            .unwrap();
+        execute(&recovered, "SET lock_timeout='100ms'").await;
+        assert!(p.write_event(&event, None).await.is_err());
+        assert!(
+            p.claim(
+                &claim("user", "city", "Perth", None),
+                None,
+                None,
+                &HashSet::new(),
+                &mut Vec::new()
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            count(&recovered, "SELECT count(*) FROM dream_run_slots").await,
+            0
+        );
+        side.batch_execute("ROLLBACK").await.unwrap();
+        execute(&recovered, "RESET lock_timeout").await;
+    }
+    p.write_event(&event, None).await.unwrap();
+    for (slot, src) in [("city", None), ("host", Some(d))] {
+        p.claim(
+            &claim("user", slot, "Perth", None),
+            src,
+            src.map(|_| 0),
+            &HashSet::new(),
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap();
+    }
+    p.finish_run("committed", Some(0.0)).await;
+    assert_eq!(
+        count(&recovered, "SELECT count(*) FROM dream_run_slots").await,
+        if committed { 0 } else { 3 }
+    );
+    assert_eq!(
+        count(&recovered, "SELECT count(*) FROM chronicle_events").await,
+        i64::from(!committed)
+    );
+    assert_eq!(p.c.events_source_forgotten, i64::from(committed));
+    assert_eq!(
+        p.c.tally
+            .get("source_forgotten")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        if committed { 2 } else { 0 }
+    );
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn a_disconnect_after_forget_commit_stops_digest_writes() {
+    digest_after_disconnect(true).await;
+}
+
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn a_disconnect_before_forget_commit_allows_digest_writes() {
+    digest_after_disconnect(false).await;
+}
