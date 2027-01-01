@@ -41,7 +41,7 @@ pub(in crate::cli) const PROJECT: &str = "pseudolife-mcp";
 /// is set to nothing.
 const COMPOSED: &str = "com.docker.compose.config-hash";
 /// What tells this container from others, whatever its name.
-const LABEL: &str = "org.pseudolife.keeps-volumes";
+pub(in crate::cli) const LABEL: &str = "org.pseudolife.keeps-volumes";
 const LABEL_TEXT: &str = "Keeps the memory bank's volumes in use, so that docker volume prune does not delete them. Without this container the bank has no such protection. To remove it: pseudolife-mcp installer keep-volumes off";
 /// In the data folder while the user wants no such container.
 const OFF: &str = "keep-volumes.off";

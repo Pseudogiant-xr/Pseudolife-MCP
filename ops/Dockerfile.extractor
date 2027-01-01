@@ -1,9 +1,8 @@
-# Optional CPU llama.cpp server exposing an OpenAI-compatible API for the dream
-# extractor. The default GGUF is BAKED IN so the stack is batteries-included:
-# `docker compose -f ops/docker-compose.yml up -d` starts it with the stack
-# (the installer's claude-only mode writes a
-# gitignored profiles override to disable it), no manual model step, offline
-# after the build.
+# The dream extractor's image with the model inside, as releases up to 0.35.0
+# built it. Nothing here builds it any more: the service in
+# ops/docker-compose.yml runs the llama.cpp image as it is and downloads the
+# model into a Docker volume (docs/guide/dreaming.md, "The sidecar's model").
+# The file stays because clients up to 0.35.0 refuse a release without it.
 #
 # Default = the bespoke Pseudolife extractor fine-tune (Gemma 4 E4B QLoRA,
 # multi-task v3: claims + dated-events extraction, Opus-5 teacher, Q4_K_M
@@ -11,13 +10,6 @@
 # chronicle needs; passed every preregistered gate of the 2026-08-07
 # evlora campaign (evals/results/evlora-verdict.json). Evals and
 # provenance: https://huggingface.co/Pseudogiant-xr/pseudolife-extractor-gemma-4-e4b
-# Bake the lighter Gemma 4 E2B QAT (~2.44GB, ladder-verified base model)
-# instead on constrained machines with both build args:
-#   --build-arg MODEL_URL=https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/66a399f68ddd113b06dff02fca9523e55465d11d/gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf
-#   --build-arg MODEL_SHA256=e531007218dfab990486a5de7676a6932d6ea8dea233d1f698d7c21cf8a16889
-# Or, for the benchmark, leave the baked default and mount a different GGUF over
-# /models/extractor.gguf at run time (see ops/docker-compose.yml).
-
 #
 # Every input is pinned: the model by repository revision plus its SHA-256
 # (the Hugging Face LFS hash, which the build checks), and the base image by
@@ -35,8 +27,7 @@ ARG MODEL_SHA256
 RUN curl -fSL --create-dirs --retry 3 --retry-delay 5 "$MODEL_URL" -o /models/extractor.gguf \
     && { echo "${MODEL_SHA256}  /models/extractor.gguf" | sha256sum -c - \
          || { echo "the GGUF does not match MODEL_SHA256: pass --build-arg MODEL_SHA256=<its sha256> with MODEL_URL" >&2; exit 1; }; }
-# The installers read this to tell this file's image from an older release's,
-# which they keep and do not build again.
+# Installers of 0.34.0 and 0.35.0 tell this file's image by it.
 LABEL pseudolife.extractor.recipe="2"
 EXPOSE 8081
 # llama-server is the image ENTRYPOINT; these are its args. --jinja enables the

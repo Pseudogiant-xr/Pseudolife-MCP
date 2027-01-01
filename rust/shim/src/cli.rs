@@ -15,6 +15,7 @@ mod doorbell_seen;
 mod entries;
 mod episode;
 mod expose;
+mod extractor_model;
 mod hook_http;
 mod hook_json;
 mod host_connection;
@@ -36,6 +37,7 @@ pub mod retired;
 mod test_login;
 mod transfer;
 pub(crate) mod tunnel;
+mod uninstall;
 mod update;
 pub(crate) use update::{stale_hook_approval_notice, tunnel_guard};
 mod version;
@@ -91,6 +93,11 @@ pub fn dispatch(mode: Option<&str>) -> Option<ExitCode> {
     }
     if mode == "update" {
         return Some(ExitCode::from(update::run(
+            std::env::args_os().skip(2).collect(),
+        )));
+    }
+    if mode == "uninstall" {
+        return Some(ExitCode::from(uninstall::run(
             std::env::args_os().skip(2).collect(),
         )));
     }

@@ -951,7 +951,6 @@ async fn an_undo_keeps_a_member_said_again_through_the_unwinding() {
     let (svc, ready) = fixture_service().await;
     let app = app(&svc);
     let text = "Cache ports and hosts: second, and third as well.";
-    note(&svc, &ready, text, "conversation").await;
     for attribute in ["port", "host"] {
         fact(&app, "Cache", attribute, "first", None).await;
         let args = json!({"entity": "Cache", "attribute": attribute, "value": "second",
@@ -959,6 +958,7 @@ async fn an_undo_keeps_a_member_said_again_through_the_unwinding() {
         let out = tool(&app, "memory_fact_set", args).await;
         assert_eq!(out["action"], "contested", "{out}");
     }
+    note(&svc, &ready, text, "conversation").await;
     pass_over(
         &svc,
         &ready,
@@ -1169,7 +1169,7 @@ async fn an_undo_keeps_what_a_note_said(source: &str) {
         let later = now() + 31.0 * 86400.0;
         let purged = ready
             .cortex
-            .write(|s| s.compact(0, 30.0, later, &replayable));
+            .write(|s| s.compact(0, 30.0, later, &replayable, None));
         assert!(purged >= 2, "nothing was compacted: {purged}");
         crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
     }
@@ -1327,7 +1327,7 @@ async fn an_unfinished_undo_keeps_its_history_behind_a_failed_dream() {
         let later = now() + 31.0 * 86400.0;
         ready
             .cortex
-            .write(|s| s.compact(0, 30.0, later, &replayable));
+            .write(|s| s.compact(0, 30.0, later, &replayable, None));
         crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
     }
     let other = [said("Bob", "drink", "coffee", 0.8, None)];
@@ -1997,7 +1997,7 @@ async fn clear_then_undo(compact: bool) {
         let later = now() + 31.0 * 86400.0;
         let purged = ready
             .cortex
-            .write(|s| s.compact(0, 30.0, later, &replayable));
+            .write(|s| s.compact(0, 30.0, later, &replayable, None));
         assert!(purged > 0);
         crate::fact_set::save_cortex(svc, ready).await.unwrap();
     } else {
@@ -2503,7 +2503,9 @@ async fn a_legacy_undo_never_guesses_a_value_after_compaction() {
     sql(&ready, "UPDATE dream_runs SET tallies = '{}'").await;
     {
         let _ws = ready.write.lock().await;
-        let removed = ready.cortex.write(|s| s.compact(0, 0.0, now() + 1.0, &[]));
+        let removed = ready
+            .cortex
+            .write(|s| s.compact(0, 0.0, now() + 1.0, &[], None));
         assert_eq!(removed, 1);
         crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
     }

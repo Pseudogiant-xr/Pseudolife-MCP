@@ -8,7 +8,7 @@ use std::{
 };
 
 const LIMIT: usize = 4 * 1024 * 1024;
-const LOCK_NAME: &str = ".pseudolife-setup.lock";
+pub(crate) const LOCK_NAME: &str = ".pseudolife-setup.lock";
 mod removal;
 
 /// Stable private advisory lock shared by native setup transactions. Refuse a

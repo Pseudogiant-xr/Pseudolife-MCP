@@ -136,9 +136,9 @@ def test_migration_list_covers_every_schema_version(atlas: dict) -> None:
 
 def test_extractor_size_figure_matches_authoritative_doc(atlas: dict) -> None:
     """docs/guide/install-and-move.md ("What it takes on disk") is the
-    authoritative site for the extractor-sidecar image size (currently
-    ~11.8 GB, measured 2026-08-20 — retired the earlier ~9 GB / ~10.4 GB /
-    ~12.6 GB figures). The atlas must quote the same figure, not a retired
+    authoritative site for what the extractor sidecar takes on disk (currently
+    ~6.5 GB, measured 2027-01-01 — retired the earlier ~11.8 GB, when the
+    model was in the image). The atlas must quote the same figure, not a retired
     one, wherever it states the claude-only lighter-by size."""
     guide = (ROOT / "docs" / "guide" / "install-and-move.md").read_text(encoding="utf-8")
     match = re.search(r"~([\d.]+ GB) lighter", guide)

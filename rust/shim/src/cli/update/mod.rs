@@ -31,8 +31,9 @@ const UPGRADE_NOTICE: &str = "Releases published after 1 February 2027 may stop 
 /// The unattended-update schedules as `connect` reads and re-creates them.
 pub(crate) mod schedules {
     pub(crate) use super::unattended::{
-        Blocker, Installed, NAMES, Stop, TARGET, Task, backup_job, installed, installed_kind,
-        load_units, preflight, reschedule, retoken, task, task_again,
+        Blocker, Definition, Installed, NAMES, Stop, TARGET, Task, backup_job, installed,
+        installed_kind, load_units, one_action, own_backup, own_launcher, preflight, reschedule,
+        retoken, task, task_again, task_text, windows_removal_refused, windows_tasks,
     };
 
     /// A command this process ran for them was cancelled by a signal.
@@ -1161,8 +1162,34 @@ impl Update {
             self.o.handoff.from.as_deref(),
         )?);
         let result = self.update();
+        if result.is_ok() {
+            self.extractor_model();
+        }
         self.lock = None;
         result
+    }
+    /// The model of an extractor image that an older install built moves to
+    /// its Docker volume (`extractor_model`). It never fails the update.
+    pub(super) fn extractor_model(&mut self) {
+        let data = data_dir();
+        if self.o.clients_only
+            || !(super::extractor_model::cut_short(&data)
+                || super::extractor_model::old_image(self))
+        {
+            return;
+        }
+        // A run that found the daemon current has not looked at its project.
+        let project = self.maintainer_context.clone();
+        let Some((compose, env)) = project.or_else(|| self.current_compose()) else {
+            return;
+        };
+        let step = super::extractor_model::Move {
+            compose: &compose,
+            env: &env,
+            data: &data,
+            installer: false,
+        };
+        let _ = step.run(self);
     }
     pub fn update(&mut self) -> Result<()> {
         if self.o.checkout.is_none()

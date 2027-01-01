@@ -162,6 +162,13 @@ pub(super) fn dream_pending(e: &crate::bank::Entry, cfg: &DreamConfig) -> bool {
         }
 }
 
+/// When the oldest note that waits for a dream was saved.
+pub(crate) fn oldest_unread(ready: &Ready, cfg: &DreamConfig) -> Option<f64> {
+    let bank = ready.bank.read().expect("bank lock");
+    let unread = bank.entries.iter().filter(|e| dream_pending(e, cfg));
+    unread.map(|e| e.ts).reduce(f64::min)
+}
+
 /// `_pending_dream_entries` (`service_dream.py:1045-1078`): eligible
 /// pending residents ordered by `(timestamp, db_id)`.
 fn pending_entries(ready: &Ready, cfg: &DreamConfig, limit: Option<usize>) -> Vec<Pending> {

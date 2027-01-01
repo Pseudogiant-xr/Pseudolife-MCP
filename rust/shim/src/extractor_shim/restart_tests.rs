@@ -74,6 +74,12 @@ fn serve(words: &[&str]) -> String {
         .join(" ")
 }
 
+/// The task of the claude extractor that starts `launcher`.
+pub(crate) fn claude_task(launcher: &str) -> String {
+    let arguments = serve(&["extractor-shim", "claude", "--env-file", r"C:\s.env"]);
+    task_xml(&native_task_code(launcher, &arguments, None), POWERSHELL)
+}
+
 #[test]
 fn the_task_install_autostart_registers_is_recognised_exactly() {
     let settings = r"C:\Users\<user>\O’Brien’s settings\extractor-shims.env";

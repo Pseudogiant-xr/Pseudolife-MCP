@@ -224,8 +224,18 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::a_rollback_respects_writes_made_after_the_pass",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_retires_a_quarantine_promotion_onto_an_empty_slot",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_restores_the_value_a_quarantine_promotion_replaced",
+    # A dream promotes only the parked value it looked at.
+    "dream::run::preimage_tests::rollback_recorded::a_dream_does_not_promote_a_spelling_written_after_it_looked",
+    "dream::run::preimage_tests::rollback_recorded::a_dream_promotes_the_parked_value_nobody_changed_meanwhile",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_is_refused_behind_a_newer_failed_or_running_run",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_reports_a_failed_save_or_delete_and_the_next_one_finishes_it",
+    # Issue #2842: a correction outlives an older note.
+    "dream::run::preimage_tests::rollback_recorded::older_note::a_correction_made_after_the_note_stays",
+    "dream::run::preimage_tests::rollback_recorded::older_note::a_note_newer_than_the_correction_still_updates_it",
+    "dream::run::preimage_tests::rollback_recorded::older_note::an_older_note_promotes_no_parked_value_over_a_correction",
+    "dream::run::preimage_tests::rollback_recorded::older_note::a_newer_note_still_promotes_a_parked_value",
+    "dream::run::preimage_tests::rollback_recorded::older_note::a_promotion_shuts_out_no_newer_note",
+    "dream::run::preimage_tests::rollback_recorded::older_note::a_correction_holds_over_a_restart_while_older_notes_wait",
     # Issue #2721: an undo keeps what came after the dream.
     "dream::run::preimage_tests::rollback_recorded::later::undoing_a_conversion_keeps_a_later_value_beside_the_list",
     "dream::run::preimage_tests::rollback_recorded::later::undoing_a_conversion_is_not_held_up_by_an_older_value_that_came_back",
@@ -343,6 +353,12 @@ BANK_IDENTITY_CHECKS = (
     "fact_resolve::hint_tests::a_search_shows_a_contested_set_until_it_is_settled",
     # Issue #2392: a long rewrite's answer stays short through the tool.
     "fact_set::echo_tests::a_long_rewrite_answers_its_kind_and_lengths_through_the_tool",
+    # A deliberate correction counts: another spelling, a shorter value.
+    "fact_set::deliberate_tests::a_deliberate_correction_of_a_fact_counts",
+    "fact_set::deliberate_tests::a_correction_replaces_a_value_said_many_times",
+    "fact_set::deliberate_tests::a_weaker_writers_near_repeat_parks_and_names_what_it_pushed_out",
+    "fact_set::deliberate_tests::a_dream_promotes_only_the_parked_value_it_looked_at",
+    "fact_set::deliberate_tests::a_member_takes_a_new_spelling_and_keeps_it_after_a_restart",
     # Issue #1517: the dream status names what waits for a person.
     "dream::service::review_queue_tests::the_status_names_waiting_queues_and_failing_judges",
     # Issue #1516: a merge keeps the folded entity's review rows.

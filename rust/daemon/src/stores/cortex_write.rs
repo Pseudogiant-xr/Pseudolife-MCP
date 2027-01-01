@@ -115,9 +115,22 @@ const DIRECT_TIERS: [&str; 2] = ["user", "action"];
 pub const SET_SLOT_REFUSAL: &str =
     "slot holds a set; use add_member/remove_member \u{2014} scalar writes are rejected";
 
+/// The confidence of a deliberate write that names none, and so the most a
+/// value said once has.
+const SAID_ONCE: f64 = 0.8;
+/// The action of a dream claim whose note is older than a deliberate word on
+/// the same thing: nothing was written.
+pub const OLDER_NOTE: &str = "older_note";
+
 /// `_norm_value` (`cortex.py:73`): strip and casefold.
 pub fn norm_value(s: &str) -> String {
     py_casefold(s.trim_matches(py_isspace))
+}
+
+/// The same text apart from outer spaces, which is what a deliberate write
+/// must repeat to confirm a value ([`FactWrite::deliberate`]).
+pub(super) fn same_text(a: &str, b: &str) -> bool {
+    a.trim_matches(py_isspace) == b.trim_matches(py_isspace)
 }
 
 /// `_norm_freshness` (`cortex.py:62`): a known class, else `evergreen`.
@@ -328,6 +341,41 @@ pub fn direct_backed(rec: Option<&CortexRecord>) -> bool {
     })
 }
 
+/// A tool, REST or Console write made or confirmed the record.
+pub(crate) fn by_hand(r: &CortexRecord) -> bool {
+    r.provenance.iter().any(|t| t == super::sources::HAND)
+}
+
+/// When somebody last said the value deliberately, or the newest note a dream
+/// confirmed it from was saved. On a record with the hand mark every write
+/// that is nobody's word keeps `last_confirmed` at that time: a dream's confirm
+/// ([`confirmed_at`]), a dream that makes a parked value current
+/// ([`CortexStore::settle_matching_contender`]) and a list made of the value.
+/// Where it equals `asserted_at` the record was written then, or stamped by an
+/// undo, which keeps the time in `valid_time`.
+pub(crate) fn said_by_hand(r: &CortexRecord) -> Option<f64> {
+    by_hand(r).then_some(match r.valid_time {
+        Some(since) if since != 0.0 && r.last_confirmed == r.asserted_at => since,
+        _ => r.last_confirmed,
+    })
+}
+
+/// Whether somebody said the value of `r` after the note of a dream claim.
+pub(super) fn said_after(r: &CortexRecord, note: f64) -> bool {
+    said_by_hand(r).is_some_and(|t| t > note)
+}
+
+/// `last_confirmed` after a confirm: now, but for a dream's confirm of what
+/// somebody said the time of its note. A value a dream confirmed today would
+/// otherwise outlive a newer note the next dream reads.
+pub(crate) fn confirmed_at(r: &CortexRecord, now: f64, dream: bool, said_at: Option<f64>) -> f64 {
+    if dream && by_hand(r) {
+        said_at.map_or(r.last_confirmed, |t| py_max(r.last_confirmed, t))
+    } else {
+        now
+    }
+}
+
 /// `_clean_prov` (`cortex.py:220`): incoming provenance without empty
 /// entries or `dream:*` tokens (only the `dream` flag adds a mark), as a
 /// set (first occurrence kept). The reserved source tokens
@@ -383,6 +431,15 @@ pub struct FactWrite<'a> {
     pub force_contend: bool,
     /// A dream claim write.
     pub dream: bool,
+    /// When the note a dream claim comes from was saved; None for every
+    /// other write.
+    pub said_at: Option<f64>,
+    /// Somebody named the slot and the value in the call: only the bindings
+    /// of `memory_fact_set`, `memory_set_add` and `POST /api/facts/set` set
+    /// it. Such a write confirms a value only with the same text
+    /// ([`same_text`]); any other spelling or shorter wording is a new value.
+    /// Everything the daemon reads out of a note by itself leaves it false.
+    pub deliberate: bool,
 }
 
 /// The record a `_log` row is written against: its slot, its value
@@ -448,6 +505,17 @@ impl CortexStore {
             .find(|&i| self.records[i].status == "contested")
     }
 
+    /// Whether the write says the value the record at `i` holds: the same
+    /// text for a deliberate write, any capitals for every other.
+    pub(super) fn says(&self, w: &FactWrite<'_>, i: usize) -> bool {
+        let value = &self.records[i].value;
+        if w.deliberate {
+            same_text(value, w.value)
+        } else {
+            norm_value(value) == norm_value(w.value)
+        }
+    }
+
     fn reinforce(&self, c: f64) -> f64 {
         py_min(1.0, c + (1.0 - c) * self.reinforce_rate)
     }
@@ -462,8 +530,71 @@ impl CortexStore {
 
     /// `_should_supersede` (`cortex.py:715`): HLC order first, the wall
     /// clock only to break an HLC tie, then the confidence margin.
-    fn should_supersede(&self, cur: &CortexRecord, conf: f64, hlc: (i64, i64), t: f64) -> bool {
-        self.not_older(cur, hlc, t) && conf >= cur.confidence - self.supersede_confidence_margin
+    /// For a deliberate write the current value counts as no surer than a
+    /// value said once ([`SAID_ONCE`]), however often it was confirmed: the
+    /// margin then parks only a writer who is unsure (#2838).
+    fn should_supersede(&self, cur: &CortexRecord, w: &FactWrite<'_>) -> bool {
+        let sure = if w.deliberate {
+            py_min(cur.confidence, SAID_ONCE)
+        } else {
+            cur.confidence
+        };
+        self.not_older(cur, w.hlc, w.now) && w.confidence >= sure - self.supersede_confidence_margin
+    }
+
+    /// The record at `key` that shows a deliberate word on `value` said after
+    /// the note of a dream claim (#2842): the current value or list entry the
+    /// claim would change, or the entry somebody took out of the list. The
+    /// claim then changes nothing. `removes`: the claim takes `value` out.
+    pub(crate) fn outdated_by(
+        &self,
+        key: &SlotKey,
+        value: &str,
+        said_at: Option<f64>,
+        removes: bool,
+    ) -> Option<usize> {
+        let said_at = said_at?;
+        let want = norm_value(value);
+        let later = |i: &usize| said_after(&self.records[*i], said_at);
+        let same = |i: &usize| norm_value(&self.records[*i].value) == want;
+        let member = self
+            .members
+            .get(key)
+            .into_iter()
+            .flatten()
+            .find(|i| same(i));
+        if let Some(i) = member {
+            return (removes && later(i)).then_some(*i);
+        }
+        if let Some(i) = self.current.get(key) {
+            return (!same(i) && later(i)).then_some(*i);
+        }
+        let taken_out = |r: &CortexRecord| {
+            r.key == *key
+                && r.removed_by_hand_at().is_some_and(|t| t > said_at)
+                && norm_value(&r.value) == want
+        };
+        (!removes)
+            .then(|| self.records.iter().rposition(taken_out))
+            .flatten()
+    }
+
+    /// The answer to a claim [`Self::outdated_by`] the record at `i`: one
+    /// line in the change log and nothing else.
+    pub(super) fn older_note(&mut self, i: usize, w: &FactWrite<'_>) -> WriteOutcome {
+        self.log(
+            i,
+            w.value,
+            w.confidence,
+            w.now,
+            OLDER_NOTE,
+            "said_before_the_correction",
+            w,
+        );
+        WriteOutcome {
+            action: OLDER_NOTE,
+            record: i,
+        }
     }
 
     /// The write's stamp is not older than the current record's: a later
@@ -620,7 +751,7 @@ impl CortexStore {
         cur.stance = w.stance.clone();
         cur.authority = pick(&w.authority, Some(&cur.authority));
         cur.distortion_tolerance = pick(&w.distortion_tolerance, Some(&cur.distortion_tolerance));
-        cur.last_confirmed = w.now;
+        cur.last_confirmed = confirmed_at(cur, w.now, w.dream, w.said_at);
         union_prov(cur, &w.provenance);
         super::sources::merge(&mut cur.provenance, &w.source);
         if let Some(sup) = sup {
@@ -668,8 +799,15 @@ impl CortexStore {
             .cloned()
             .collect();
         let contender_prov = self.records[c].provenance.clone();
+        // A dream's own value takes over somebody's mark: their word, or the
+        // dream's note if that is newer, dates it, not the dream.
+        let word = (said_by_hand(&self.records[c]).filter(|_| w.dream))
+            .map(|t| w.said_at.map_or(t, |note| py_max(t, note)));
         {
             let rec = &mut self.records[new];
+            if let Some(word) = word.filter(|_| !by_hand(rec)) {
+                rec.last_confirmed = word;
+            }
             for sup in &carried {
                 if !DIRECT_TIERS.contains(&sup.as_str()) {
                     continue;
@@ -731,14 +869,14 @@ impl CortexStore {
             None => slot_key(w.entity, w.attribute),
         };
         if let Some(e) = self.active_contender(&key)
-            && norm_value(&self.records[e].value) == norm_value(w.value)
+            && self.says(w, e)
         {
             let conf = self.confirmed_confidence(self.records[e].confidence, w.confidence);
             let ex = &mut self.records[e];
             ex.stance = w.stance.clone();
             ex.authority = pick(&w.authority, Some(&ex.authority));
             ex.distortion_tolerance = pick(&w.distortion_tolerance, Some(&ex.distortion_tolerance));
-            ex.last_confirmed = w.now;
+            ex.last_confirmed = confirmed_at(ex, w.now, w.dream, w.said_at);
             union_prov(ex, &w.provenance);
             super::sources::merge(&mut ex.provenance, &w.source);
             if let Some(sup) = w.support {
@@ -768,6 +906,14 @@ impl CortexStore {
                 action: "contested",
                 record: e,
             };
+        }
+        if w.dream
+            && let Some(e) = self.active_contender(&key)
+            && w.said_at
+                .is_some_and(|note| said_after(&self.records[e], note))
+        {
+            // The slot's one open question is somebody's later word.
+            return self.older_note(e, w);
         }
         let mut supersedes = None;
         let mut raw_supersedes = None;
@@ -822,6 +968,13 @@ impl CortexStore {
             let cur = self.current.get(&key).copied();
             return Ok(self.contend(cur, w, "handoff_slot"));
         }
+        if w.dream
+            && let Some(i) = self.outdated_by(&key, w.value, w.said_at, false)
+            && !(self.current.get(&key) == Some(&i)
+                && is_compression_echo(w.value, &self.records[i].value))
+        {
+            return Ok(self.older_note(i, w));
+        }
         let Some(idx) = self.current.get(&key).copied() else {
             if w.force_contend {
                 // Quarantine: even a new slot's first value parks, currentless.
@@ -845,10 +998,10 @@ impl CortexStore {
         if handoff_rewrite {
             return Ok(self.supersede(idx, key, w));
         }
-        if norm_value(&self.records[idx].value) == norm_value(w.value) {
+        if self.says(w, idx) {
             return Ok(self.confirm(idx, w, w.support));
         }
-        if is_compression_echo(w.value, &self.records[idx].value) {
+        if !w.deliberate && is_compression_echo(w.value, &self.records[idx].value) {
             self.log(
                 idx,
                 w.value,
@@ -888,7 +1041,7 @@ impl CortexStore {
         let cur_origin = self.records[idx].origin();
         let tier_ok = !self.protect_provenance || rank(w.support) >= rank(Some(cur_origin));
         if tier_ok
-            && self.should_supersede(&self.records[idx], w.confidence, w.hlc, w.now)
+            && self.should_supersede(&self.records[idx], w)
             && !crate::mutants::active("mcp-fact-set-no-supersede")
         {
             return Ok(self.supersede(idx, key, w));
@@ -1088,6 +1241,7 @@ impl CortexStore {
 mod tests {
     use super::*;
     use crate::stores::cortex::tests::{rec, store};
+    use crate::stores::sources::Source;
 
     fn write<'a>(
         e: &'a str,
@@ -1118,6 +1272,8 @@ mod tests {
             stance: None,
             force_contend: false,
             dream: false,
+            said_at: None,
+            deliberate: false,
         }
     }
 
@@ -1285,6 +1441,240 @@ mod tests {
         d.dream = true;
         fresh.write_fact(&d).unwrap();
         assert!(fresh.lookup(H, "handoff").is_none());
+    }
+
+    /// However often a value was confirmed, a deliberate write of an equal or
+    /// stronger speaker replaces it (#2838). A weaker speaker, a writer who is
+    /// unsure and a write nobody made on purpose park as before.
+    #[test]
+    fn a_correction_replaces_a_value_confirmed_many_times() {
+        for (cur, new, sure, deliberate, want) in [
+            ("user", "user", 0.8, true, "superseded"),
+            ("agent", "agent", 0.8, true, "superseded"),
+            ("agent", "user", 0.65, true, "superseded"),
+            ("user", "agent", 1.0, true, "contested"),
+            ("agent", "agent", 0.6, true, "contested"),
+            ("agent", "agent", 0.8, false, "contested"),
+        ] {
+            let mut s = store(vec![]);
+            for now in 1..=10 {
+                s.write_fact(&write("web", "port", "8080", cur, 0.8, f64::from(now)))
+                    .unwrap();
+            }
+            let w = FactWrite {
+                deliberate,
+                ..write("web", "port", "9191", new, sure, 20.0)
+            };
+            let got = s.write_fact(&w).unwrap();
+            assert_eq!(got.action, want, "{cur} {new} {sure} {deliberate}");
+        }
+    }
+
+    /// A dream claim against what somebody said, by the time of its note
+    /// (#2842). A claim of unknown time and one against a dream's own value
+    /// are judged as before.
+    #[test]
+    fn the_note_s_time_decides_between_a_dream_and_a_correction() {
+        let by = |value, now, source| FactWrite {
+            source,
+            ..write("team", "start", value, "agent", 0.8, now)
+        };
+        let dream = |value, now, said_at| FactWrite {
+            dream: true,
+            said_at,
+            ..by(value, now, Source::Entry(1))
+        };
+        // Said at 10 and again at 20; the claim's dream runs at 30.
+        for (said_at, first, again, want) in [
+            (Some(5.0), Source::Hand, None, OLDER_NOTE),
+            (Some(15.0), Source::Hand, None, "superseded"),
+            (None, Source::Hand, None, "superseded"),
+            (Some(15.0), Source::Hand, Some(Source::Hand), OLDER_NOTE),
+            (Some(25.0), Source::Hand, Some(Source::Hand), "superseded"),
+            (Some(15.0), Source::Entry(2), Some(Source::Hand), OLDER_NOTE),
+            (Some(5.0), Source::Entry(2), None, "superseded"),
+        ] {
+            let mut s = store(vec![]);
+            let case = format!("{said_at:?} {first:?} {again:?}");
+            s.write_fact(&by("ten", 10.0, first)).unwrap();
+            if let Some(source) = again {
+                s.write_fact(&by("ten", 20.0, source)).unwrap();
+            }
+            let got = s.write_fact(&dream("nine", 30.0, said_at)).unwrap();
+            assert_eq!(got.action, want, "{case}");
+            assert!(s.contenders_for("team", "start").is_empty(), "{case}");
+            let row = s.supersession_log.last().unwrap();
+            assert_eq!(row["decision"] == OLDER_NOTE, want == OLDER_NOTE, "{case}");
+        }
+    }
+
+    /// A dream that confirms what somebody said does so as of its note, so a
+    /// newer note still counts, in the same dream and in the next.
+    #[test]
+    fn a_dream_s_confirm_shuts_out_no_newer_note() {
+        let mut s = store(vec![]);
+        s.write_fact(&FactWrite {
+            source: Source::Hand,
+            ..write("team", "start", "ten", "agent", 0.8, 10.0)
+        })
+        .unwrap();
+        for (value, now, said_at, want) in [
+            ("ten", 30.0, 15.0, "confirmed"),
+            ("nine", 31.0, 12.0, OLDER_NOTE),
+            ("eleven", 32.0, 20.0, "superseded"),
+        ] {
+            let w = FactWrite {
+                dream: true,
+                said_at: Some(said_at),
+                source: Source::Entry(1),
+                ..write("team", "start", value, "agent", 0.8, now)
+            };
+            assert_eq!(s.write_fact(&w).unwrap().action, want, "{value}");
+        }
+    }
+
+    /// What a dream confirmed is as well dated after a save and a start, which
+    /// sort the source marks.
+    #[test]
+    fn a_correction_a_dream_confirmed_is_dated_the_same_after_a_restart() {
+        let mut s = store(vec![]);
+        let mut step = |value, now, said_at: Option<f64>, source| {
+            let w = FactWrite {
+                dream: said_at.is_some(),
+                said_at,
+                source,
+                ..write("team", "start", value, "agent", 0.8, now)
+            };
+            let action = s.write_fact(&w).unwrap().action;
+            s.records.iter_mut().for_each(|r| r.provenance.sort());
+            action
+        };
+        assert_eq!(step("ten", 30.0, None, Source::Hand), "inserted");
+        let confirmed = step("ten", 40.0, Some(25.0), Source::Entry(1));
+        assert_eq!(confirmed, "confirmed");
+        let older = step("nine", 50.0, Some(27.0), Source::Entry(2));
+        assert_eq!(older, OLDER_NOTE);
+        let newer = step("nine", 51.0, Some(31.0), Source::Entry(3));
+        assert_eq!(newer, "superseded");
+    }
+
+    /// A dream that makes a value current which somebody had only parked
+    /// takes over their mark and dates it to its note: a newer note still
+    /// updates it, also when another dream had read the parked value since.
+    #[test]
+    fn a_parked_word_does_not_date_a_dream_s_value() {
+        for source in [Source::Entry(1), Source::Unknown] {
+            a_parked_word(source);
+        }
+    }
+
+    fn a_parked_word(source: Source) {
+        let mut s = store(vec![]);
+        let hand = |value, sure, now| FactWrite {
+            source: Source::Hand,
+            deliberate: true,
+            ..write("team", "start", value, "agent", sure, now)
+        };
+        let dream = |value, now, said_at| FactWrite {
+            dream: true,
+            said_at: Some(said_at),
+            source: source.clone(),
+            ..write("team", "start", value, "agent", 0.8, now)
+        };
+        s.write_fact(&hand("nine", 0.8, 1.0)).unwrap();
+        let parked = s.write_fact(&hand("ten", 0.3, 2.0)).unwrap();
+        assert_eq!(parked.action, "contested");
+        let again = FactWrite {
+            confidence: 0.3,
+            ..dream("ten", 28.0, 5.0)
+        };
+        assert_eq!(s.write_fact(&again).unwrap().action, "contested");
+        assert_eq!(
+            s.write_fact(&dream("ten", 30.0, 15.0)).unwrap().action,
+            "superseded"
+        );
+        s.records.iter_mut().for_each(|r| r.provenance.sort());
+        assert_eq!(
+            s.write_fact(&dream("six", 31.0, 16.0)).unwrap().action,
+            "superseded"
+        );
+    }
+
+    /// Signs, units, decimals and versions that differ only in what a word
+    /// comparison drops, and texts that say it shorter (#2637).
+    #[test]
+    fn a_deliberate_write_keeps_its_exact_text() {
+        for (cur, new) in [
+            ("-5 degrees", "5 degrees"),
+            ("2-5 percent", "2.5 percent"),
+            ("1 to 5 hours", "1.5 hours"),
+            ("versions 1.2 and 3.4", "1.2.3.4"),
+            ("5 °F", "5 °C"),
+            ("€5", "$5"),
+            ("10 gbps", "10 mbps"),
+            ("Miter angle is 45° for this cut", "Miter angle is 45°"),
+            (
+                "Battery charge is 5%. Reading verified.",
+                "Battery charge is 5%",
+            ),
+            ("Lunch costs 5€ for this meal", "Lunch costs 5€."),
+            ("Lunch costs €5 for this meal", "Lunch costs € 5"),
+        ] {
+            let mut s = store(vec![]);
+            for (value, now) in [(cur, 1.0), (new, 2.0)] {
+                let w = FactWrite {
+                    deliberate: true,
+                    ..write("d", "a", value, "agent", 0.8, now)
+                };
+                s.write_fact(&w).unwrap();
+            }
+            assert_eq!(s.lookup("d", "a").unwrap().value, new);
+        }
+    }
+
+    /// Only the named caller's write counts by its exact text. The dream and
+    /// a promoted note say the same thing in other words and change nothing,
+    /// also after somebody respelled or shortened the value.
+    #[test]
+    fn only_a_deliberate_write_replaces_a_near_repeat() {
+        for (cur, near) in [
+            ("docs/manual.md", "docs/MANUAL.md"),
+            ("Dana and Robin may deploy", "Dana may deploy"),
+        ] {
+            for (deliberate, dream) in [(true, false), (false, false), (false, true)] {
+                let mut s = store(vec![]);
+                s.write_fact(&write("d", "a", cur, "agent", 0.8, 1.0))
+                    .unwrap();
+                let w = FactWrite {
+                    deliberate,
+                    dream,
+                    ..write("d", "a", near, "agent", 0.8, 2.0)
+                };
+                let got = s.write_fact(&w).unwrap();
+                let want = if deliberate {
+                    ("superseded", near)
+                } else {
+                    ("confirmed", cur)
+                };
+                let value = s.records[got.record].value.as_str();
+                assert_eq!((got.action, value), want, "{near} {deliberate} {dream}");
+            }
+        }
+        // The dream reads the old spelling again.
+        let mut s = store(vec![]);
+        let deliberate = |v, t| FactWrite {
+            deliberate: true,
+            ..write("d", "a", v, "agent", 0.8, t)
+        };
+        s.write_fact(&deliberate("docs/manual.md", 1.0)).unwrap();
+        s.write_fact(&deliberate("docs/MANUAL.md", 2.0)).unwrap();
+        let w = FactWrite {
+            dream: true,
+            ..write("d", "a", "docs/manual.md", "agent", 0.8, 3.0)
+        };
+        let got = s.write_fact(&w).unwrap();
+        assert_eq!(got.action, "confirmed");
+        assert_eq!(s.records[got.record].value, "docs/MANUAL.md");
     }
 
     #[test]
@@ -2111,6 +2501,8 @@ mod tests {
                     provenance: strings(&x["provenance"]),
                     source: Default::default(),
                     dream,
+                    said_at: None,
+                    deliberate: false,
                     confirm_only: false,
                 };
                 let got = s.add_member(&mw);
@@ -2147,6 +2539,8 @@ mod tests {
                     stance: x["stance"].as_str().map(str::to_string),
                     force_contend: x["force_contend"].as_bool().unwrap_or(false),
                     dream,
+                    said_at: None,
+                    deliberate: false,
                 };
                 let got = s.write_fact(&fw).unwrap();
                 (got.action, Some(got.record), None)
