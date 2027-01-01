@@ -1089,14 +1089,17 @@ fn in_what_goes(home: &Home) -> Vec<PathBuf> {
     ]
 }
 
+/// The folders that go with a bank's programs, and stay with `--clients-only`.
+const OF_A_BANK: [&str; 2] = ["compose", "update-engine"];
+
 /// Every way of looking and removing names the folder to move, and changes
 /// nothing. No variable says here where the backups are.
 fn stops_for_backups(home: &Home, folder: &Path) {
     let before = home.files();
     let folder = folder.display().to_string();
     for arguments in [&["--dry-run"][..], &["--yes"], &["--yes", "--clients-only"]] {
-        // That one leaves the bank's Compose files where they are.
-        if arguments.len() == 2 && folder.contains("compose") {
+        // That one leaves the files of the bank's programs where they are.
+        if arguments.len() == 2 && OF_A_BANK.iter().any(|name| folder.contains(name)) {
             continue;
         }
         let (code, text) = home.run(arguments);
@@ -1111,7 +1114,7 @@ fn stops_for_backups(home: &Home, folder: &Path) {
 /// nothing of. Its backups are recognised by their names.
 #[test]
 fn backups_that_no_variable_names_stop_it_first() {
-    for place in 0..9 {
+    for place in 0..10 {
         let home = Home::new();
         home.install();
         let mut places = in_what_goes(&home);
@@ -1119,6 +1122,7 @@ fn backups_that_no_variable_names_stop_it_first() {
         let layout = home.layout();
         places.push(layout.launcher.with_file_name(".native-launcher-mine"));
         places.push(layout.root.join(".removing-mine"));
+        places.push(home.path(".pseudolife-mcp/update-engine/mine"));
         let data = places.swap_remove(place);
         std::fs::create_dir_all(data.join("backups")).unwrap();
         std::fs::write(data.join("backups").join(DUMP), "mine").unwrap();
@@ -1134,6 +1138,32 @@ fn backups_that_no_variable_names_stop_it_first() {
         for kept in [Path::new("backups").join(DUMP), "documents/a".into()] {
             assert!(moved.join(&kept).is_file(), "{}: {text}", kept.display());
         }
+    }
+}
+
+/// A folder that stays in this run is nobody's reason to stop.
+#[test]
+fn backups_in_what_clients_only_leaves_stop_nothing() {
+    let home = Home::new();
+    home.install();
+    let base = home.layout().root.parent().unwrap().to_owned();
+    let kept = OF_A_BANK.map(|name| {
+        let within = if name == "compose" {
+            base.clone()
+        } else {
+            home.path(".pseudolife-mcp")
+        };
+        within.join(name).join("mine/backups").join(DUMP)
+    });
+    for backup in &kept {
+        std::fs::create_dir_all(backup.parent().unwrap()).unwrap();
+        std::fs::write(backup, "mine").unwrap();
+    }
+    let (code, text) = home.run(&["--yes", "--clients-only"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(!home.layout().launcher.exists(), "{text}");
+    for backup in &kept {
+        assert!(backup.is_file(), "{}: {text}", backup.display());
     }
 }
 

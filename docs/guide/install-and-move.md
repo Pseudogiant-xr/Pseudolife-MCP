@@ -1157,9 +1157,10 @@ the command again.
 It also looks for backups in every folder that it would delete, because your
 daily backup can have a folder of its own that your shell does not name. If a
 file there is called like a backup of Pseudolife
-(`pseudolife_memory-….sql.gz`, `pseudolife_state-….tgz`), or if a folder
-cannot be read, the command changes nothing and names the folder to move. It
-does not recognise a backup that you gave another name.
+(`pseudolife_memory-….sql.gz`, `pseudolife_state-….tgz`), the command changes
+nothing and names the folder to move. If it cannot read a folder, it also
+changes nothing and names that one. It does not recognise a backup that you
+gave another name.
 
 If the bank could not be opened again safely afterwards, for example
 because it still runs the retired Python server or its PostgreSQL has
