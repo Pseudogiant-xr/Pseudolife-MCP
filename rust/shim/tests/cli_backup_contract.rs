@@ -1381,7 +1381,7 @@ fn a_held_update_lock_refuses_a_docker_backup_naming_every_holder() {
     let home = Home::new("lock-busy");
     let data = home.path().join(".pseudolife-mcp");
     fs::create_dir(&data).unwrap();
-    // Another update, restore or backup holds the update lock.
+    // Another update, restore, backup or move holds the update lock.
     let lock = fs::File::create(data.join("update.lock")).unwrap();
     lock.try_lock().unwrap();
     fs::write(data.join("update.lock.pid"), "4242\n").unwrap();
@@ -1393,7 +1393,7 @@ fn a_held_update_lock_refuses_a_docker_backup_naming_every_holder() {
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&cli::native_text(
-            "backup failed: another pseudolife-mcp update, restore or backup is running (pid 4242); nothing was changed. Run this again when it has finished\n"
+            "backup failed: another pseudolife-mcp update, restore, backup or move is running (pid 4242); nothing was changed. Run this again when it has finished\n"
         ))
     );
     assert_eq!(home.listing(), before);

@@ -422,12 +422,11 @@ def _hold_lock(arm) -> subprocess.Popen:
 # --- cases -----------------------------------------------------------------------
 
 def _case(case_id: str, argv: list[str], *, dump: str | None = "good", state: str | None = None,
-          rules: tuple[str, ...] = (), columns: str = "80",
-          note: str = "", script=None, prepare=None) -> Case:
+          columns: str = "80", note: str = "", script=None, prepare=None) -> Case:
     docker = "{HOME}/bin/docker.exe" if WINDOWS else "{HOME}/bin/docker"
     env: dict[str, str | None] = {"PATH": "{HOME}/bin", "COLUMNS": columns, "PSEUDOLIFE_DOCKER": docker,
                                   "PSEUDOLIFE_MCP_DATA_DIR": None}
-    case = Case(case_id, ["restore", *argv], env=env, rules=rules, programs=("docker",), note=note)
+    case = Case(case_id, ["restore", *argv], env=env, programs=("docker",), note=note)
     fixtures = {}
     if dump is not None:
         fixtures["dump.sql.gz"] = DUMPS[dump]
@@ -675,8 +674,7 @@ def _docker_cases() -> list[Case]:
         _scripted("docker-socket-find-fails", [
             *_probes(pg=_pg_doc(Mounts=[socket]))[:5], _inspect(PG, _pg_doc(Mounts=[socket])),
             _call(_lit("exec", PG, "sh", "-c", FIND, "_", "/var/run/postgresql"), 1)]),
-        # the lock: another update holds it, so the oracle refuses before Docker
-        _scripted("docker-lock-busy", [], prepare=_hold_lock, rules=("restore-busy-holders",)),
+        _scripted("docker-lock-busy", [], prepare=_hold_lock),
     ]
 
 
