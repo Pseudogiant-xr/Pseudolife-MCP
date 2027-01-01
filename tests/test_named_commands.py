@@ -13,9 +13,8 @@ entry here. Three things are checked:
   that command, and its subcommands, are not checked;
 - a named evaluation script, guide or runbook is in the repository.
 
-The restore command that a backup and a rehearsal print is put together when
-they run, so ``test_ops_backup_integrity.py`` and
-``test_ops_restore_damaged_dump.py`` check it there.
+The command that a held backup prints is put together when it runs, so
+``test_ops_backup_integrity.py`` checks it there.
 """
 
 from __future__ import annotations
@@ -76,7 +75,7 @@ def _texts() -> dict[str, str]:
 
 
 SCRIPT = re.compile(r"\bops[/\\]([A-Za-z][\w-]*)\.(\*|(?:sh|ps1)(?:\|\.(?:sh|ps1))?)")
-OPTION = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*|-[A-Z][A-Za-z]+)")
+OPTION = re.compile(r"(?<![\w-])(--?[A-Za-z][A-Za-z0-9-]+)")
 # Where a command ends inside a sentence or a string.
 COMMAND_END = re.compile(r"[`;|)\"]|\.\s|,\s|\n\s*\n|\bops[/\\]|\bpseudolife-mcp\b")
 
@@ -208,6 +207,8 @@ def test_the_checks_see_each_kind_of_fault():
     assert script_faults({"x": r"ops\install.ps1 --client codex"})
     assert script_faults({"x": "ops/install.sh\n# -Extractor claude-only"})
     assert script_faults({"x": "`ops/install.ps1|.sh\n# -Extractor claude-only`"})
+    for wrong in ("--Client", "-client", "-Client"):
+        assert script_faults({"x": f"ops/install.sh {wrong} codex"}), wrong
     assert script_faults({"x": "ops/installer.sh"})
     assert not script_faults({"x": r"ops/install.sh --client codex (Windows: ops\install.ps1 -Client codex)"})
     # An option beside a script, across the backtick that closes its name.

@@ -42,23 +42,6 @@ MAX_ROW_DROP_PERCENT=25
 ACCEPT_ROW_DROP=0
 NO_ROTATE=0
 
-# One word of a command that a person can paste into a shell.
-shell_word() {
-    case "$1" in
-        ''|*[!A-Za-z0-9_./:@%+=,-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
-        *) printf '%s' "$1" ;;
-    esac
-}
-
-# The container, database and login options that differ from the defaults, as
-# a printed command must repeat them to reach the same bank.
-target_options() {
-    [ "$CONTAINER" = pseudolife-mcp-postgres ] || printf ' --container %s' "$(shell_word "$CONTAINER")"
-    [ "$DAEMON_CONTAINER" = pseudolife-mcp-daemon ] || printf ' --daemon-container %s' "$(shell_word "$DAEMON_CONTAINER")"
-    [ "$DB" = pseudolife_memory ] || printf ' --db %s' "$(shell_word "$DB")"
-    [ "$DB_USER" = pseudolife ] || printf ' --user %s' "$(shell_word "$DB_USER")"
-}
-
 while [ $# -gt 0 ]; do
     case "$1" in
         --container)   CONTAINER="$2"; shift 2 ;;
@@ -274,12 +257,9 @@ if [ -n "$drops" ]; then
     fi
     note="fell by more than $MAX_ROW_DROP_PERCENT% since $(basename "$baseline"): $drops; last good dump: $good_dump"
     # restore.sh skips held dumps when no file is named; naming the last
-    # good one is still the unambiguous way back. Only the rehearsal is named
-    # here: the earlier backup may be of another database than this one, and
-    # a rehearsal that passes prints the command that replaces the bank.
-    restore_hint="
-To go back to the last good backup, first try it. This changes nothing in the bank, and when it passes, it prints the command that replaces the bank:
-    bash $(shell_word "$(dirname "$0")/restore.sh") --backup-file $(shell_word "$(dirname "$baseline")/$good_dump")$(target_options)"
+    # good one is still the unambiguous way back. Only the rehearsal is named:
+    # no manifest says which database a dump is of, and two can share a folder.
+    restore_hint=" To try the last good dump without changing a bank (a rehearsal): ops/restore.sh --backup-file '$(dirname "$baseline")/$good_dump'. If this backup had its own --container, --db or --user, the rehearsal needs them too. If dumps of several databases share that folder, check first which one this dump is of."
 elif [ "$blind" -eq 1 ]; then
     note="no usable baseline among $n_history earlier backup record(s)$list_failures"
 fi
@@ -296,7 +276,7 @@ fi
     printf '  }\n}\n'
 } > "$manifest_out"
 if [ "$rotation" = held ]; then
-    echo "WARNING: ROW-COUNT GATE: $note. Rotation and mirror pruning are HELD: nothing older is deleted and the new dump is kept. If this is intended, re-run with --accept-row-drop; until then every backup holds.$restore_hint" >&2
+    echo "WARNING: ROW-COUNT GATE: $note. Rotation and mirror pruning are HELD: nothing older is deleted and the new dump is kept.$restore_hint If this is intended, re-run with --accept-row-drop; until then every backup holds." >&2
 elif [ "$rotation" = accepted ]; then
     echo "WARNING: ROW-COUNT GATE: $note. Accepted (--accept-row-drop): rotating, and this backup is the new baseline." >&2
 fi

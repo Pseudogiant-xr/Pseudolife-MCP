@@ -24,7 +24,7 @@ use std::{
 
 const HOSTS: [&str; 4] = ["codex", "claude-code", "claude-desktop", "generic"];
 const REFUSAL: &str = "{\"ok\": false, \"error\": \"ExplicitDisposableDatabaseRequired\", \"recovery\": \"Set PSEUDOLIFE_TEST_DATABASE_URL to an explicitly disposable fixture server; no configured bank or bench default is used.\"}\n";
-const BEARER_MISSING: &str = "The daemon requires bearer authentication (/health reports auth=true) and doctor found no credential: neither PSEUDOLIFE_MCP_TOKEN_FILE nor PSEUDOLIFE_MCP_TOKEN is set in this shell, and no Claude Code (~/.claude.json) or Codex (config.toml) registration of pseudolife-memory carries one in its env block. Set PSEUDOLIFE_MCP_TOKEN_FILE=<path to a private file holding the token> (or PSEUDOLIFE_MCP_TOKEN=<the token>) and retry; to give this machine's registered clients a login, run `pseudolife-mcp invite <name>` on the daemon host, then here `pseudolife-mcp connect <daemon URL> --read-code`.";
+const BEARER_MISSING: &str = "The daemon requires bearer authentication (/health reports auth=true) and doctor found no credential: neither PSEUDOLIFE_MCP_TOKEN_FILE nor PSEUDOLIFE_MCP_TOKEN is set in this shell, and no Claude Code (~/.claude.json) or Codex (config.toml) registration of pseudolife-memory carries one in its env block. Set PSEUDOLIFE_MCP_TOKEN_FILE=<path to a private file holding the token> (or PSEUDOLIFE_MCP_TOKEN=<the token>) and retry; to give one client a login, run `pseudolife-mcp invite <name>` on the daemon host, then here `pseudolife-mcp connect <daemon URL> --client <client> --read-code`.";
 
 struct Args {
     proof: bool,
@@ -436,7 +436,7 @@ impl BearerProblem {
             // Shell variables would only make doctor pass: the client reads
             // its own registration.
             (_, true) => {
-                "Fix the credential in that registration's env block: point its PSEUDOLIFE_MCP_TOKEN_FILE at an owner-only file holding only the token, or run `pseudolife-mcp invite <name>` on the daemon host, then here `pseudolife-mcp connect <daemon URL> --read-code`, which writes a new login into it. Then retry; setting shell variables would only make doctor pass while that client stays broken"
+                "Fix the credential in that registration's env block: point its PSEUDOLIFE_MCP_TOKEN_FILE at an owner-only file holding only the token, or run `pseudolife-mcp invite <name>` on the daemon host, then here `pseudolife-mcp connect <daemon URL> --client <client> --read-code`, which writes a new login for that client. Then retry; setting shell variables would only make doctor pass while that client stays broken"
             }
         };
         let (error, cause) = match self {

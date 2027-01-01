@@ -55,23 +55,6 @@ if [ "$NO_START" -eq 1 ] && [ "$APPLY" -eq 0 ]; then
     exit 2
 fi
 
-# One word of a command that a person can paste into a shell.
-shell_word() {
-    case "$1" in
-        ''|*[!A-Za-z0-9_./:@%+=,-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
-        *) printf '%s' "$1" ;;
-    esac
-}
-
-# The container, database and login options that differ from the defaults, as
-# a printed command must repeat them to reach the same bank.
-target_options() {
-    [ "$CONTAINER" = pseudolife-mcp-postgres ] || printf ' --container %s' "$(shell_word "$CONTAINER")"
-    [ "$DAEMON_CONTAINER" = pseudolife-mcp-daemon ] || printf ' --daemon-container %s' "$(shell_word "$DAEMON_CONTAINER")"
-    [ "$DB" = pseudolife_memory ] || printf ' --db %s' "$(shell_word "$DB")"
-    [ "$DB_USER" = pseudolife ] || printf ' --user %s' "$(shell_word "$DB_USER")"
-}
-
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 
 # 1. Resolve + validate the backup artifact. With no file named, take the
@@ -237,11 +220,7 @@ if [ "$APPLY" -eq 0 ]; then
         exit 1
     fi
 
-    echo "==> Rehearsal PASSED: the backup restores cleanly. (Counts differ from live only by writes since the dump.) The live bank is unchanged."
-    real="bash $(shell_word "$0") --apply --backup-file $(shell_word "$BACKUP_FILE")"
-    [ -z "$STATE_ARCHIVE" ] || real="$real --state-archive $(shell_word "$STATE_ARCHIVE")"
-    echo "==> To replace the database '$DB' with this backup, run the command below. Everything stored since the backup was made is then gone from it; the restore first saves the present bank to data/backups."
-    echo "    $real$(target_options)"
+    echo "==> Rehearsal PASSED: the backup restores cleanly. (Counts differ from live only by writes since the dump.)"
 else
     # ── REAL RESTORE ─────────────────────────────────────────────────────
     echo "WARNING: REAL RESTORE: this REPLACES the live bank '$DB' with $BACKUP_FILE" >&2

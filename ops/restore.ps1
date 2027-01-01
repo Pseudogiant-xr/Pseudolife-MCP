@@ -42,19 +42,6 @@ if ($NoStart -and -not $Apply) {
 }
 $repo = Split-Path -Parent $PSScriptRoot
 
-# One word of a command that a person can paste into PowerShell, and the
-# container, database and login options that differ from the defaults, as a
-# printed command must repeat them to reach the same bank.
-function Format-ShellWord([string]$Word) { "'" + ($Word -replace "['\u2018\u2019\u201a\u201b]", '$0$0') + "'" }
-function Get-TargetOptions {
-    $options = ""
-    if ($Container -ne "pseudolife-mcp-postgres") { $options += " -Container $(Format-ShellWord $Container)" }
-    if ($DaemonContainer -ne "pseudolife-mcp-daemon") { $options += " -DaemonContainer $(Format-ShellWord $DaemonContainer)" }
-    if ($Db -cne "pseudolife_memory") { $options += " -Db $(Format-ShellWord $Db)" }
-    if ($User -cne "pseudolife") { $options += " -User $(Format-ShellWord $User)" }
-    $options
-}
-
 # 1. Resolve + validate the backup artifact. With no file named, take the
 # newest dump the row-count gate did not hold: ops\backup.ps1 marks a dump
 # whose entries, facts or lessons fell sharply "held" in its manifest, and
@@ -251,11 +238,7 @@ try {
                    " - investigate before trusting this backup. (Rehearsing a deliberately OLD artifact? A table that more than doubled since the dump trips the 'more than half' check legitimately.)")
         }
 
-        Write-Host "==> Rehearsal PASSED: the backup restores cleanly. (Counts differ from live only by writes since the dump.) The live bank is unchanged."
-        $real = "& $(Format-ShellWord $PSCommandPath) -Apply -BackupFile $(Format-ShellWord $BackupFile)"
-        if ($StateArchive) { $real += " -StateArchive $(Format-ShellWord $StateArchive)" }
-        Write-Host "==> To replace the database '$Db' with this backup, run the command below. Everything stored since the backup was made is then gone from it; the restore first saves the present bank to data\backups."
-        Write-Host "    $real$(Get-TargetOptions)"
+        Write-Host "==> Rehearsal PASSED: the backup restores cleanly. (Counts differ from live only by writes since the dump.)"
     }
     else {
         # ── REAL RESTORE ─────────────────────────────────────────────────

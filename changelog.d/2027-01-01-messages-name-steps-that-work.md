@@ -2,8 +2,8 @@
 
 - After a backup that found far fewer rows, the command offered as the way back
   only rehearsed the restore and left the bank as it was, without saying so. The
-  message now says that it is a rehearsal, and a rehearsal that passes prints
-  the command that replaces that bank with that backup. (#2750)
+  message now says that it is a rehearsal, and what to check first when dumps of
+  several databases share the folder. (#2750)
 - `doctor` and the client, when a login is missing, name `pseudolife-mcp invite`
   and `pseudolife-mcp connect`, which also work on a computer that only uses a
   bank elsewhere. They named the installer with an option that one of its two

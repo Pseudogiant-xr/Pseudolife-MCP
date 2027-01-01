@@ -12609,7 +12609,7 @@ per-table row counts, read from the dump itself. The manifests drive a
 - On the first run after upgrading there are dumps but no manifests yet;
   the newest complete date-stamped dump is then read as the baseline, and
   only a truly empty history rotates without one.
-- The warning names the last good dump and the `restore` command for it.
+- The warning names the last good dump and the command that rehearses it.
   With no file named, `restore` skips held dumps (the newest one after a
   wipe is the one that shrank) and refuses if every dump is held; naming a
   file overrides that.
