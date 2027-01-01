@@ -376,8 +376,12 @@ def test_the_menus_word_on_antigravity_stays_in_the_menu(tmp_path, shell):
 
 
 @pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
-def test_an_antigravity_step_without_a_report_is_a_failure(tmp_path, shell):
-    """A client that stops without a word has set nothing up."""
+@pytest.mark.parametrize("home,said", [
+    ("opened", "The native client stopped"), ("t3", "The native client stopped"), ("t3-unused", "Open Antigravity"),
+])
+def test_an_antigravity_step_without_a_report_is_a_failure(tmp_path, shell, home, said):
+    """A client that stops without a word has set nothing up. T3 Code's own
+    Antigravity gets as far once it has started there (#2752)."""
     if shell == "powershell":
         runner = _PowerShell(tmp_path)
         path = "ops/install-native.ps1"
@@ -405,17 +409,25 @@ def test_an_antigravity_step_without_a_report_is_a_failure(tmp_path, shell):
             "native_helper() { [ \"$1\" != credentials ] || return 137; cat >/dev/null; return 1; }\n"
         )
         opening, closing = "for selected_client in antigravity; do\n", "done\n"
-    (runner.home / ".gemini/config").mkdir(parents=True)
+    if home == "opened":
+        (runner.home / ".gemini/config").mkdir(parents=True)
+    else:
+        provider = runner.home / ".t3/userdata/providers/antigravity/0123/config"
+        provider.mkdir(parents=True)
+        if home == "t3":
+            (provider / "mcp_config.json").write_text("{}", encoding="utf-8")
     source = _read(path)
     step = source[source.index(start):source.index(end)]
     proc = runner.run(
         "\n".join(_marker_block(source, "client registration state")) + "\n"
+        + "\n".join(_marker_block(source, "antigravity here")) + "\n"
         + "\n".join(_marker_block(source, "client registration helpers")) + "\n" + setup + opening + step + closing
         + "\n".join(_marker_block(source, "client setup result")) + "\n"
     )
     assert proc.returncode == 5, proc.stdout + proc.stderr
     [named] = needs_you(proc.stdout)
-    assert named.startswith("Google Antigravity: The native client stopped")
+    assert named.startswith(f"Google Antigravity: {said}")
+    assert (runner.home / ".gemini/config").is_dir() == (home != "t3-unused")
 
 
 def _stage(path, start, end):

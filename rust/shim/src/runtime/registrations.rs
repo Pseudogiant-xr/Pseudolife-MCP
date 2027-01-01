@@ -558,6 +558,55 @@ pub(crate) fn for_update(layout: &Layout, repo: Option<&Path>) -> Result<Vec<Reg
     discover(Some((layout, repo)))
 }
 
+/// The settings files of the Antigravity that T3 Code brings, each in a folder
+/// of T3 Code's own. One is there once that Antigravity has started. At each
+/// start T3 Code takes `~/.gemini/config/mcp_config.json` over, unless its own
+/// file has other contents (issue #2752). Both installers look there too.
+fn antigravity_in_t3(home: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(home.join(".t3/userdata/providers/antigravity"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path().join("config/mcp_config.json"))
+        .filter(|file| file.is_file())
+        .collect()
+}
+
+/// What to say of a Google Antigravity that is on this computer and has no
+/// Pseudolife entry. Nothing where it is not here, has one, or its file
+/// cannot be read.
+pub(crate) fn antigravity_unconnected(home: &Path) -> Option<String> {
+    let folder = home.join(".gemini/config");
+    let connected = |path: &Path| match std::fs::read(path) {
+        Ok(bytes) => antigravity_json(path, &bytes)
+            .map_or(true, |data| !data["mcpServers"][SERVER].is_null()),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    };
+    let without: Vec<PathBuf> = antigravity_in_t3(home)
+        .into_iter()
+        .filter(|file| !connected(file))
+        .collect();
+    let settings = folder.join("mcp_config.json");
+    if connected(&settings) {
+        // T3 Code takes the entry over from there into an empty file only.
+        let own = without
+            .iter()
+            .find(|file| std::fs::metadata(file).is_ok_and(|file| file.len() > 0))?;
+        return Some(format!(
+            "T3 Code has settings of its own for Google Antigravity, without a Pseudolife entry: {}. If a new session with a Google model in T3 Code has no memory tools, copy the entry {SERVER} under mcpServers from {} into that file.",
+            own.display(),
+            settings.display()
+        ));
+    }
+    (folder.is_dir() || !without.is_empty()).then(|| {
+        format!(
+            "Google Antigravity is {}, and has no Pseudolife entry, so its sessions have no memory. To add it, rerun the installer and name every app you use, such as ops/install.sh --transport shim --client claude,codex,antigravity (Windows: ops\\install.ps1 -Transport shim -Client \"claude,codex,antigravity\"). Where the bank is on another computer, run pseudolife-mcp invite <new-name> there, and here ops/install.sh --client-only --daemon-url <url> --client antigravity --pairing-code <code> --token-file ~/.pseudolife-mcp/<new-name>.token (Windows: ops\\install.ps1 -ClientOnly -DaemonUrl <url> -Client antigravity -PairingCode <code> -TokenFile \"$HOME\\.pseudolife-mcp\\<new-name>.token\"). {}If you want none, nothing needs doing.",
+            if without.is_empty() { "here" } else { "here, in T3 Code" },
+            if without.is_empty() { "" } else { "With the entry, T3 Code writes no thread titles or commit messages with a Google model any more; another model for them can be chosen in its settings. " }
+        )
+    })
+}
+
 fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration>> {
     let mut found = find_selected_registrations(|_| true)?;
     let gemini = other_gemini_settings().map_or(Ok(()), |path| {

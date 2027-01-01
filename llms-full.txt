@@ -191,7 +191,7 @@ scheduled jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install, which is refused when Docker reports 4 GiB of memory or less. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list, and adds Antigravity when that folder exists and the list was detected ([Antigravity](providers.md#gemini-cli)). | Explicit client flags. Bank on this computer: name every app you use, because the list replaces the saved one. Bank on another computer (client-only install): [one run for each app](remote-bank.md#with-the-installer-client-only-path) |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists or T3 Code's own Antigravity has started without a Pseudolife entry, or `generic` when none are found. A rerun of a local install starts from its saved list, and adds Antigravity when it is found that way and the list was detected ([Antigravity](providers.md#gemini-cli)). | Explicit client flags. Bank on this computer: name every app you use, because the list replaces the saved one. Bank on another computer (client-only install): [one run for each app](remote-bank.md#with-the-installer-client-only-path) |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust, and the end of the run lists that as open (status 5). | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -15596,8 +15596,14 @@ repair. Restore custom settings such as `timeout` or `trust` in that file's
 > working unchanged.
 
 If you migrated to **Google Antigravity**, open it once to create
-`~/.gemini/config`. Gemini CLI is optional. For a bank on this computer, run
-the installer of release 0.32.0 or newer. Antigravity needs the `shim`
+`~/.gemini/config`, or use a Google model in T3 Code once: T3 Code brings its
+own copy of Antigravity, and the installer then creates that folder. T3 Code
+takes the entry over from there at its next start of Antigravity, unless its
+own settings file already names other servers; the installer and
+`pseudolife-mcp doctor` then say which file that is. T3 Code writes no thread
+titles or commit messages with an Antigravity that has an MCP server; if you
+used a Google model for them, choose another one in its settings. Gemini CLI is
+optional. For a bank on this computer, run the installer of release 0.32.0 or newer. Antigravity needs the `shim`
 transport. Name every app you use, because the list replaces the saved one. For
 example, with Claude Code, Codex and Antigravity:
 
@@ -15607,9 +15613,11 @@ ops/install.sh --transport shim --client claude,codex,antigravity
 ```
 
 For a bank on another computer, use step 2 below. Without a client list, an
-unattended first install adds Antigravity when `~/.gemini/config` exists. A
-rerun adds it too, unless you chose the saved list yourself, by flag or at the
-prompt. The `all` alias still selects Claude Code, Codex and Gemini CLI.
+unattended first install adds Antigravity when `~/.gemini/config` exists or
+T3 Code's Antigravity has started without a Pseudolife entry. A rerun adds it
+too, unless you chose the saved list yourself, by flag or at the prompt;
+`pseudolife-mcp doctor` and `update` then say that it has no entry. The `all`
+alias still selects Claude Code, Codex and Gemini CLI.
 
 The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
 It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,

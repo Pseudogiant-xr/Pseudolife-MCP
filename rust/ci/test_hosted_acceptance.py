@@ -62,6 +62,7 @@ def test_doctor_may_miss_only_the_dreamer_the_hosted_machine_cannot_sign_in():
                   "the Claude Code CLI is signed out on this machine."):
         assert not judged(dreams=f"no extractor can be reached: {cause}")
     assert not judged(codex_hooks="missing: allowed for Codex")
+    assert not judged(unfinished_update="0.36.0")
     assert not hosted.only_the_dreamer_is_missing(hosted.Result(1, b"Traceback", 0))
 
 

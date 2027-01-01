@@ -130,7 +130,7 @@ def test_sh_an_address_of_this_computer_is_no_client_only_install(bash, tmp_path
     shell = _Shell(bash, tmp_path)
     proc = shell.run(f"YES='' EXTRACTOR='' CLIENT_ONLY='' DAEMON_URL='{url}' ENV_BEGIN='{MANAGED}'\n"
                      f"env_file='{shell.path(tmp_path / 'none.env')}'\n"
-                     + _block("unattended mode") + "\n" + _block("a bank on this computer") + _block("the user's answers") + "\necho WENT_ON\n",
+                     + _block("unattended mode") + "\n" + _block("antigravity here") + _block("a bank on this computer") + _block("the user's answers") + "\necho WENT_ON\n",
                      strict="set -euo pipefail")
     assert proc.returncode == 2 and "  1. Where" in proc.stdout, proc.stdout + proc.stderr
 
@@ -140,7 +140,7 @@ def test_ps_an_address_of_this_computer_is_no_client_only_install(tmp_path, url)
     proc = _PowerShell(tmp_path).run(
         f"$Yes = $false; $Extractor = ''; $ClientOnly = $false; $DaemonUrl = '{url}'\n"
         f"$EnvBegin = '{MANAGED}'; $envFile = '{_q(tmp_path / 'none.env')}'\n"
-        + _ps_block("unattended mode") + "\n" + _ps_block("a bank on this computer") + _ps_block("the user's answers") + "\n'WENT_ON'\n")
+        + _ps_block("unattended mode") + "\n" + _ps_block("antigravity here") + _ps_block("a bank on this computer") + _ps_block("the user's answers") + "\n'WENT_ON'\n")
     assert proc.returncode == 2 and "  1. Where" in _output(proc), _output(proc)
 
 
@@ -150,7 +150,7 @@ def test_sh_a_choice_or_a_rerun_goes_through(bash, tmp_path, given, environment)
     shell = _Shell(bash, tmp_path)
     proc = shell.run(f"YES='' EXTRACTOR='' CLIENT_ONLY='' DAEMON_URL='' ENV_BEGIN='{MANAGED}'\n"
                      f"env_file='{shell.path(tmp_path / 'fixture.env')}'\n{given}\n"
-                     + _block("unattended mode") + "\n" + _block("a bank on this computer") + _block("the user's answers") + "\necho WENT_ON\n",
+                     + _block("unattended mode") + "\n" + _block("antigravity here") + _block("a bank on this computer") + _block("the user's answers") + "\necho WENT_ON\n",
                      strict="set -euo pipefail", extra_env=environment)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert proc.stdout.count("Unattended install: no prompts;") == 1
@@ -174,7 +174,7 @@ def test_ps_a_choice_or_a_rerun_goes_through(tmp_path, given, environment):
     proc = _PowerShell(tmp_path).run(
         "$Yes = $false; $Extractor = ''; $ClientOnly = $false; $DaemonUrl = ''\n"
         f"$EnvBegin = '{MANAGED}'; $envFile = '{_q(tmp_path / 'fixture.env')}'\n{given}\n"
-        + _ps_block("unattended mode") + "\n" + _ps_block("a bank on this computer") + _ps_block("the user's answers") + "\n'WENT_ON'\n",
+        + _ps_block("unattended mode") + "\n" + _ps_block("antigravity here") + _ps_block("a bank on this computer") + _ps_block("the user's answers") + "\n'WENT_ON'\n",
         extra_env=environment)
     assert proc.returncode == 0, _output(proc)
     assert _output(proc).count("Unattended install: no prompts;") == 1
