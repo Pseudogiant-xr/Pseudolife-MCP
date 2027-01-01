@@ -162,13 +162,14 @@ pub(crate) fn set_cut_off(cut: bool) {
 }
 
 /// Runs `command` on this process's own terminal and says whether it
-/// succeeded. One that died by a signal may have left a program at work.
+/// succeeded. Any failure counts as cut off: a failed passkey setup does not
+/// say whether its own `docker restart` is still at work.
 pub(crate) fn run_attended(command: &mut std::process::Command) -> bool {
-    let status = command.status();
-    if status.as_ref().is_ok_and(|status| status.code().is_none()) {
+    let succeeded = command.status().is_ok_and(|status| status.success());
+    if !succeeded {
         set_cut_off(true);
     }
-    status.is_ok_and(|status| status.success())
+    succeeded
 }
 
 fn run_cli_output(

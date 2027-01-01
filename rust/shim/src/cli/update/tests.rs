@@ -2953,14 +2953,15 @@ fn a_command_is_cut_off_unless_it_exits_by_itself() {
     seams::set_cut_off(false);
     run_cli(&["/nonexistent/docker".to_owned()], None, 30, false);
     assert!(!seams::cut_off(), "nothing started");
-    // The same for the passkey setup, which has the terminal to itself.
+    // The passkey setup has the terminal to itself. Its exit code does not
+    // say whether its own `docker restart` was cut off, so a failure counts.
     let attended = |script: &str| {
         seams::set_cut_off(false);
         let ok = seams::run_attended(std::process::Command::new("/bin/sh").args(["-c", script]));
         (ok, seams::cut_off())
     };
     assert_eq!(attended("exit 0"), (true, false));
-    assert_eq!(attended("exit 5"), (false, false), "a refusal");
+    assert_eq!(attended("exit 5"), (false, true), "a failure");
     assert_eq!(attended("kill -9 $$"), (false, true), "a signal");
     seams::set_cut_off(false);
 }
