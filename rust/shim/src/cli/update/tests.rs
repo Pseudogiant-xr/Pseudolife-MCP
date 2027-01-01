@@ -34,29 +34,9 @@ fn direct_client_failure_reports_daemon_success_only_after_a_deploy() {
 }
 
 #[test]
-fn a_client_update_only_reports_a_missing_bank_when_docker_confirmed_it() {
-    use crate::cli::restore_cli::keeper::Done;
-    let mut update = Update::new(Options {
-        as_json: true,
-        ..Options::default()
-    });
-    update.keep_volumes = |skip| skip.map(Done::unchanged);
-    update.protect_volumes(false);
-    update.no_container.set(true);
-    update.protect_volumes(false);
-    assert_eq!(
-        update.report.steps,
-        [
-            "Bank volumes: this client update skipped volume protection",
-            "Bank volumes: no bank was found in the Docker engine selected for this update"
-        ]
-    );
-}
-
-#[test]
 fn an_update_protects_the_volumes_and_never_fails_for_it() {
     use crate::cli::restore_cli::keeper::Done;
-    let run = |options: Options, handed: bool, keep_volumes: KeepVolumes| {
+    let run = |options: Options, handed: bool, keep_volumes: fn(bool) -> Option<Done>| {
         let mut update = Update::new(Options {
             as_json: true,
             ..options
@@ -70,14 +50,14 @@ fn an_update_protects_the_volumes_and_never_fails_for_it() {
         assert_eq!(update.report.exit_code, 0);
         update.report.steps
     };
-    let now: KeepVolumes = |_| {
+    let now: fn(bool) -> Option<Done> = |_| {
         Some(Done {
             changed: true,
             ..Done::unchanged("now")
         })
     };
-    let already: KeepVolumes = |_| Some(Done::unchanged("already"));
-    let failed: KeepVolumes = |_| {
+    let already: fn(bool) -> Option<Done> = |_| Some(Done::unchanged("already"));
+    let failed: fn(bool) -> Option<Done> = |_| {
         Some(Done {
             failed: true,
             ..Done::unchanged("NOT protected")

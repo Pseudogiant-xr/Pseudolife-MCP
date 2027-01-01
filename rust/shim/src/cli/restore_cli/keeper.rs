@@ -381,13 +381,15 @@ const SETTING: &str = "PSEUDOLIFE_KEEP_VOLUMES";
 
 /// What the installer and `update` do: make the container or see that it is
 /// right, unless the user switched it off (`directory` holds that choice).
-/// Client updates supply the reason to skip setup. Return `None` if [`SETTING`] is off.
-pub(in crate::cli) fn set_up(skip: Option<&str>, directory: &Path) -> Option<Done> {
+/// `here`: the installer or a Docker-tier update. `None`: [`SETTING`] is off.
+pub(in crate::cli) fn set_up(here: bool, directory: &Path) -> Option<Done> {
     if std::env::var(SETTING).is_ok_and(|value| value.trim().eq_ignore_ascii_case("off")) {
         return None;
     }
-    Some(if let Some(reason) = skip {
-        Done::unchanged(reason)
+    Some(if !here {
+        Done::unchanged(
+            "Bank volumes: no bank was confirmed through Docker. This update can check only the selected engine, if available",
+        )
     } else {
         match real() {
             Ok(mut docker) => unless_off(&mut docker, directory),
@@ -441,7 +443,7 @@ fn said(kept: Result<Kept, String>) -> Done {
 /// The installer's `keep-volumes ensure|on|off`: the line and the exit code.
 pub(in crate::cli) fn step(step: &str, directory: &Path) -> (String, u8) {
     if step == "ensure" {
-        return set_up(None, directory).map_or((String::new(), 0), |done| {
+        return set_up(true, directory).map_or((String::new(), 0), |done| {
             (done.line, u8::from(done.failed))
         });
     }

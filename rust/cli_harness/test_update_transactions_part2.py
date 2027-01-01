@@ -1968,7 +1968,10 @@ def test_a_server_the_docker_in_use_does_not_have_is_told_and_the_apps_are_updat
         if not unattended:
             assert report["ok"] and report["clients"]["ok"], report
             volumes = [step for step in report["steps"] if "Bank volumes" in step]
-            assert volumes == ["Bank volumes: no bank was found in the Docker engine selected for this update"]
+            assert volumes == [
+                "Bank volumes: no bank was confirmed through Docker. "
+                "This update can check only the selected engine, if available"
+            ]
         # It only looked: no container was changed.
         _only_probes(state_path)
 
