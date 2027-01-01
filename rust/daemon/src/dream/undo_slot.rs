@@ -788,6 +788,12 @@ impl<'a> SlotUndo<'a> {
     /// (a hand confirm) keeps it (#2377).
     fn remove_added(&mut self, row: &Slot) -> String {
         let (e, a, now) = (&row.entity, &row.attribute, self.stamp.now);
+        let converted = row.prev_kind.as_deref() == Some("scalar") && !row.prev().is_empty();
+        // The list took the single value in. One beside it now was set since,
+        // also when it has the same text (#2784).
+        if converted && self.scalar(row).is_some() {
+            return CHANGED_LATER.into();
+        }
         let mut outcome = REVERTED;
         match self.member(row, row.written()) {
             Some(i) if self.somebody_elses(i, row) => return WRITTEN_ELSEWHERE.into(),
@@ -798,7 +804,7 @@ impl<'a> SlotUndo<'a> {
             None if self.scalar(row).is_some() => return CHANGED_LATER.into(),
             None => outcome = ALREADY_GONE,
         }
-        if row.prev_kind.as_deref() != Some("scalar") || row.prev().is_empty() {
+        if !converted {
             return outcome.into();
         }
         let members = self.store.members(e, a);

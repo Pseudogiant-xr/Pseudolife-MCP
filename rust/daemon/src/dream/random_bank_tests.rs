@@ -702,6 +702,11 @@ impl Bench {
             settled &= ok2;
             let mut may = each(&self.may, next(op, ok2));
             if !in_line {
+                if let (Dream(id, _), ForgetNote(gone)) = (at.op, op)
+                    && id == gone
+                {
+                    may.extend(each(&each(&before, next(op, ok2)), |m| vec![m.overtaken()]));
+                }
                 may.extend(each(&each(&before, next(op, ok2)), next(at.op, ok)));
             }
             self.may = distinct(may);
@@ -1334,6 +1339,27 @@ async fn bank_operations() {
         Box::pin(check(&mut runner, seed, steps, &mut found)).await;
     }
     assert!(found.is_empty(), "{}", found.join("\n\n"));
+}
+
+/// Seed 930233: the second dream had read its note when the note was
+/// forgotten. It wrote nothing, and an undo takes back that empty run.
+#[test]
+fn an_undo_takes_the_empty_run_of_an_overtaken_dream_first() {
+    let mut m = Model::default();
+    for op in [
+        Store(3),
+        Set(ROLE, "spruce"),
+        Dream(3, Claims::Value("violin")),
+        Store(25),
+        ForgetNote(25),
+    ] {
+        m = m.after(op).remove(0);
+    }
+    m = m.overtaken();
+    for want in ["violin", "spruce"] {
+        m = m.after(Undo).remove(0);
+        assert_eq!(m.value(ROLE), Some(want));
+    }
 }
 
 #[test]

@@ -2844,3 +2844,62 @@ async fn a_dream_never_saves_an_older_history_over_an_unanswered_commit() {
 async fn a_dream_never_saves_an_older_slot_over_an_unanswered_commit() {
     Box::pin(dream_after_an_unanswered_commit("desk")).await;
 }
+
+/// A Python list under the old spelling survived a forget. On upgrade
+/// it stands beside the newer single value. Neither it nor its sources
+/// may replace what the user wrote, even if the text happens to match.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn undoing_a_conversion_keeps_a_later_value_beside_the_list() {
+    let f = crate::store::gate_tests::open(
+        "later-scalar",
+        "memory:\n  cortex:\n    dream_slot_match_threshold: 0.0\ndream:\n  quarantine_low_trust: false\n",
+    ).await;
+    let attrs = ["latency µs", "delay µs", "control"];
+    for attr in attrs {
+        fact(&f.app, "Sample", attr, "granite", None).await;
+    }
+    let changes = attrs.map(|a| (claim("Sample", a, "violin", Some("add")), None));
+    let id = pass_over(&f.svc, &f.ready, &[], &changes, &[]).await;
+
+    // Python folded U+00B5 to U+03BC. The old delete missed those rows.
+    sql(
+        &f.ready,
+        "UPDATE facts SET attribute_norm = replace(attribute_norm, 'µ', 'μ') \
+                   WHERE kind = 'member' AND attribute IN ('latency µs', 'delay µs')",
+    )
+    .await;
+    for (attr, value) in [("latency µs", "harbor"), ("delay µs", "granite")] {
+        let args = json!({"scope":"fact","entity":"Sample","attribute":attr});
+        let out = tool(&f.app, "memory_forget", args).await;
+        assert!(out["removed"].as_u64().unwrap() >= 2, "{out}");
+        fact(&f.app, "Sample", attr, value, Some("user")).await;
+    }
+    let f = Box::pin(f.reopen()).await;
+    let before = attrs.map(|a| resident(&f.ready, "Sample", a));
+    for rows in &before[..2] {
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(
+            rows.iter().any(|r| r.2 == "scalar" && r.3 == ["user"]),
+            "{rows:?}"
+        );
+    }
+    let rolled = rollback(&f.app, Some(json!(id))).await;
+    for (attr, rows) in attrs.iter().zip(&before).take(2) {
+        holds(&f.ready, "Sample", attr, rows.clone(), &rolled).await;
+        assert_eq!(outcome(&rolled, attr), "skipped:superseded_by_later");
+    }
+    assert_eq!(outcome(&rolled, "control"), "reverted");
+    let f = Box::pin(f.reopen()).await;
+    for (attr, rows) in attrs.iter().zip(&before).take(2) {
+        holds(&f.ready, "Sample", attr, rows.clone(), &rolled).await;
+    }
+    holds(
+        &f.ready,
+        "Sample",
+        "control",
+        vec![scalar("granite", &["agent"], &[])],
+        &rolled,
+    )
+    .await;
+}
