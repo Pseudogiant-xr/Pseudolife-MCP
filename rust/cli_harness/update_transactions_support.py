@@ -35,7 +35,9 @@ def _native_binary():
 
 
 def _await_file(path, process):
-    deadline = time.monotonic() + 30
+    # Only a hang ends here. An update makes up to 90 stand-in calls before its
+    # health check, each a new Python: 30 s of them on a slow Windows machine.
+    deadline = time.monotonic() + 120
     while not path.exists() and time.monotonic() < deadline:
         assert process.poll() is None, "fixture exited before readiness"
         time.sleep(0.02)
