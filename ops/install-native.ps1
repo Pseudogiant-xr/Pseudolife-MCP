@@ -4529,7 +4529,8 @@ if ($shimAutostartFamily) {
             }
         } elseif ($autostartCode -ne 0) {
             Write-Warning "Shim autostart registration or start failed (see the message above)."
-            $script:extractorAutostartFailure = "Shim autostart registration or start failed. Fix the reported error and rerun the installer with the same extractor mode."
+            $shimSignIn = if ($shimAutostartFamily -eq "claude") { "If Claude Code is signed out, run claude and sign in" } else { "If Codex is signed out, run codex login and sign in" }
+            $script:extractorAutostartFailure = "Shim autostart registration or start failed. $shimSignIn; otherwise fix the error reported above. Then rerun the installer with the same extractor mode."
             Write-Host "  Re-run later in a normal (not elevated) pwsh once the message above is dealt with: & `"$($script:shimInstallPath)`" $(& $typed $autostartArgs)"
             # Only on a free port: on Windows a second shim fails to bind while one listens.
             if (-not (Get-NetTCPConnection -LocalPort $ShimPort -State Listen -ErrorAction SilentlyContinue)) {
@@ -4599,12 +4600,17 @@ if (-not $ClientOnly) {
 # >>> daily backup >>>
 # This computer runs the bank, so its scheduler backs it up every day, through
 # the installed client. A bank that something already backs up gets no second
-# job. A failure says why and never fails the install.
+# job. A failure says why, and the end of the run names it.
+$script:backupJobFailure = ""
 if (-not $ClientOnly) {
     $null = Install-ShimOnce
     & {
         $PSNativeCommandUseErrorActionPreference = $false
-        foreach ($backupLine in @(Invoke-NativeHelper backup-job ensure)) { if ($backupLine) { Step $backupLine } }
+        $backupSaid = @(Invoke-NativeHelper backup-job ensure | Where-Object { $_ })
+        if ($LASTEXITCODE) {
+            $script:backupJobFailure = if ($backupSaid) { $backupSaid -join " " } else { "Daily backup: NOT set up: the client gave no reason." }
+        }
+        foreach ($backupLine in $backupSaid) { Step $backupLine }
     }
 }
 # <<< daily backup <<<
@@ -5068,6 +5074,9 @@ function Get-ClientSetupWarnings {
     }
     if ($script:endpointWantsKey -and -not (Test-DreamKeyGiven)) {
         "The model that reads the notes (${Extractor}): The server wants a key. Set PSEUDOLIFE_DREAM_API_KEY in ops/.env, outside the installer's managed block, and rerun the installer."
+    }
+    if ($script:backupJobFailure) {
+        "$($script:backupJobFailure.TrimEnd('.')). Until then, run pseudolife-mcp backup by hand or from a scheduler of your own; pseudolife-mcp backup --unschedule ends this reminder."
     }
     if ($script:clientScheduleState -eq "failed") { "Automatic client updates were not scheduled. See the line about them above." }
     $script:optionalStepsOpen | Where-Object { $_ }

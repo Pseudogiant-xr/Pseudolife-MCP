@@ -469,11 +469,15 @@ def test_an_instruction_write_failure_is_named_at_the_end(tmp_path, shell):
     ]
 
 
-EXTRACTOR_FAILURE = (
-    "Shim autostart registration or start failed. "
-    "Fix the reported error and rerun the installer with the same extractor mode."
-)
-NAMED_EXTRACTOR_FAILURE = "The model that reads the notes (claude-only): " + EXTRACTOR_FAILURE
+def _extractor_failure(app, command):
+    # A signed-out app is the usual cause, and only the service's own answer shows it.
+    return (
+        f"Shim autostart registration or start failed. If {app} is signed out, run {command} and sign in; "
+        "otherwise fix the error reported above. Then rerun the installer with the same extractor mode."
+    )
+
+
+NAMED_EXTRACTOR_FAILURE = "The model that reads the notes (claude-only): " + _extractor_failure("Claude Code", "claude")
 
 
 def _run_extractor_fixture(runner, *, mode="", answer=None, locked=False, macos=False, answers=False, signed_out=False):
@@ -677,7 +681,7 @@ def test_new_explicit_extractor_replaces_the_saved_marker(tmp_path, shell):
     runner = _PowerShell(tmp_path) if shell == "powershell" else _Shell(shell, tmp_path)
     proc = _run_extractor_fixture(runner, mode="openai-only")
     assert proc.returncode == 5, proc.stdout + proc.stderr
-    assert needs_you(proc.stdout) == ["The model that reads the notes (openai-only): " + EXTRACTOR_FAILURE]
+    assert needs_you(proc.stdout) == ["The model that reads the notes (openai-only): " + _extractor_failure("Codex", "codex login")]
     record = env_file.read_text(encoding="utf-8")
     assert "PSEUDOLIFE_INSTALL_EXTRACTOR_REQUESTED=openai-only\n" in record
     assert "PSEUDOLIFE_INSTALL_EXTRACTOR_REQUESTED=claude-only\n" not in record
