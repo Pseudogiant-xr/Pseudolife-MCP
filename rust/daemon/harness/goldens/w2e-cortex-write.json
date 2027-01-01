@@ -15045,9 +15045,7 @@
     "support": [
      "assistant"
     ],
-    "provenance": [
-     "entry:of_a_list"
-    ],
+    "provenance": [],
     "slot_embedding": false,
     "embedding": [
      0.0,

@@ -49,10 +49,6 @@ use super::cortex_write::add_unique;
 /// with a nonnumeric suffix so this never names a note. A removal is
 /// not a source of the member and an undo never carries it forward.
 pub const REMOVED_BY_HAND: &str = "entry:removed_by_hand";
-/// On an open question: its value is an entry for the list at the slot, so an
-/// accept must not make it the slot's single value. Like
-/// [`REMOVED_BY_HAND`] no source, and never carried forward.
-pub const LIST_ENTRY: &str = "entry:of_a_list";
 pub const HAND: &str = "hand";
 pub const UNATTRIBUTED: &str = "unattributed";
 pub const ENTRY_PREFIX: &str = "entry:";
@@ -141,7 +137,7 @@ fn is_marker(token: &str) -> bool {
 pub fn source_tokens(provenance: &[String]) -> Vec<String> {
     provenance
         .iter()
-        .filter(|t| is_reserved(t) && *t != REMOVED_BY_HAND && *t != LIST_ENTRY)
+        .filter(|t| is_reserved(t) && *t != REMOVED_BY_HAND)
         .cloned()
         .collect()
 }

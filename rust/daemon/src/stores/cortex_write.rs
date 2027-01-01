@@ -648,19 +648,7 @@ impl CortexStore {
         }
         let current = self.current.get(&key).copied();
         self.dirty_slots.insert(key);
-        if current.is_none() {
-            return self.contend_entry(w, NO_NOTE_NAMED);
-        }
         self.contend(current, w, NO_NOTE_NAMED)
-    }
-
-    /// Parks an entry of the list at the slot, marked as one: an accept reads
-    /// it when the list is empty by then.
-    pub(super) fn contend_entry(&mut self, w: &FactWrite<'_>, reason: &str) -> WriteOutcome {
-        let got = self.contend(None, w, reason);
-        let marks = &mut self.records[got.record].provenance;
-        add_unique(marks, super::sources::LIST_ENTRY);
-        got
     }
 
     /// The write's stamp is not older than the current record's: a later

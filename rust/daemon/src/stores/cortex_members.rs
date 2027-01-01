@@ -517,7 +517,7 @@ impl CortexStore {
             // Joining a set another tier built changes it: park,
             // currentless (`cortex.py:995-1009`).
             self.dirty_slots.insert(key.clone());
-            let parked = self.contend_entry(&w.as_fact(None), "member_add_blocked_assistant");
+            let parked = self.contend(None, &w.as_fact(None), "member_add_blocked_assistant");
             return outcome(parked.action, Some(parked.record));
         }
         if members.len() >= MAX_CURRENT_MEMBERS {
@@ -1642,7 +1642,9 @@ mod tests {
             };
             assert_eq!(s.add_member(&unsure).action, "contested");
             assert_eq!(s.members("Team", "guests").len(), others.len());
-            // The accept refuses, and the add it names settles the question.
+            // An accept is refused while the list has entries. On an empty
+            // list it stores a single value, and the add the guide names
+            // brings the entry back and settles the question.
             let accept = |s: &mut CortexStore| {
                 let got = s.resolve(
                     "Team",
@@ -1657,71 +1659,19 @@ mod tests {
                 );
                 got.map(|o| o.action)
             };
-            assert_eq!(accept(&mut s), Some("refused"), "{others:?}");
+            let mut accepted = s.clone();
+            if others.is_empty() {
+                assert_eq!(accept(&mut accepted), Some("superseded"));
+                assert_eq!(accepted.lookup("Team", "guests").unwrap().value, "Kim");
+                assert!(accepted.members("Team", "guests").is_empty());
+            } else {
+                assert_eq!(accept(&mut accepted), Some("refused"));
+            }
             let back = add("Team", "guests", "Kim", vec![1.0], 50.0);
             assert_eq!(s.add_member(&back).action, "member_added");
             assert!(s.contenders_for("Team", "guests").is_empty());
-            let marks = &s.members("Team", "guests").pop().unwrap().provenance;
-            assert!(!marks.iter().any(|t| t == super::super::sources::LIST_ENTRY));
+            assert!(s.lookup("Team", "guests").is_none());
         }
-    }
-
-    /// An assistant's entry that waits beside a list stays an entry when the
-    /// list is emptied before somebody accepts it.
-    #[test]
-    fn an_assistant_s_entry_that_waits_makes_no_single_value() {
-        let mut s = CortexStore::default();
-        s.add_member(&add("Team", "guests", "Kim", vec![1.0], 10.0));
-        let proposed = MemberWrite {
-            support: Some("assistant".into()),
-            ..dreamed("Robin", 20.0, 15.0)
-        };
-        assert_eq!(s.add_member(&proposed).action, "contested");
-        s.remove_member("Team", "guests", "Kim", 30.0, None, false);
-        let got = s.resolve(
-            "Team",
-            "guests",
-            true,
-            40.0,
-            "user",
-            None,
-            false,
-            None,
-            &Source::Hand,
-        );
-        assert_eq!(got.unwrap().action, "refused");
-        assert!(s.lookup("Team", "guests").is_none());
-    }
-
-    /// The near miss: a value that waits for another reason where the same
-    /// text was an entry once. An accept makes it the single value.
-    #[test]
-    fn a_value_that_was_an_entry_once_is_still_accepted() {
-        let mut s = CortexStore::default();
-        s.add_member(&add("Team", "guests", "Kim", vec![1.0], 10.0));
-        s.remove_member("Team", "guests", "Kim", 20.0, None, false);
-        s.records[0]
-            .provenance
-            .push(super::super::sources::REMOVED_BY_HAND.into());
-        let kim = dreamed("Kim", 30.0, 25.0);
-        let waits = FactWrite {
-            force_contend: true,
-            ..kim.as_fact(None)
-        };
-        assert_eq!(s.write_fact(&waits).unwrap().action, "contested");
-        let got = s.resolve(
-            "Team",
-            "guests",
-            true,
-            40.0,
-            "user",
-            None,
-            false,
-            None,
-            &Source::Hand,
-        );
-        assert_eq!(got.unwrap().action, "superseded");
-        assert_eq!(s.lookup("Team", "guests").unwrap().value, "Kim");
     }
 
     /// A value that becomes the first entry of a list keeps when somebody

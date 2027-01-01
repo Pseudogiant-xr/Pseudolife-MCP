@@ -2870,8 +2870,9 @@ by the rules above.
   the change log gets a line. An open question that somebody raised keeps its
   place, and the claim changes nothing.
 - An entry that waits this way comes back with `memory_set_add`. Accepting the
-  question is refused while the slot holds a list, and also when that list is
-  empty by now, since the entry would become the slot's single value.
+  question is refused while the slot holds a list. If the list is empty by the
+  time you accept, the value is stored as a single value; use `memory_set_add`
+  instead to put it in the list.
 - An entry that somebody took out of a list can still come back from an older
   note when the list was emptied and a dream has since put a single value in the
   slot.

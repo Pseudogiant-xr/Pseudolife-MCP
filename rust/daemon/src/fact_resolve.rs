@@ -114,20 +114,12 @@ impl ResolveArgs {
         )
     }
 
-    /// `slot_holds_set`: an accept cannot replace a set's members, or make a
-    /// single value of an entry taken out of a set that is now empty
-    /// (`emptied`); the parked value joins as a member instead, or is
-    /// discarded.
-    fn set_slot_hint(&self, value: &str, emptied: bool) -> String {
+    /// `slot_holds_set`: an accept cannot replace a set's members; the
+    /// parked value joins as a member instead, or is discarded.
+    fn set_slot_hint(&self, value: &str) -> String {
         let slot = self.slot();
-        let cause = if emptied {
-            "This value is meant as a member of the set at this slot, which is empty now, so \
-             accepting it would make a single value of the set."
-        } else {
-            "The slot holds a set, so a contender cannot replace its value."
-        };
         format!(
-            "{cause} To keep the \
+            "The slot holds a set, so a contender cannot replace its value. To keep the \
              parked value, add it as a member, which settles it: memory_set_add({slot}, \
              member={}). To drop it: memory_fact_resolve({slot}, accept=False). An add that \
              answers member_confirmed (a member with the same text already holds the value) \
@@ -223,8 +215,7 @@ pub(crate) async fn cortex_resolve(
     match res.action {
         "refused" => {
             let value = &copy.store.records[res.record].value;
-            let emptied = copy.store.members(&a.entity, &a.attribute).is_empty();
-            return Ok(a.unresolved_hinted("slot_holds_set", a.set_slot_hint(value, emptied)));
+            return Ok(a.unresolved_hinted("slot_holds_set", a.set_slot_hint(value)));
         }
         "refused_direct" => return Ok(a.unresolved("direct_write")),
         "refused_changed" => return Ok(a.unresolved("contender_changed")),
@@ -294,7 +285,7 @@ mod tests {
     fn hinted_refusals_name_the_cause_and_the_next_call() {
         let a = ResolveArgs::new("Atlas Cluster", "it's", true);
         let slot = "entity='Atlas Cluster', attribute=\"it's\"";
-        let v = a.unresolved_hinted("slot_holds_set", a.set_slot_hint("bob", false));
+        let v = a.unresolved_hinted("slot_holds_set", a.set_slot_hint("bob"));
         let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["resolved", "reason", "entity", "attribute", "hint"]);
         let hint = v["hint"].as_str().unwrap();

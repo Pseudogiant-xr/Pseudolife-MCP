@@ -211,8 +211,8 @@ async fn a_claim_that_names_no_note_waits_beside_a_later_correction() {
     hold(&ready, corrected(), &rolled.to_string()).await;
 }
 
-/// The question about the last entry of a list that somebody emptied: an
-/// accept makes no single value of the list and names the add that answers it.
+/// The question about the last entry of a list that somebody emptied: an add
+/// brings it back as an entry and settles the question, as the guide says.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn an_entry_that_waits_comes_back_to_an_empty_list_as_an_entry() {
@@ -226,22 +226,6 @@ async fn an_entry_that_waits_comes_back_to_an_empty_list_as_an_entry() {
     add.1 = None;
     pass_over(&svc, &ready, &[NOTES[2], NOTES[8]], &[add], &[]).await;
     let waits = want(&[("Jenkins", "contested")]);
-    assert_eq!(live(&ready, "tools").await, waits);
-    // A start reads what the question is from its row, not from the history.
-    svc.compact_superseded(&ready, 0, 0.0).await;
-    let dim = ready.embedder.embedding_dim();
-    let started = crate::stores::cortex::hydrate(ready.storage.client(), dim).await;
-    ready.cortex.write(|s| {
-        *s = started.unwrap();
-        s.records.retain(|r| r.status != "removed");
-        s.reindex();
-    });
-    let args = json!({"entity": "Team", "attribute": "tools", "accept": true});
-    let out = tool(&app, "memory_fact_resolve", args).await;
-    assert_eq!(out["reason"], "slot_holds_set", "{out}");
-    let add = "memory_set_add(entity='Team', attribute='tools', member='Jenkins')";
-    let hint = out["hint"].as_str().unwrap();
-    assert!(hint.contains(add) && hint.contains("empty now"), "{hint}");
     assert_eq!(live(&ready, "tools").await, waits);
     entry(&app, "memory_set_add", "tools", "Jenkins").await;
     assert_eq!(live(&ready, "tools").await, want(&[("Jenkins", "member")]));
