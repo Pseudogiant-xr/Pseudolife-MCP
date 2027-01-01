@@ -1788,58 +1788,14 @@
    "home": null,
    "utc_offset": 0,
    "exit": 0,
-   "stdout": "dXNhZ2U6IHBzZXVkb2xpZmUtbWNwIG1haW50YWluZXIgWy1oXQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICB7c2V0dXAsZW5yb2wtY29kZSxjb25maXJtLHJldm9rZSxyZXNldCxsaXN0fQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAuLi4KCkhvc3Qtc2lkZSBtYW5hZ2VtZW50IG9mIHRoZSBtYWludGFpbmVyJ3MgcGFzc2tleXMgKG9wZXJhdG9yLW9ubHkpLiBSZWFkcwpQU0VVRE9MSUZFX01DUF9EQVRBQkFTRV9VUkwsIG9yIHRoZSBsaXRlIHRpZXIncyBiYW5rLCBlbHNlIHJ1bnMgaW5zaWRlIHRoZQpwc2V1ZG9saWZlLW1jcC1kYWVtb24gY29udGFpbmVyIHdoZW4gaXQgcnVucyBoZXJlLgoKcG9zaXRpb25hbCBhcmd1bWVudHM6CiAge3NldHVwLGVucm9sLWNvZGUsY29uZmlybSxyZXZva2UscmVzZXQsbGlzdH0KICAgIHNldHVwICAgICAgICAgICAgICAgZ3VpZGVkOiB0aGUgQ29uc29sZSdzIEhUVFBTIG5hbWUsIHRoZSBkYWVtb24ncyBjb25maWcKICAgICAgICAgICAgICAgICAgICAgICAgYW5kIHRoZSBmaXJzdCBwYXNza2V5IChzZWUgYG1haW50YWluZXIgc2V0dXAgLS1oZWxwYCkKICAgIGVucm9sLWNvZGUgICAgICAgICAgcHJpbnQgYSBvbmUtdGltZSBjb2RlIGZvciB0aGUgZmlyc3QgcGFzc2tleQogICAgY29uZmlybSAgICAgICAgICAgICBhY3RpdmF0ZSB0aGUgcGVuZGluZyBib290c3RyYXAgcGFzc2tleQogICAgcmV2b2tlICAgICAgICAgICAgICByZXZva2Ugb25lIHBhc3NrZXkKICAgIHJlc2V0ICAgICAgICAgICAgICAgcmV2b2tlIGV2ZXJ5IHBhc3NrZXksIHJvdGF0ZSB0aGUgc2VjcmV0LCByZW9wZW4KICAgICAgICAgICAgICAgICAgICAgICAgYm9vdHN0cmFwCiAgICBsaXN0ICAgICAgICAgICAgICAgIHByaW50IGV2ZXJ5IHBhc3NrZXkKCm9wdGlvbnM6CiAgLWgsIC0taGVscCAgICAgICAgICAgIHNob3cgdGhpcyBoZWxwIG1lc3NhZ2UgYW5kIGV4aXQK",
+   "stdout": "dXNhZ2U6IHBzZXVkb2xpZmUtbWNwIG1haW50YWluZXIgWy1oXQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICB7c2V0dXAsZW5yb2wtY29kZSxjb25maXJtLHJldm9rZSxyZXNldCxsaXN0fQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAuLi4KCkhvc3Qtc2lkZSBtYW5hZ2VtZW50IG9mIHRoZSBtYWludGFpbmVyJ3MgcGFzc2tleXMgKG9wZXJhdG9yLW9ubHkpLiBSZWFkcwpQU0VVRE9MSUZFX01DUF9EQVRBQkFTRV9VUkwsIGVsc2UgcnVucyBpbnNpZGUgdGhlIHBzZXVkb2xpZmUtbWNwLWRhZW1vbgpjb250YWluZXIgd2hlbiBpdCBydW5zIGhlcmUuCgpwb3NpdGlvbmFsIGFyZ3VtZW50czoKICB7c2V0dXAsZW5yb2wtY29kZSxjb25maXJtLHJldm9rZSxyZXNldCxsaXN0fQogICAgc2V0dXAgICAgICAgICAgICAgICBndWlkZWQ6IHRoZSBDb25zb2xlJ3MgSFRUUFMgbmFtZSwgdGhlIGRhZW1vbidzIGNvbmZpZwogICAgICAgICAgICAgICAgICAgICAgICBhbmQgdGhlIGZpcnN0IHBhc3NrZXkgKHNlZSBgbWFpbnRhaW5lciBzZXR1cCAtLWhlbHBgKQogICAgZW5yb2wtY29kZSAgICAgICAgICBwcmludCBhIG9uZS10aW1lIGNvZGUgZm9yIHRoZSBmaXJzdCBwYXNza2V5CiAgICBjb25maXJtICAgICAgICAgICAgIGFjdGl2YXRlIHRoZSBwZW5kaW5nIGJvb3RzdHJhcCBwYXNza2V5CiAgICByZXZva2UgICAgICAgICAgICAgIHJldm9rZSBvbmUgcGFzc2tleQogICAgcmVzZXQgICAgICAgICAgICAgICByZXZva2UgZXZlcnkgcGFzc2tleSwgcm90YXRlIHRoZSBzZWNyZXQsIHJlb3BlbgogICAgICAgICAgICAgICAgICAgICAgICBib290c3RyYXAKICAgIGxpc3QgICAgICAgICAgICAgICAgcHJpbnQgZXZlcnkgcGFzc2tleQoKb3B0aW9uczoKICAtaCwgLS1oZWxwICAgICAgICAgICAgc2hvdyB0aGlzIGhlbHAgbWVzc2FnZSBhbmQgZXhpdAo=",
    "stderr": "",
    "window": [
-    1793646438.6247544,
-    1793646438.7977657
+    1798779647.2200913,
+    1798779647.2274024
    ],
-   "arm": "python",
+   "arm": "rust",
    "seed_secret": "2036c53907c0e684275295ec28f183d2fc6ec2db0c903858a52fc56e9f87b0e7",
-   "shown": {
-    "phoneKey_qua": [
-     1782950520,
-     null
-    ],
-    "twinAB1keyDA": [
-     1782950580,
-     null
-    ],
-    "-dashKeyAAAA": [
-     1782864060,
-     1782864360
-    ],
-    "cancelXdRevo": [
-     1782950700,
-     null
-    ],
-    "twinAB2keyEA": [
-     1782950640,
-     null
-    ]
-   },
-   "local_times": {
-    "phoneKey_qua": [
-     "2026-07-02 00:02",
-     null
-    ],
-    "twinAB1keyDA": [
-     "2026-07-02 00:03",
-     null
-    ],
-    "-dashKeyAAAA": [
-     "2026-07-01 00:01",
-     "2026-07-01 00:06"
-    ],
-    "cancelXdRevo": [
-     "2026-07-02 00:05",
-     null
-    ],
-    "twinAB2keyEA": [
-     "2026-07-02 00:04",
-     null
-    ]
-   },
    "db": "unchanged",
    "files": {
     "cwd": "dir"
@@ -2117,6 +2073,12 @@
    "rust_tree": "clean",
    "platform": "linux",
    "candidate_sha256": "0ebf3706c72875af1e544da97636ef95d6c3d458152c93170edbc9d839c59617"
+  },
+  "defer-help": {
+   "commit": "5f83f69161043e4ce91766c6a57b5aa0ac3b31a8",
+   "rust_tree": "clean",
+   "platform": "linux",
+   "candidate_sha256": "3aabf5637a861a072759eb53d39baa9f182f58dc4f53a9ee1c1887ab85b3f8c1"
   },
   "defer-list-stdout-closed": {
    "commit": "0e2573f04d41c9de41a899a4ec521a8d50b485ff",
