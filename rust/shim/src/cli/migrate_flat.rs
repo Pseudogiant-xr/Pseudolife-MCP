@@ -32,6 +32,7 @@ const HELP: &str = "usage: pseudolife-mcp migrate-flat --apply --data-dir PATH -
        pseudolife-mcp migrate-flat --docker [--container NAME] [--image IMAGE] --apply --external-recovery-verified
 
 Back up and flatten a stopped bank. Set PSEUDOLIFE_MCP_DATABASE_URL.
+Do not edit config.yaml or let other programs edit it while this command runs.
 Native execution also requires pseudolife-daemon and pg_dump on the bank host.
 --docker runs it from the Docker host instead, in the daemon image (by default
 the one matching this client), against the stopped daemon container (by
@@ -257,7 +258,17 @@ fn back_up_if_replaceable<T>(
     backup()
 }
 
-fn replace_config(path: &Path, bytes: &[u8]) -> Result<(), String> {
+#[cfg(unix)]
+fn require_config_owner(path: &Path, account: u32) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.uid() == account) {
+        Ok(())
+    } else {
+        Err("cannot replace the installed config as a different account; retry as the owner of config.yaml".into())
+    }
+}
+
+fn replace_config(path: &Path, before: &[u8], bytes: &[u8]) -> Result<(), String> {
     let temporary = path.with_file_name(format!(
         ".migrate-flat.config.{}.part",
         uuid::Uuid::new_v4().simple()
@@ -274,6 +285,11 @@ fn replace_config(path: &Path, bytes: &[u8]) -> Result<(), String> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
+        if fs::read(path)? != before {
+            return Err(std::io::Error::other(
+                "config.yaml changed during migration",
+            ));
+        }
         fs::rename(&temporary, path)?;
         #[cfg(unix)]
         fs::File::open(path.parent().unwrap())?.sync_all()?;
@@ -364,11 +380,16 @@ async fn finish_locked(
     }
 
     // A retry may see the old target, the upgraded target after a lost
-    // COMMIT, or a sufficient flat layout with unrelated edits. Never
-    // replace an owner's edited custom band.
+    // COMMIT, or a sufficient flat layout with unrelated edits.
     let limit = if original || (replaced && recorded < minimum) || planned["flat_preset"] == true {
         if current != target {
-            replace_config(path, rendered)?;
+            // Replacing an installed target creates a private file. A
+            // retry as root must not take it away from the daemon account.
+            #[cfg(unix)]
+            if !original {
+                require_config_owner(path, rustix::process::geteuid().as_raw())?;
+            }
+            replace_config(path, &raw, rendered)?;
         }
         marker["capacity"] = planned["capacity"].clone();
         marker["target_sha256"] = target.into();
@@ -382,6 +403,11 @@ async fn finish_locked(
         marker["target_sha256"] = current.into();
         size.into()
     };
+    if marker["target_sha256"] != hash(&read_config(path)?) {
+        return Err(
+            "config.yaml changed during migration; check the flat band before retrying".into(),
+        );
+    }
     marker["complete"] = Value::Bool(true);
     client
         .execute(
@@ -604,7 +630,7 @@ fn report(result: &Value) -> String {
         result["capacity"]
     );
     if result["entries"].as_i64().unwrap() >= result["capacity"].as_i64().unwrap() {
-        text.push_str("The bank is full and each new note deletes an old one. Raise max_entries for the flat band in config.yaml before starting the server to make room.\n");
+        text.push_str("The bank is full and each new note deletes an old one. In config.yaml, set memory.miras.preset to custom and memory.miras.bands to a list with one balanced band named flat. Set max_entries above the note count before starting the server.\n");
     }
     text
 }
@@ -2117,8 +2143,10 @@ mod tests {
             for phrase in [
                 "bank is full",
                 "each new note deletes an old one",
-                "max_entries",
-                "flat",
+                "memory.miras.preset to custom",
+                "memory.miras.bands",
+                "balanced band named flat",
+                "max_entries above",
                 "config.yaml",
                 "before starting",
             ] {
@@ -2129,6 +2157,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_config_edited_during_planning_is_not_replaced() {
+        let dir = std::env::temp_dir().join(format!("migrate-edit-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.yaml");
+        let edited = b"max_entries: 16000\n";
+        fs::write(&path, edited).unwrap();
+        let result = replace_config(&path, b"max_entries: 7000\n", b"max_entries: 10000\n");
+        assert_eq!(fs::read(&path).unwrap(), edited);
+        assert!(result.unwrap_err().contains("changed"));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_retry_cannot_hand_the_config_to_another_owner() {
+        let path = std::env::temp_dir().join(format!("migrate-owner-{}", uuid::Uuid::new_v4()));
+        fs::write(&path, b"memory: {}\n").unwrap();
+        let me = rustix::process::geteuid().as_raw();
+        require_config_owner(&path, me).unwrap();
+        assert!(
+            require_config_owner(&path, me ^ 1)
+                .unwrap_err()
+                .contains("owner")
+        );
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -2272,7 +2329,7 @@ mod tests {
             "migrate-flat-replace-{}",
             uuid::Uuid::new_v4().simple()
         ));
-        let error = replace_config(&dir.join("config.yaml"), b"x").unwrap_err();
+        let error = replace_config(&dir.join("config.yaml"), b"y", b"x").unwrap_err();
         assert!(error.starts_with("config replacement failed ("), "{error}");
         assert!(!error.contains("nothing changed"), "{error}");
         #[cfg(unix)]
@@ -2280,7 +2337,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             fs::create_dir(&dir).unwrap();
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
-            let result = replace_config(&dir.join("config.yaml"), b"x");
+            let result = replace_config(&dir.join("config.yaml"), b"y", b"x");
             let bypasses = fs::write(dir.join("root-check"), b"").is_ok();
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
             fs::remove_dir_all(&dir).unwrap();

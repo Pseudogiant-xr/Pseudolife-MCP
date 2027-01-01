@@ -4014,7 +4014,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
 
   **Moving an existing bank to flat:** first rehearse restoring the exact
   bank **and its config** with your own tooling. An automatic paired
-  restore for an explicit database URL is not available.
+  restore for an explicit database URL is not available. Do not edit
+  `config.yaml` or let other programs edit it while this command runs.
 
   - **On a Docker install** (the installers' and release Compose stack),
     on the Docker host:
@@ -4051,11 +4052,13 @@ The LongMemEval measurements cited in this section came from the Python engine.
     the `docker cp` that copies it to the host, then the `docker start`
     that brings the daemon back (a retired Python daemon then moves to the
     Rust daemon with `pseudolife-mcp update`).
-  - **On a native install**: stop the daemon and use
+  - **On a native install**: stop the daemon and, as the daemon account, run
     `pseudolife-mcp migrate-flat --apply --data-dir PATH --external-recovery-verified`
     on the bank host, with `PSEUDOLIFE_MCP_DATABASE_URL` set to that stopped
     bank. Native execution needs both `pseudolife-mcp` and
-    `pseudolife-daemon` installed, plus PostgreSQL's `pg_dump`.
+    `pseudolife-daemon` installed, plus PostgreSQL's `pg_dump`. On Unix a
+    retry that needs to replace an already installed flat config must run
+    as the owner of that file.
 
   Without the explicit recovery acknowledgement, the command refuses
   before accessing the bank or config. With it, the command:
