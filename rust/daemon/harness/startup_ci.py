@@ -183,6 +183,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::journal::a_trace_under_an_old_name_reaches_the_removed_member",
     "dream::run::preimage_tests::forget_sources::journal::a_disconnect_after_forget_commit_stops_digest_writes",
     "dream::run::preimage_tests::forget_sources::journal::a_disconnect_before_forget_commit_allows_digest_writes",
+    "dream::run::preimage_tests::forget_sources::journal::replacing_a_digest_stops_extraction_but_preserves_undo_sources",
     "dream::run::preimage_tests::forget_sources::journal::forget_clears_both_sides_and_undo_keeps_the_earlier_sources",
     "dream::run::preimage_tests::forget_sources::journal::confirmations_survive_until_the_last_source_goes",
     "dream::run::preimage_tests::forget_sources::journal::a_refused_scrub_or_delete_rolls_back_the_other",

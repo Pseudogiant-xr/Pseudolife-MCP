@@ -173,12 +173,11 @@ impl Journal {
         // still agree. On failure roll back the copy and retry the batch.
         use crate::stores::sources::EntryState;
         let states = crate::fact_set::read_entry_states(c, &self.inputs).await?;
-        if self.inputs.iter().any(|id| {
-            !matches!(
-                states.get(id),
-                Some(EntryState::Live | EntryState::Superseded)
-            )
-        }) {
+        if self
+            .inputs
+            .iter()
+            .any(|id| !states.get(id).copied().is_some_and(EntryState::dream_input))
+        {
             anyhow::bail!("dream input changed during the write");
         }
         if !crate::mutants::active("mcp-dream-run-no-journal") {

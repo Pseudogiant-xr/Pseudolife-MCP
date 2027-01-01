@@ -523,6 +523,21 @@ async fn a_trace_under_an_old_name_reaches_the_removed_member() {
     );
 }
 
+async fn store_digest(svc: &Arc<Service>, ready: &Arc<Ready>, digest: &str) -> i64 {
+    let args = json!({"text":digest,"source":"digest"});
+    crate::store::memory_store(
+        svc,
+        ready,
+        &svc.config.memory,
+        &caller(),
+        "fixture",
+        args.as_object().unwrap(),
+    )
+    .await
+    .unwrap();
+    *live_digests(ready).first().unwrap()
+}
+
 async fn digest_after_disconnect(committed: bool) {
     let f = open("digest-disconnect", "").await;
     let (svc, ready) = (&f.svc, &f.ready);
@@ -536,18 +551,7 @@ async fn digest_after_disconnect(committed: bool) {
     let note = "We met in Perth.";
     let digest = "Session digest: Perth hosted the fair.";
     store_note(svc, ready, &who, note).await;
-    let args = json!({"text":digest,"source":"digest"});
-    crate::store::memory_store(
-        svc,
-        ready,
-        &svc.config.memory,
-        &who,
-        "fixture",
-        args.as_object().unwrap(),
-    )
-    .await
-    .unwrap();
-    let d = *live_digests(ready).first().unwrap();
+    let d = store_digest(svc, ready, digest).await;
     let b = store_note(svc, ready, &who, "Azul joined the games.").await;
     let entries = parse_entries(
         &json!({"entries":[{"db_id":d,"text":digest},{"db_id":b,"text":"Azul joined the games."}]}),
@@ -631,6 +635,78 @@ async fn digest_after_disconnect(committed: bool) {
             .unwrap_or(0),
         if committed { 2 } else { 0 }
     );
+
+    // A new pass must not acknowledge the surviving notes while throwing
+    // away their uncited result. Two notes rule out automatic attribution.
+    let last = store_note(svc, &recovered, &who, "The winner of the games was Jo.").await;
+    let extractor = storable_claims::model(
+        json!({"claims":[{"entity":"user","attribute":"winner","value":"Jo"}]}),
+        json!({"lessons":[]}),
+    );
+    let mut cfg = (*svc.runtime_config()).clone();
+    cfg.dream.exclude_sources.retain(|s| s != "digest");
+    cfg.dream.enabled = true;
+    cfg.dream.min_batch = 1;
+    cfg.dream.extractor_source = "config".into();
+    cfg.dream.extractor_base_url = Some(extractor.as_compat().unwrap().base_url.clone());
+    cfg.dream.extractor_model = Some("m".into());
+    svc.publish_config(cfg);
+    let cfg = svc.runtime_config();
+    let flight = recovered
+        .dream_run
+        .flight
+        .begin(Trigger::Mcp, now())
+        .unwrap();
+    let out = Box::pin(dream_run(
+        svc, &cfg, &recovered, &who, "fixture", &extractor, None, flight,
+    ))
+    .await
+    .unwrap();
+    let acknowledged =
+        "SELECT count(*) FROM entries WHERE source <> 'digest' AND dream_state = 'acknowledged'";
+    assert_eq!(
+        count(&recovered, acknowledged).await,
+        if committed { 2 } else { 3 }
+    );
+    let winners =
+        "SELECT count(*) FROM facts WHERE attribute='winner' AND value='Jo' AND status='current'";
+    assert_eq!(count(&recovered, winners).await, 1, "{out:?}");
+    assert_eq!(out["pulled"], if committed { 2 } else { 4 });
+    let status = crate::dream::service::status(&recovered, &cfg)
+        .await
+        .unwrap();
+    assert_eq!(status["backlog"], 0);
+    assert_eq!(status["would_fire"], false);
+    assert_eq!(
+        crate::dream::service::oldest_unread(&recovered, &cfg.dream),
+        None
+    );
+    let last_ts = recovered
+        .bank
+        .read()
+        .unwrap()
+        .entries
+        .iter()
+        .find(|e| e.id == last)
+        .unwrap()
+        .ts;
+    assert_eq!(status["dream_cursor"], json!(last_ts));
+    let next = crate::dream::service::pull(&recovered, &cfg.dream, 50)
+        .await
+        .unwrap();
+    assert_eq!(next["count"], 0);
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    Box::pin(crate::dream::ticks::sweep(svc, &recovered, &stopped))
+        .await
+        .unwrap();
+    let after = crate::dream::service::status(&recovered, &cfg)
+        .await
+        .unwrap();
+    assert_eq!(after["last_run"], status["last_run"]);
+    // Doctor uses the stall in /health, not a separate unread count.
+    let health = crate::health::payload(svc, &crate::auth::PrincipalStore::new(), false).await;
+    assert_eq!(health["extractor"], "configured", "{health}");
+    assert!(health["stall"].is_null());
 }
 
 #[tokio::test]
@@ -643,4 +719,81 @@ async fn a_disconnect_after_forget_commit_stops_digest_writes() {
 #[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
 async fn a_disconnect_before_forget_commit_allows_digest_writes() {
     digest_after_disconnect(false).await;
+}
+
+/// A correction can replace a digest without a forget. It withdraws the
+/// digest from extraction but leaves earlier facts' source tokens intact.
+#[tokio::test]
+#[ignore = "startup_ci.py supplies a disposable bank and offline embedder"]
+async fn replacing_a_digest_stops_extraction_but_preserves_undo_sources() {
+    let (svc, ready) = fixture_service().await;
+    let who = caller();
+    let digest = "Session digest: the team played Root.";
+    let note = "Then the team played Splendor.";
+    let d = store_digest(&svc, &ready, digest).await;
+    let b = store_note(&svc, &ready, &who, note).await;
+    dream(&svc, &ready, digest, d, &[scalar("game", "Root", 0.5)]).await;
+    dream(&svc, &ready, note, b, &[scalar("game", "Splendor", 0.9)]).await;
+    let mut cfg = svc.runtime_config().dream.clone();
+    cfg.exclude_sources.retain(|s| s != "digest");
+    let pulled = crate::dream::service::pull(&ready, &cfg, 50).await.unwrap();
+    let entries = parse_entries(&pulled);
+    assert_eq!(batch_ids(&entries), [d, b]);
+    let out = mcp(&svc, "memory_consolidate", json!({
+        "replaces":[digest, note], "source":"digest", "new_text":"Session digest: two games were played."
+    })).await;
+    assert_eq!(out["superseded_count"], 2, "{out}");
+    let rolled = roll_back(&svc, &ready).await;
+    let prior = [live("Root", "current", known(&[d], false))];
+    assert_eq!(resident(&ready, "user", "game"), prior, "{rolled}");
+    assert_eq!(stored(&ready, "user", "game").await, prior);
+
+    let run = start_run(&ready, 0.0, 2, "fixture").await.unwrap();
+    let mut p = pass(&svc, &ready, &who, run);
+    p.entries = entries;
+    p.batch_text = format!("{digest}\n{note}");
+    for (slot, value, src) in [
+        ("old", "Root", Some(d)),
+        ("uncited", "Root", None),
+        ("ordinary", "Splendor", Some(b)),
+    ] {
+        p.claim(
+            &claim("user", slot, value, None),
+            src,
+            src.map(|id| usize::from(id == b)),
+            &HashSet::new(),
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap();
+    }
+    p.write_event(
+        &Event {
+            actor: "Team".into(),
+            description: "played Root".into(),
+            date: None,
+            date_phrase: None,
+            source: None,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    p.finish_run("committed", Some(0.0)).await;
+    assert_eq!(
+        values(&ready, "ordinary").await,
+        json!([[null, "Splendor"]])
+    );
+    assert_eq!(
+        count(
+            &ready,
+            "SELECT count(*) FROM dream_run_slots WHERE attribute IN ('old', 'uncited')"
+        )
+        .await,
+        0
+    );
+    assert_eq!(p.c.events_source_forgotten, 1);
+    let new_digest = *live_digests(&ready).first().unwrap();
+    let next = crate::dream::service::pull(&ready, &cfg, 50).await.unwrap();
+    assert_eq!(batch_ids(&parse_entries(&next)), [b, new_digest]);
 }

@@ -310,12 +310,21 @@ pub enum EntryState {
     Live,
     /// Present but superseded: no longer a live source, never stripped.
     Superseded,
+    /// Still a source for undo like any other superseded entry, but no
+    /// longer an input to extraction.
+    SupersededDigest,
     /// Deleted by a forget in this process, or a digest retired by a forget.
     Forgotten,
     /// No longer in the bank, not by a forget this process ran: the
     /// capacity limit dropped it (or a forget before a restart, whose
     /// tokens that forget already stripped).
     Gone,
+}
+
+impl EntryState {
+    pub fn dream_input(self) -> bool {
+        matches!(self, Self::Live | Self::Superseded)
+    }
 }
 
 /// What a write may stamp once its source is checked under the write lock.
@@ -349,12 +358,12 @@ pub fn entries_named(source: &Source) -> Vec<i64> {
 /// all forgotten ([`forgotten_only`]) is not restored. Any other source is
 /// written as it is.
 pub fn settle(source: Source, state: impl Fn(i64) -> EntryState) -> Settled {
-    let absent = |e: i64| matches!(state(e), EntryState::Forgotten | EntryState::Gone);
+    let unavailable = |e| !state(e).dream_input();
     match source {
-        Source::Entry(id) | Source::Untraced(id) | Source::Uncited(id) if absent(id) => {
+        Source::Entry(id) | Source::Untraced(id) | Source::Uncited(id) if unavailable(id) => {
             Settled::Forgotten(Some(id))
         }
-        Source::Batch(ids) => match ids.into_iter().find(|&id| absent(id)) {
+        Source::Batch(ids) => match ids.into_iter().find(|&id| unavailable(id)) {
             Some(id) => Settled::Forgotten(Some(id)),
             None => Settled::Write(Source::Unknown),
         },
@@ -373,7 +382,10 @@ pub fn settle(source: Source, state: impl Fn(i64) -> EntryState) -> Settled {
             }
             // A dropped entry's token goes whatever dropped it; only a
             // forget's marks the record.
-            kept.retain(|t| !entry_id(t).is_some_and(absent));
+            kept.retain(|t| {
+                !entry_id(t)
+                    .is_some_and(|e| matches!(state(e), EntryState::Forgotten | EntryState::Gone))
+            });
             if forgotten_only(&kept, |e| state(e) == EntryState::Live) {
                 return Settled::Forgotten(forgotten.first().copied());
             }

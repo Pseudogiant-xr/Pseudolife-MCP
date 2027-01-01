@@ -19,7 +19,7 @@ fn caller() -> Caller {
 
 /// A model on a loopback port that answers the claims prompt with `claims`,
 /// the lessons prompt with `lessons` and every other one with nothing.
-fn model(claims: Value, lessons: Value) -> Extractor {
+pub(super) fn model(claims: Value, lessons: Value) -> Extractor {
     model_with(move |_| (200, claims.clone()), lessons)
 }
 

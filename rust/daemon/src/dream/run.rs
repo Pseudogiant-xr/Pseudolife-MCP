@@ -1348,9 +1348,7 @@ async fn add_chronicle_event(
         let states = crate::fact_set::read_entry_states(c, &inputs).await?;
         for id in inputs {
             let state = crate::fact_set::state_of(&states, ws, id);
-            if matches!(state, EntryState::Forgotten | EntryState::Gone)
-                || (src_entry_id.is_some() && state != EntryState::Live)
-            {
+            if !state.dream_input() || (src_entry_id.is_some() && state != EntryState::Live) {
                 return Ok(None);
             }
         }

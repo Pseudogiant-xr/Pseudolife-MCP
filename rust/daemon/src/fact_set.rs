@@ -336,9 +336,8 @@ pub(crate) fn state_of(
 }
 
 /// What PostgreSQL holds now of each of `ids`, the caller holding the
-/// write lock (`_ws`, its guard): live, superseded or retired by a forget.
-/// An entry absent from
-/// the map is no longer in the bank ([`state_of`]). No query for no ids.
+/// write lock (`_ws`, its guard). An entry absent from the map is no
+/// longer in the bank ([`state_of`]). No query for no ids.
 pub(crate) async fn entry_states(
     ready: &Ready,
     _ws: &crate::episodes::WriteState,
@@ -365,19 +364,20 @@ pub(crate) async fn read_entry_states(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows = c.query(
-        "SELECT id, superseded_at IS NOT NULL, \
-                source = 'digest' AND COALESCE(superseded_by_text, '') ~ '^forgotten source entry [0-9]+$' \
+    let rows = c
+        .query(
+            "SELECT id, superseded_at IS NOT NULL, COALESCE(source, '') \
          FROM entries WHERE id = ANY($1) FOR SHARE",
-        &[&ids],
-    ).await?;
+            &[&ids],
+        )
+        .await?;
     Ok(rows
         .iter()
         .map(|r| {
             let superseded: bool = r.get(1);
-            let retired_digest: bool = r.get(2);
-            let state = if superseded && retired_digest {
-                EntryState::Forgotten
+            let source: &str = r.get(2);
+            let state = if crate::bank::superseded_digest(source, superseded) {
+                EntryState::SupersededDigest
             } else if superseded {
                 EntryState::Superseded
             } else {
