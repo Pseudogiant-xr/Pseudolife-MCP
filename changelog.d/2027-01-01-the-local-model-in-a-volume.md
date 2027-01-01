@@ -24,5 +24,6 @@
   working while the image it built is there. An image of your own that does not
   start `/app/llama-server` needs its own `entrypoint:` there, because the
   service sets one now.
-- If a rerun of the installer cannot download another model that you named, it
-  stops and leaves the extractor that works as it is.
+- If a rerun of the installer cannot download another model that you named, the
+  extractor that works stays as it is. Once it runs on the new image, the
+  installer stops and says what to do.

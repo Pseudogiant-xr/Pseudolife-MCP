@@ -491,8 +491,9 @@ file sets an `entrypoint:` for this service that starts `/app/llama-server`, as
 the llama.cpp image has it. An image that starts in another way needs its own
 `entrypoint:` in your override file too, or it does not start.
 
-If another model cannot be downloaded while a sidecar works, the installer
-stops, says so and leaves that sidecar as it is.
+If another model cannot be downloaded while a sidecar works, that sidecar
+stays as it is and the run says so. Once it runs on the new image, the installer
+also stops there, before it starts or replaces anything.
 
 ## Extractor modes and dreamer models
 
