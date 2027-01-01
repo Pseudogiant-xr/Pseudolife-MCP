@@ -1947,8 +1947,12 @@ function Invoke-EndpointPreflight {
     # answered: -ErrorAction SilentlyContinue returns the 3xx response, and a
     # build that throws anyway is read by its error id.
     $code = 0
+    # A server on this computer is asked as the daemon asks it: without the
+    # proxy that the environment names, which cannot reach it.
+    $onThisComputer = (Test-LoopbackUrl $ExtractorUrl) -or ((Get-DaemonUrlHost $ExtractorUrl) -eq "host.docker.internal")
+    $here = if ($onThisComputer) { @{ NoProxy = $true } } else { @{} }
     try {
-        $answer = Invoke-WebRequest -Uri "$ExtractorUrl/models" -TimeoutSec 10 -MaximumRedirection 0 -SkipHttpErrorCheck -ErrorAction SilentlyContinue
+        $answer = Invoke-WebRequest -Uri "$ExtractorUrl/models" -TimeoutSec 10 -MaximumRedirection 0 -SkipHttpErrorCheck -ErrorAction SilentlyContinue @here
         if ($answer) { $code = [int]$answer.StatusCode }
     } catch {
         if ("$($_.FullyQualifiedErrorId)" -like "MaximumRedirectExceeded*") { $code = 300 }
@@ -4244,7 +4248,8 @@ function Invoke-EndpointContainerProbe {
     try {
         if ($composeEngine -and $composeEngine -ne 'python') {
             # The Rust image has curl and no Python; without -f any HTTP status is 0.
-            docker exec pseudolife-mcp-daemon curl -s -o /dev/null --max-time 10 "$probeUrl/models" 2>&1 | Out-Null
+            # No proxy: the daemon asks host.docker.internal without one too.
+            docker exec pseudolife-mcp-daemon curl --noproxy '*' -s -o /dev/null --max-time 10 "$probeUrl/models" 2>&1 | Out-Null
         } else {
             docker exec pseudolife-mcp-daemon python -c $probe $probeUrl 2>&1 | Out-Null
         }

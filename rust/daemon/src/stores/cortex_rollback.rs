@@ -15,6 +15,17 @@ pub(crate) struct SlotCopy {
     at: Vec<usize>,
 }
 
+impl SlotCopy {
+    /// The index a record in this copy has after publication. New records
+    /// append in order after the existing resident records.
+    pub(crate) fn resident_index(&self, i: usize, len: usize) -> usize {
+        self.at
+            .get(i)
+            .copied()
+            .unwrap_or_else(|| len + (i - self.at.len()))
+    }
+}
+
 impl CortexStore {
     /// This slot alone, to be changed, saved and then published
     /// ([`CortexStore::publish_slot`]) under one hold of the write lock.

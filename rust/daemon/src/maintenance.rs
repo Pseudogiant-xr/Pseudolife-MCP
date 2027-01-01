@@ -107,9 +107,9 @@ pub fn compaction_victims(
 pub async fn prune_runs(client: &Client, keep: i64, now: f64) -> Result<u64, String> {
     crate::txn::run(client, |client| async move {
         let cutoff = if crate::mutants::active("runs-no-stale-failure") { f64::MIN } else { now - 86400.0 };
-        client.execute("UPDATE dream_runs SET status='failed' WHERE status='running' AND started_at < $1", &[&cutoff]).await?;
+        client.execute("UPDATE dream_runs SET status='failed' WHERE status='running' AND started_at < $1 AND NOT (tallies ? 'undone')", &[&cutoff]).await?;
         // A run whose undo has begun keeps its journal until that is finished (#2721).
-        client.execute("DELETE FROM dream_runs WHERE id NOT IN (SELECT id FROM dream_runs ORDER BY id DESC LIMIT $1) AND NOT (status='committed' AND tallies ? 'undone')", &[&keep.max(0)]).await
+        client.execute("DELETE FROM dream_runs WHERE id NOT IN (SELECT id FROM dream_runs ORDER BY id DESC LIMIT $1) AND NOT (tallies ? 'undone') AND status <> 'running'", &[&keep.max(0)]).await
     }).await.map_err(|e: tokio_postgres::Error| e.to_string())
 }
 

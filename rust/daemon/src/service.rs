@@ -1145,11 +1145,14 @@ impl Service {
                     .into(),
             );
         };
-        if !crate::txn::take_commit_outcome_unknown() {
-            return Ok(());
-        }
-        eprintln!("a write's COMMIT outcome is unknown: re-reading the bank before serving");
         let client = ready.storage.client();
+        let Some(recovery) = crate::txn::begin_reread(client)
+            .await
+            .map_err(|e| format!("settling the writer before re-reading the bank failed: {e}"))?
+        else {
+            return Ok(());
+        };
+        eprintln!("a write's COMMIT outcome is unknown: re-reading the bank before serving");
         let dim = ready.embedder.embedding_dim();
         let read = async {
             let metadata = crate::startup::metadata(client)
@@ -1208,14 +1211,12 @@ impl Service {
                 ws.active_session = episodes.active_session;
                 ws.entity_kinds = None;
                 *ready.dream.lock().await = Default::default();
+                recovery.published();
                 Ok(())
             }
-            Err(e) => {
-                crate::txn::restore_commit_outcome_unknown();
-                Err(format!(
-                    "re-reading the bank after a write whose commit outcome is unknown failed: {e:#}"
-                ))
-            }
+            Err(e) => Err(format!(
+                "re-reading the bank after a write whose commit outcome is unknown failed: {e:#}"
+            )),
         }
     }
 
