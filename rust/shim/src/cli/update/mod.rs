@@ -1553,7 +1553,15 @@ impl Update {
             return;
         }
         if !self.o.as_json {
-            for name in ["shim", "handoff", "plugin", "codex", "autostart", "tunnel"] {
+            for name in [
+                "shim",
+                "handoff",
+                "plugin",
+                "codex",
+                "autostart",
+                "tunnel",
+                "antigravity",
+            ] {
                 if name == "shim" && shim_printed {
                     continue;
                 }

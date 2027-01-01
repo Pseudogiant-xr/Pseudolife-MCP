@@ -889,9 +889,16 @@ repair. Restore custom settings such as `timeout` or `trust` in that file's
 > working unchanged.
 
 If you migrated to **Google Antigravity**, open it once to create
-`~/.gemini/config`. Gemini CLI is optional. For a bank on this computer, run
-the installer of release 0.32.0 or newer. Antigravity needs the `shim`
-transport. Name every app you use, because the list replaces the saved one. For
+`~/.gemini/config`, or use a Google model in T3 Code once: T3 Code brings its
+own copy of Antigravity, and the installer then creates that folder. T3 Code
+takes the entry over from there at its next start of Antigravity, unless its
+own settings file already names other servers; the installer and
+`pseudolife-mcp doctor` then say which file that is. T3 Code writes no thread
+titles or commit messages with an Antigravity that has an MCP server; if you
+used a Google model for them, choose another one in its settings. Gemini CLI is
+optional. For a bank on this computer, run the installer of release 0.32.0 or
+newer; only releases after 0.35.0 find the copy in T3 Code. Antigravity needs
+the `shim` transport. Name every app you use, because the list replaces the saved one. For
 example, with Claude Code, Codex and Antigravity:
 
 ```bash
@@ -900,9 +907,11 @@ ops/install.sh --transport shim --client claude,codex,antigravity
 ```
 
 For a bank on another computer, use step 2 below. Without a client list, an
-unattended first install adds Antigravity when `~/.gemini/config` exists. A
-rerun adds it too, unless you chose the saved list yourself, by flag or at the
-prompt. The `all` alias still selects Claude Code, Codex and Gemini CLI.
+unattended first install adds Antigravity when `~/.gemini/config` exists or
+T3 Code's Antigravity has started without a Pseudolife entry. A rerun adds it
+too, unless you chose the saved list yourself, by flag or at the prompt;
+`pseudolife-mcp doctor` and `update` then say that it has no entry. The `all`
+alias still selects Claude Code, Codex and Gemini CLI.
 
 The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
 It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
@@ -917,6 +926,11 @@ daemon](remote-bank.md#moving-a-client-to-a-new-daemon)); `move` does it by
 itself. If Antigravity lost its login, [restore it](remote-bank.md#troubleshooting)
 with `--client antigravity`. With a new pairing code, run this command
 and enter the code when prompted.
+
+An entry that you copied into T3 Code's own settings file is not changed by
+`connect`, `move` or `update`. After one of them has changed the bank or the
+login, copy the `pseudolife-memory` entry again, leave the other servers in
+that file, and restart T3 Code.
 
 ```bash
 pseudolife-mcp connect <address> --read-code --client antigravity

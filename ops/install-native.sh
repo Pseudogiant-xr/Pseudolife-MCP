@@ -1049,6 +1049,37 @@ native_helper() {  # runs one installer step of this run's verified native clien
     "$NATIVE_STAGED" installer "$@"
 }
 # <<< native client <<<
+# >>> antigravity here >>>
+# Google Antigravity makes ~/.gemini/config when it is opened. The copy that
+# T3 Code brings keeps its settings in T3 Code's own folder, where the file is
+# there once it has started. At each start T3 Code takes the file in
+# ~/.gemini/config over, unless its own has other contents (issue #2752). One
+# that names Pseudolife already works: it counts only for a user who asks for
+# Antigravity ($1 = asked).
+antigravity_here() {
+    local copy
+    [ ! -d "$HOME/.gemini/config" ] || return 0
+    for copy in "$HOME/.t3/userdata/providers/antigravity"/*/config/mcp_config.json; do
+        [ -f "$copy" ] || continue
+        if [ "${1:-}" = asked ] || ! grep -qs '"pseudolife-memory"' "$copy"; then return 0; fi
+    done
+    return 1
+}
+# What the installer cannot settle inside T3 Code; $1 = the registration's result.
+antigravity_t3_notes() {
+    local copy found=""
+    for copy in "$HOME/.t3/userdata/providers/antigravity"/*/config/mcp_config.json; do
+        [ -f "$copy" ] || continue
+        found=1
+        if [ -s "$copy" ] && ! grep -qs '"pseudolife-memory"' "$copy"; then
+            echo "T3 Code has settings of its own for Google Antigravity, without a Pseudolife entry: $copy. If a new session with a Google model in T3 Code has no memory tools, copy the entry pseudolife-memory under mcpServers from $HOME/.gemini/config/mcp_config.json into that file."
+        fi
+    done
+    if [ -n "$found" ] && [ "$1" = registered ]; then
+        echo "T3 Code writes no thread titles or commit messages with a Google model that has tools like this memory. If it did so until now, choose another model for them in its settings."
+    fi
+}
+# <<< antigravity here <<<
 # >>> a bank on this computer >>>
 names_this_computer() {  # $1 = a daemon URL
     printf '%s' "${1#*://}" |
@@ -1074,7 +1105,7 @@ questions_for_the_user() {
     for agent in claude codex gemini; do
         if command -v "$agent" >/dev/null 2>&1; then found="${found:+$found,}$agent"; fi
     done
-    if [ -d "$HOME/.gemini/config" ] && [ "${TRANSPORT:-shim}" = shim ]; then found="${found:+$found,}antigravity"; fi
+    if antigravity_here && [ "${TRANSPORT:-shim}" = shim ]; then found="${found:+$found,}antigravity"; fi
     echo "Nothing was changed: there is no terminal to ask on, and neither --yes nor --extractor was given."
     echo "If you are a coding agent, put these questions to the user, then run the installer with the answers."
     echo ""
@@ -1786,7 +1817,7 @@ if [ -z "$CLIENT" ]; then
                 CLIENT="${CLIENT:+$CLIENT,}$detected_client"
             fi
         done
-        if [ -d "$HOME/.gemini/config" ] && [ "$TRANSPORT" = shim ]; then
+        if antigravity_here && [ "$TRANSPORT" = shim ]; then
             CLIENT="${CLIENT:+$CLIENT,}antigravity"
         fi
         CLIENT="${CLIENT:-generic}"
@@ -1802,7 +1833,7 @@ if [ -z "$CLIENT" ]; then
         echo "  4) Other MCP agent  Cursor / Windsurf / Zed / Copilot CLI / anything else:"
         echo "                      prints ready-to-paste config, offers the standing block"
         echo "  5) Claude Desktop   MCP entry written to claude_desktop_config.json (no hook system)"
-        if [ -d "$HOME/.gemini/config" ]; then antigravity_note=""; else antigravity_note="; not set up here yet: open Antigravity once first"; fi
+        if antigravity_here asked; then antigravity_note=""; else antigravity_note="; not set up here yet: open Antigravity once first"; fi
         echo "  6) Google Antigravity   MCP entry (no hook system$antigravity_note)"
         echo ""
         while [ -z "$CLIENT" ]; do
@@ -1832,7 +1863,7 @@ if [ -z "$CLIENT" ]; then
     fi
 fi
 # Revisit automatic detection on an upgrade, never an explicit client list.
-if [ -n "${restored_client:-}" ] && [ -z "$CLIENT_EXPLICIT" ] && [ -d "$HOME/.gemini/config" ] && [ "$TRANSPORT" = shim ]; then
+if [ -n "${restored_client:-}" ] && [ -z "$CLIENT_EXPLICIT" ] && antigravity_here && [ "$TRANSPORT" = shim ]; then
     CLIENT="$CLIENT,antigravity"
 fi
 CLIENTS="$(normalize_clients "$CLIENT")"
@@ -3855,8 +3886,12 @@ for selected_client in $CLIENTS; do
         fi ;;
     esac
     if [ "$selected_client" = antigravity ]; then
-        if [ "$TRANSPORT" != shim ] || [ ! -d "$HOME/.gemini/config" ]; then
-            warn_client_failure antigravity "Open Antigravity to create ~/.gemini/config, then rerun with --transport shim."
+        if [ "$TRANSPORT" != shim ]; then
+            warn_client_failure antigravity "Google Antigravity needs the shim transport: rerun with --transport shim."
+            continue
+        fi
+        if ! antigravity_here asked || ! mkdir -p "$HOME/.gemini/config"; then
+            warn_client_failure antigravity "Open Antigravity once, or create the folder ~/.gemini/config yourself, then rerun."
             continue
         fi
         ensure_shim
@@ -3877,7 +3912,9 @@ for selected_client in $CLIENTS; do
             ag_args+=(--token-file "$ag_token_file" --keep)
         fi
         if ag_report=$(native_helper "${ag_args[@]}"); then
-            step "Google Antigravity: $(printf '%s' "$ag_report" | native_helper json-field status)"
+            ag_status="$(printf '%s' "$ag_report" | native_helper json-field status)"
+            step "Google Antigravity: $ag_status"
+            ANTIGRAVITY_T3_NOTES="$(antigravity_t3_notes "$ag_status")"
         else
             ag_why=$(printf '%s' "$ag_report" | native_helper json-field recovery) || ag_why=""
             case "$ag_why" in "Custom entry preserved. Nothing to do if "*)
@@ -5228,6 +5265,7 @@ codex_hook_completion_reason() {
 client_setup_notes() {
     if [ -n "${HTTP_CREDENTIAL_WARNINGS:-}" ]; then printf '%s\n' "$HTTP_CREDENTIAL_WARNINGS"; fi
     if [ -n "${ANTIGRAVITY_NOTE:-}" ]; then printf 'Google Antigravity: %s\n' "$ANTIGRAVITY_NOTE"; fi
+    if [ -n "${ANTIGRAVITY_T3_NOTES:-}" ]; then printf '%s\n' "$ANTIGRAVITY_T3_NOTES"; fi
     case " ${CLIENTS:-} " in *" generic "*) echo "Any other app (generic): it reaches the memory once the configuration printed above is in its settings." ;; esac
     if [ -n "${EXTRACTOR_AUTOSTART_NOTE:-}" ]; then printf 'The extractor shim runs now. After a restart of this computer: %s\n' "$EXTRACTOR_AUTOSTART_WARNING"; fi
 }

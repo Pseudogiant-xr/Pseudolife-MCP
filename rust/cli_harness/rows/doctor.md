@@ -221,7 +221,13 @@ report not ok; an earlier `error` or `recovery` stays.
 | `codex_hooks` | an enabled server entry in `config.toml`, no bundle and no plugin, and either the recorded answer `yes` or hook entries that name only files in the bundle's folder, which is not there | hooks off under `[features]`, the recorded answer `no`, the note that `--codex-hooks skip` leaves (`pseudolife/hooks-skipped.json`, which `update` does not read) or an `AGENTS.md` that names Pseudolife (`none, by choice`); no hooks and no answer (a note with both ways on); hooks that await approval |
 
 A file that cannot be read is no finding here; its own line names it. With no
-other error, `error` is `SetupIncomplete` and `recovery` holds the steps.
+other error, `error` is `SetupIncomplete` and `recovery` holds the steps. An
+update that did not finish comes first: `error` is then `UpdateUnfinished`,
+`unfinished_update` names its release and `recovery` is its next run, whatever
+else is missing.
+
+`antigravity` is a note that leaves `ok` alone: Google Antigravity is here, on
+its own or through T3 Code, and has no Pseudolife entry.
 
 ## Free items
 

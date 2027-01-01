@@ -864,6 +864,31 @@ public static extern uint GetConsoleOutputCP();
     }
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 } catch { }
+# >>> antigravity here >>>
+# As in ops/install-native.sh: also the copy that T3 Code brings, once it has
+# started. One that names Pseudolife already works: it counts only for a user
+# who asks for Antigravity (issue #2752).
+$antigravityHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+$antigravityDir = Join-Path $antigravityHome ".gemini/config"
+function Get-AntigravityInT3([switch]$WithoutEntry) {
+    Get-ChildItem -Path (Join-Path $antigravityHome ".t3/userdata/providers/antigravity/*/config/mcp_config.json") -File -ErrorAction SilentlyContinue |
+        Where-Object { -not $WithoutEntry -or -not (Select-String -LiteralPath $_.FullName -SimpleMatch '"pseudolife-memory"' -Quiet -ErrorAction SilentlyContinue) }
+}
+function Test-AntigravityHere([switch]$Asked) {
+    (Test-Path -LiteralPath $antigravityDir -PathType Container) -or [bool](Get-AntigravityInT3 -WithoutEntry:(-not $Asked))
+}
+# What the installer cannot settle inside T3 Code.
+function Get-AntigravityT3Notes([string]$Status) {
+    foreach ($copy in Get-AntigravityInT3 -WithoutEntry) {
+        if ($copy.Length -gt 0) {
+            "T3 Code has settings of its own for Google Antigravity, without a Pseudolife entry: $($copy.FullName). If a new session with a Google model in T3 Code has no memory tools, copy the entry pseudolife-memory under mcpServers from $(Join-Path $antigravityDir "mcp_config.json") into that file."
+        }
+    }
+    if ($Status -eq "registered" -and (Get-AntigravityInT3)) {
+        "T3 Code writes no thread titles or commit messages with a Google model that has tools like this memory. If it did so until now, choose another model for them in its settings."
+    }
+}
+# <<< antigravity here <<<
 # >>> a bank on this computer >>>
 function Test-NamesThisComputer([string]$Url) {
     return ($Url -replace '^.*?://', '') -match '^(([^]/:@[]*\.)?localhost|127(\.[0-9]{1,3}){3}|\[(0{0,4}:){2,7}0{0,3}1\]|\[::ffff:127(\.[0-9]{1,3}){3}\])([:/]|$)'
@@ -888,8 +913,7 @@ function Show-QuestionsForTheUser {
         (Get-Command $_ -ErrorAction SilentlyContinue) -or ($_ -eq "codex" -and
             (Get-ChildItem "$env:LOCALAPPDATA/OpenAI/Codex/bin/*/codex.exe" -ErrorAction SilentlyContinue))
     })
-    $appHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
-    if ($Transport -ne "http" -and (Test-Path -LiteralPath (Join-Path $appHome ".gemini/config") -PathType Container)) { $found += "antigravity" }
+    if ($Transport -ne "http" -and (Test-AntigravityHere)) { $found += "antigravity" }
     $found = $found -join ","
     Write-Host "Nothing was changed: there is no terminal to ask on, and neither -Yes nor -Extractor was given."
     Write-Host "If you are a coding agent, put these questions to the user, then run the installer with the answers."
@@ -1608,8 +1632,6 @@ if (-not (Get-Command codex -ErrorAction SilentlyContinue)) {
         function script:codex { & $script:installerCodexExecutable @args }
     }
 }
-$antigravityHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
-$antigravityDir = Join-Path $antigravityHome ".gemini/config"
 if (-not $Client) {
     if (-not $interactive -or $script:installerRerun) {
         $found = @()
@@ -1619,7 +1641,7 @@ if (-not $Client) {
                 $found += $candidate
             }
         }
-        if ($Transport -eq "shim" -and (Test-Path -LiteralPath $antigravityDir -PathType Container)) { $found += "antigravity" }
+        if ($Transport -eq "shim" -and (Test-AntigravityHere)) { $found += "antigravity" }
         $Client = if ($found) { $found -join "," } else { "generic" }
         Write-Host "Unattended default: clients=$Client (installed CLIs; generic when none are found)."
     } else {
@@ -1633,7 +1655,7 @@ if (-not $Client) {
         Write-Host "  4) Other MCP agent  Cursor / Windsurf / Zed / Copilot CLI / anything else:"
         Write-Host "                      prints ready-to-paste config, offers the standing block"
         Write-Host "  5) Claude Desktop   MCP entry written to claude_desktop_config.json (no hook system)"
-        $antigravityMenu = if (Test-Path -LiteralPath $antigravityDir -PathType Container) { "" } else { "; not set up here yet: open Antigravity once first" }
+        $antigravityMenu = if (Test-AntigravityHere -Asked) { "" } else { "; not set up here yet: open Antigravity once first" }
         Write-Host "  6) Google Antigravity   MCP entry (no hook system$antigravityMenu)"
         Write-Host ""
         while (-not $Client) {
@@ -1661,7 +1683,7 @@ if (-not $Client) {
         }
     }
 }
-if ($restoredClient -and -not $clientExplicit -and $Transport -eq "shim" -and (Test-Path -LiteralPath $antigravityDir -PathType Container)) {
+if ($restoredClient -and -not $clientExplicit -and $Transport -eq "shim" -and (Test-AntigravityHere)) {
     $Client += ",antigravity"
 }
 $clients = @(Get-ProviderList $Client)
@@ -3744,8 +3766,13 @@ function Install-SelectedClient([string]$selectedClient) {
     $PSNativeCommandUseErrorActionPreference = $false
     $script:shimGone = $null
     if ($selectedClient -eq "antigravity") {
-        if ($Transport -ne "shim" -or -not (Test-Path -LiteralPath $antigravityDir -PathType Container)) {
-            Write-ClientSetupFailure antigravity "Open Antigravity to create ~/.gemini/config, then rerun with -Transport shim."
+        if ($Transport -ne "shim") {
+            Write-ClientSetupFailure antigravity "Google Antigravity needs the shim transport: rerun with -Transport shim."
+            return
+        }
+        if (Test-AntigravityHere -Asked) { New-Item -ItemType Directory -Force -Path $antigravityDir -ErrorAction SilentlyContinue | Out-Null }
+        if (-not (Test-Path -LiteralPath $antigravityDir -PathType Container)) {
+            Write-ClientSetupFailure antigravity "Open Antigravity once, or create the folder ~/.gemini/config yourself, then rerun."
             return
         }
         if (-not (Install-ShimOnce) -or -not $script:shimInstallPath) {
@@ -3768,6 +3795,7 @@ function Install-SelectedClient([string]$selectedClient) {
         $agReport = Invoke-NativeHelper @agArgs | ConvertFrom-Json
         if ($agReport.status -in "registered", "repaired", "unchanged") {
             Step "Google Antigravity: $($agReport.status)"
+            $script:antigravityT3Notes = @(Get-AntigravityT3Notes $agReport.status)
         } else {
             $agWhy = "$($agReport.recovery)"
             if (-not $agWhy) { $agWhy = "The native client stopped before it could report. Check ~/.gemini/config/mcp_config.json, then rerun." }
@@ -5015,6 +5043,7 @@ function Get-CodexHookCompletionReason {
 function Get-ClientSetupNotes {
     $script:httpCredentialWarnings
     if ($script:antigravityNote) { "Google Antigravity: $script:antigravityNote" }
+    $script:antigravityT3Notes
     if ($clients -contains "generic") { "Any other app (generic): it reaches the memory once the configuration printed above is in its settings." }
 }
 function Test-DreamKeyGiven {  # in the environment or in ops\.env, in each form that Compose reads

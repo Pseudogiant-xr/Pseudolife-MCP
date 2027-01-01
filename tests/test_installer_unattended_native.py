@@ -44,6 +44,11 @@ def test_ps_yes_is_accepted_before_invalid_client_refuses(tmp_path):
     assert "invalid -Client" in _output(proc)
 
 
+def _antigravity_here(source):
+    """What the selection asks, defined further up in the script."""
+    return source.split("# >>> antigravity here >>>\n", 1)[1].split("# <<< antigravity here <<<", 1)[0]
+
+
 @BASH
 @pytest.mark.parametrize("installed,expected", [("codex", "codex"), ("", "generic")])
 def test_sh_only_installed_client_is_selected(bash, tmp_path, installed, expected):
@@ -52,7 +57,7 @@ def test_sh_only_installed_client_is_selected(bash, tmp_path, installed, expecte
         if client != installed:
             (shell.bin / client).unlink()
     source = text("install-native.sh")
-    block = source[source.index("# ── 1. provider selection"):source.index("# ── 2. preflight")]
+    block = _antigravity_here(source) + source[source.index("# ── 1. provider selection"):source.index("# ── 2. preflight")]
     proc = shell.run("CLIENT=''\nnormalize_clients() { echo \"$1\"; }\nchoose_bank_token() { :; }\n" + block)
     assert proc.returncode == 0, proc.stderr
     assert f"Providers: {expected}" in proc.stdout
@@ -62,7 +67,7 @@ def test_sh_only_installed_client_is_selected(bash, tmp_path, installed, expecte
 def test_ps_only_installed_client_is_selected(tmp_path, installed, expected):
     ps = _PowerShell(tmp_path)
     source = text("install-native.ps1")
-    block = source[source.index("# -- 1. provider selection"):source.index("# -- 2. preflight")]
+    block = _antigravity_here(source) + source[source.index("# -- 1. provider selection"):source.index("# -- 2. preflight")]
     proc = ps.run("$Client=''\n$interactive=$false\n"
                   f"function Get-Command {{ if ($args[0] -eq '{installed}') {{ 'fixture-cli' }} }}\n"
                   "function Get-ChildItem { }\n"
@@ -134,7 +139,7 @@ def test_ps_interactive_enter_uses_the_same_sidecar_default(tmp_path):
 @pytest.mark.parametrize("on_path", [False, True])
 def test_ps_detected_codex_is_callable_even_in_off_path_official_install(tmp_path, on_path):
     source = text("install-native.ps1")
-    block = source[source.index("# -- 1. provider selection"):source.index("# -- 2. preflight")]
+    block = _antigravity_here(source) + source[source.index("# -- 1. provider selection"):source.index("# -- 2. preflight")]
     prelude = (
         "$Client=''\n$interactive=$false\n"
         "function fixture_codex { 'FIXTURE|' + ($args -join ' '); $global:LASTEXITCODE=0 }\n"

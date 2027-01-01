@@ -363,13 +363,20 @@ fn a_serving_fallback_an_unclear_check_and_no_dreamer_leave_the_report_ok() {
 fn missing_parts_fail_the_report_and_an_earlier_recovery_stays() {
     let start = || json!({"ok": true}).as_object().unwrap().clone();
     let mut fine = start();
-    finalize(&mut fine, None, &Hooks::Present, &Hooks::Chosen("x"));
-    finalize(&mut fine, None, &Hooks::Unrecorded, &Hooks::Unrecorded);
+    finalize(&mut fine, None, None, &Hooks::Present, &Hooks::Chosen("x"));
+    finalize(
+        &mut fine,
+        None,
+        None,
+        &Hooks::Unrecorded,
+        &Hooks::Unrecorded,
+    );
     assert_eq!(fine, start());
 
     let mut broken = start();
     finalize(
         &mut broken,
+        None,
         Some("Dreams cannot run.".into()),
         &Hooks::NotApplicable,
         &Hooks::Missing,
@@ -387,7 +394,47 @@ fn missing_parts_fail_the_report_and_an_earlier_recovery_stays() {
         .as_object()
         .unwrap()
         .clone();
-    finalize(&mut earlier, None, &Hooks::Missing, &Hooks::Missing);
+    finalize(&mut earlier, None, None, &Hooks::Missing, &Hooks::Missing);
     assert_eq!(earlier["recovery"], json!("update first"));
     assert!(!earlier.contains_key("error"));
+}
+
+/// Missing hooks or an extractor that is down can be that update's doing.
+#[test]
+fn an_unfinished_update_is_the_error_before_any_missing_part() {
+    let mut report = json!({"ok": true}).as_object().unwrap().clone();
+    finalize(
+        &mut report,
+        Some("9.9.9".into()),
+        Some("Dreams cannot run.".into()),
+        &Hooks::Missing,
+        &Hooks::Missing,
+    );
+    assert_eq!(report["ok"], json!(false));
+    assert_eq!(report["error"], json!("UpdateUnfinished"));
+    assert_eq!(report["unfinished_update"], json!("9.9.9"));
+    let recovery = report["recovery"].as_str().unwrap();
+    assert!(
+        recovery.starts_with("An update to 9.9.9 did not finish."),
+        "{recovery}"
+    );
+
+    let mut failed = json!({"ok": false, "error": "DaemonUnreachable", "recovery": "start it"})
+        .as_object()
+        .unwrap()
+        .clone();
+    finalize(
+        &mut failed,
+        Some("9.9.9".into()),
+        None,
+        &Hooks::Present,
+        &Hooks::Present,
+    );
+    assert_eq!(failed["error"], json!("DaemonUnreachable"));
+    assert!(
+        failed["recovery"]
+            .as_str()
+            .unwrap()
+            .contains("did not finish")
+    );
 }

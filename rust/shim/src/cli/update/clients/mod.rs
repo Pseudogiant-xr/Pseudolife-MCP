@@ -102,6 +102,9 @@ pub fn run_steps(
     if let Some(tunnel) = retired_tunnel(&runtime::home()) {
         report["tunnel"] = tunnel;
     }
+    if let Some(line) = runtime::registrations::antigravity_unconnected(&runtime::home()) {
+        report["antigravity"] = result("not-connected", line);
+    }
     report["ok"] = json!(ladder_ok(&report));
     report
 }

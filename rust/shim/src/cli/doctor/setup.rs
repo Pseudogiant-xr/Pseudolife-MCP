@@ -331,10 +331,26 @@ pub(super) fn codex_line(hooks: &Hooks, line: String) -> String {
 /// Missing parts fail the report; an earlier error or recovery stays.
 pub(super) fn finalize(
     report: &mut Map<String, Value>,
+    unfinished: Option<String>,
     dreams: Option<String>,
     claude: &Hooks,
     codex: &Hooks,
 ) {
+    // Whatever else failed, the update's next run comes first: the server may
+    // be down or half replaced because of it.
+    if let Some(target) = unfinished {
+        report.insert("ok".into(), json!(false));
+        if !report.contains_key("error") {
+            report.insert("error".into(), json!("UpdateUnfinished"));
+        }
+        report.insert("unfinished_update".into(), json!(target));
+        report.insert(
+            "recovery".into(),
+            json!(format!(
+                "An update to {target} did not finish. Run pseudolife-mcp update: it finishes that update or brings the previous server back."
+            )),
+        );
+    }
     let mut steps: Vec<String> = dreams.into_iter().collect();
     for (hooks, name, line) in [
         (claude, "Claude Code", CLAUDE_MISSING),
