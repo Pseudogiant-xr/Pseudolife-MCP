@@ -162,10 +162,11 @@ def load(root: Path = ROOT) -> Catalogue:
     modes = extractor["mode"]
     for index, mode in enumerate(modes):
         where = f"[[extractor.mode]] {index + 1}"
-        _fields(where, mode, {"id", "menu", "guide_primary", "guide_sidecar"})
+        _fields(where, mode, {"id", "menu", "asks", "guide_primary", "guide_sidecar"})
         if not MODE_ID.fullmatch(mode["id"]):
             raise CatalogueError(f"{where}: {mode['id']!r} is not a mode name")
         _unsafe(f"{where}.menu", mode["menu"])
+        _unsafe(f"{where}.asks", mode["asks"])
         for key in ("guide_primary", "guide_sidecar"):
             if "|" in mode[key] or "\n" in mode[key]:
                 raise CatalogueError(f"{where}.{key} must be one line without |")
@@ -309,6 +310,17 @@ def ps_mode_menu(cat: Catalogue) -> list[str]:
             out.append(f'                "" {{ $Extractor = "{mode}" }}')
         out.append(f'                "{n}" {{ $Extractor = "{mode}" }}')
     out += [f'                default {{ Write-Host "  please answer {answer}" }}', "            }"]
+    return out
+
+
+def mode_question(shell: str, cat: Catalogue) -> list[str]:
+    """What each mode costs, for the user of an agent that runs the installer."""
+    flag, needs = ("--extractor", " --extractor-url <url> --model <name>") if shell == "sh" else (
+        "-Extractor", " -ExtractorUrl <url> -Model <name>")
+    out = []
+    for mode in cat.modes:
+        line = f"     {flag} {mode['id']}{needs if mode['id'].startswith('endpoint') else ''}: {mode['asks']}."
+        out.append(f'    echo "{line}"' if shell == "sh" else f'    Write-Host "{line}"')
     return out
 
 
@@ -486,6 +498,7 @@ FILES: dict[str, tuple[Block, ...]] = {
     SH: (
         Block("lists", "#", sh_lists),
         Block("aliases", "#", sh_aliases),
+        Block("mode question", "#", partial(mode_question, "sh")),
         Block("mode menu", "#", sh_mode_menu),
         Block("claude menu", "#", partial(sh_model_menu, "claude")),
         Block("openai menu", "#", partial(sh_model_menu, "openai")),
@@ -495,6 +508,7 @@ FILES: dict[str, tuple[Block, ...]] = {
         Block("validate set", "#", ps_validate_set),
         Block("lists", "#", ps_lists),
         Block("aliases", "#", ps_aliases),
+        Block("mode question", "#", partial(mode_question, "ps")),
         Block("mode menu", "#", ps_mode_menu),
         Block("claude menu", "#", partial(ps_model_menu, "claude")),
         Block("openai menu", "#", partial(ps_model_menu, "openai")),

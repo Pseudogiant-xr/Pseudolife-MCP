@@ -108,7 +108,7 @@ def _sh(shell: _Shell, *, shim_exit: int = 0, shim: bool = True):
         "step() { printf 'STEP: %s\\n' \"$*\"; }\n"
         + ensure
         + _block("test login", "install-native.sh")
-        + "\nsetup_test_login\necho DONE\n",
+        + "\nsetup_test_login\necho DONE\nprintf 'OPEN=%s\\n' \"${OPTIONAL_STEPS_OPEN:-}\"\n",
         extra_env={"FAKE_SHIM_EXIT": str(shim_exit)})
 
 
@@ -121,6 +121,7 @@ def test_sh_calls_the_native_client(bash, tmp_path):
     assert not [line for line in shell.logged() if "python" in line]
     assert "WARNING" not in proc.stderr
     assert "DONE" in proc.stdout
+    assert "OPEN=\n" in proc.stdout.replace("\r\n", "\n")
 
 
 @BASH
@@ -130,6 +131,7 @@ def test_sh_a_failure_warns_and_the_install_goes_on(bash, tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "WARNING" in proc.stderr and COMMAND in proc.stderr
     assert "DONE" in proc.stdout
+    assert "OPEN=The test suite's Postgres login was not set up." in proc.stdout
 
 
 @BASH
@@ -140,6 +142,7 @@ def test_sh_without_the_native_client_it_says_so_and_goes_on(bash, tmp_path):
     assert not [line for line in shell.logged() if line.startswith("shim|")]
     assert "WARNING" in proc.stderr and COMMAND in proc.stderr
     assert "DONE" in proc.stdout
+    assert "OPEN=The test suite's Postgres login was not set up." in proc.stdout
 
 
 def _ps(ps: _PowerShell, *, shim_exit: int = 0, shim: bool = True):
@@ -149,7 +152,7 @@ def _ps(ps: _PowerShell, *, shim_exit: int = 0, shim: bool = True):
         ps.stub_function("fakeshim", f"$global:LASTEXITCODE = {shim_exit}")
         + ensure
         + _block("test login", "install-native.ps1")
-        + "\nInvoke-TestLoginSetup\nWrite-Output DONE\n")
+        + "\nInvoke-TestLoginSetup\nWrite-Output DONE \"OPEN=$script:optionalStepsOpen\"\n")
 
 
 def test_ps_calls_the_native_client(tmp_path):
@@ -160,6 +163,7 @@ def test_ps_calls_the_native_client(tmp_path):
     assert call == "fakeshim|" + COMMAND
     assert "WARNING" not in _output(proc)
     assert "DONE" in proc.stdout
+    assert "OPEN=\n" in _output(proc).replace("\r\n", "\n")
 
 
 def test_ps_a_failure_warns_and_the_install_goes_on(tmp_path):
@@ -167,6 +171,7 @@ def test_ps_a_failure_warns_and_the_install_goes_on(tmp_path):
     assert proc.returncode == 0, _output(proc)
     assert "WARNING" in _output(proc) and COMMAND in _output(proc)
     assert "DONE" in proc.stdout
+    assert "OPEN=The test suite's Postgres login was not set up." in _output(proc)
 
 
 def test_ps_without_the_native_client_it_says_so_and_goes_on(tmp_path):
@@ -176,3 +181,4 @@ def test_ps_without_the_native_client_it_says_so_and_goes_on(tmp_path):
     assert not [line for line in ps.logged() if line.startswith("fakeshim|")]
     assert "WARNING" in _output(proc) and COMMAND in _output(proc)
     assert "DONE" in proc.stdout
+    assert "OPEN=The test suite's Postgres login was not set up." in _output(proc)

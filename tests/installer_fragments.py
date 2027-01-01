@@ -9,12 +9,39 @@ the Python client goes.
 """
 from __future__ import annotations
 
+import itertools
 import os
 from pathlib import Path
 import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+DONE = "Done. First session: tell your coding agent to remember something."
+
+
+def needs_you(out: str) -> list[str]:
+    """What a run's last words on stdout still ask of the user; nothing after "Done."."""
+    lines = out.splitlines()
+    if lines[-1] == DONE:
+        assert "Set up, but not finished. This needs you:" not in lines, out
+        return []
+    assert DONE not in lines and lines[-1] == (
+        "Everything else is set up. Run the installer again after a fix: "
+        "it keeps what is there and checks these points."), out
+    named = lines[lines.index("Set up, but not finished. This needs you:") + 1:-1]
+    assert named and all(line.startswith("  - ") for line in named), out
+    return [line[4:] for line in named]
+
+
+def cannot_check(out: str) -> list[str]:
+    """What a run says above its last list without counting it as open."""
+    lines = out.splitlines()
+    if "The installer cannot check this for you:" not in lines:
+        return []
+    below = lines[lines.index("The installer cannot check this for you:") + 1:]
+    return [line[4:] for line in itertools.takewhile(lambda line: line.startswith("  - "), below)]
 
 
 def _marker_block(text: str, name: str) -> list[str]:

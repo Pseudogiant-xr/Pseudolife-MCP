@@ -260,7 +260,7 @@ def test_fresh_install_verifies_the_archive_and_installs_it_natively(tmp_path):
                          ids=["no-crate", "no-literal-version"])
 def test_a_checkout_without_a_native_release_version_is_refused_naming_the_crate(tmp_path, manifest):
     result = _run(tmp_path, "native_stage", manifest=manifest)
-    assert result.returncode == 1
+    assert result.returncode == 2
     assert ("The native pseudolife-mcp client cannot be installed: this checkout's rust/shim/Cargo.toml "
             "names no version. Check out a release tag (git checkout v<version>) and rerun.") in result.stderr
     assert _calls(tmp_path) == []
@@ -339,7 +339,7 @@ echo STAGED
 ''', release=False, env=probe_env)
     home = tmp_path / "home"
     downloads = home / ".pseudolife-mcp" / "downloads" / VERSION
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     assert result.stderr.strip() == (
         f"The native pseudolife-mcp client cannot be installed: {diagnostic} "
@@ -460,7 +460,7 @@ def test_without_unzip_or_windows_powershell_the_refusal_names_the_cause_and_the
     empty.mkdir()
     env["SYSTEMROOT"] = _p(empty)
     result = _run(tmp_path, WINDOWS_HOST + OFF_PATH + "native_stage\necho STAGED", release=False, env=env)
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     assert result.stderr.strip() == (
         f"The native pseudolife-mcp client cannot be installed: no program here unpacks {WINDOWS_ZIP}: unzip is "
@@ -502,7 +502,7 @@ def test_an_unpack_that_fails_or_leaves_no_client_names_the_unpacker(tmp_path, b
     env = _windows_release(tmp_path)
     env["STUB_EXPAND"] = behaviour
     result = _run(tmp_path, WINDOWS_HOST + OFF_PATH + "native_stage\necho STAGED", release=False, env=env)
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     assert result.stderr.strip().splitlines()[-1] == (
         f"The native pseudolife-mcp client cannot be installed: {cause.format(tmp=_p(tmp_path / 'tmp'))}. {fix} "
@@ -589,7 +589,7 @@ def test_a_bad_or_missing_release_refuses_before_anything_changes(tmp_path, case
     kwargs = {"mismatch": {"sums_override": "f" * 64}, "duplicate": {"extra_line": True},
               "missing": {"omit": True}}.get(case, {})
     result = _run(tmp_path, "native_stage; echo STAGED", release=case != "no-release", **kwargs)
-    assert result.returncode == 1
+    assert result.returncode == 2
     assert expected in result.stderr
     # Nothing on the host; a download already verified is named as kept.
     assert re.search(r"Nothing (else )?was changed", result.stderr)
@@ -600,7 +600,7 @@ def test_a_bad_or_missing_release_refuses_before_anything_changes(tmp_path, case
 
 def test_an_unsupported_platform_refuses_naming_the_supported_ones(tmp_path):
     result = _run(tmp_path, "native_target() { :; }; native_stage; echo STAGED")
-    assert result.returncode == 1
+    assert result.returncode == 2
     assert "no native client is published for this platform" in result.stderr
     assert "--client-only" in result.stderr
     assert "STAGED" not in result.stdout
@@ -609,7 +609,7 @@ def test_an_unsupported_platform_refuses_naming_the_supported_ones(tmp_path):
 
 def test_a_binary_that_cannot_run_here_refuses_before_install(tmp_path):
     result = _run(tmp_path, "native_stage; echo STAGED", env={"STUB_BROKEN": "1"})
-    assert result.returncode == 1
+    assert result.returncode == 2
     assert "does not run on this host" in result.stderr
     assert "glibc 2.35" in result.stderr
     assert _calls(tmp_path) == ["version"]
@@ -628,7 +628,7 @@ def test_a_binary_that_cannot_run_here_refuses_before_install(tmp_path):
 ])
 def test_a_release_older_than_this_installer_is_refused_before_anything_changes(tmp_path, answer):
     result = _run(tmp_path, 'native_stage; ensure_shim; echo "REACHED"', env=answer)
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "REACHED" not in result.stdout
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     # The true cause and the one fix: which release, from which checkout.
@@ -733,7 +733,7 @@ def test_a_registered_tunnel_service_refuses_before_anything_changes(tmp_path):
     # registered to start by itself runs this machine's Python client
     # (issue #1632): the preflight refuses, and nothing was changed.
     result = _run(tmp_path, "native_stage; echo STAGED", env={"STUB_REFUSE_TUNNEL": "1"})
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     assert "runtime install refused: this machine runs the Python client" in result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
@@ -775,7 +775,7 @@ def test_a_machine_the_native_client_cannot_serve_is_refused_naming_no_python_ro
     # The mark the Python-client wrapper once set, so a hand-back would show.
     result = _run(tmp_path, prefix + 'native_stage; ensure_shim; echo "STAGED"',
                   env={**env, "PSEUDOLIFE_INSTALLER_DEFAULTED": "1"}, **release)
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert line.startswith(f"The native pseudolife-mcp client cannot be installed: {cause}"), line
@@ -793,7 +793,7 @@ def test_a_rerun_on_a_native_machine_it_cannot_serve_keeps_the_native_client(tmp
     launcher = tmp_path / "home" / "share" / "pseudolife-mcp" / "bin" / "pseudolife-mcp"
     before = launcher.read_bytes()
     result = _run(tmp_path, 'native_stage; echo "STAGED"', env={"STUB_BROKEN": "1"})
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert "does not run on this host" in line and "Python" not in line
     assert launcher.read_bytes() == before
@@ -801,7 +801,7 @@ def test_a_rerun_on_a_native_machine_it_cannot_serve_keeps_the_native_client(tmp
 
 def test_no_refusal_names_the_python_route(tmp_path):
     result = _run(tmp_path, 'native_stage', sums_override="f" * 64)
-    assert result.returncode == 1
+    assert result.returncode == 2
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert "does not match the release's SHA256SUMS" in line
     assert "PSEUDOLIFE_SHIM_ENGINE" not in line and "Python" not in line, line
@@ -814,7 +814,7 @@ def test_an_unpublished_release_refuses_naming_the_newest_release(tmp_path):
     first = _fake_curl(tmp_path, 'printf 404\nexit 0\n')
     canonical = {"PSEUDOLIFE_NATIVE_ARCHIVE_URL": ""}
     result = _run(tmp_path, f"{first}; native_stage", release=False, env=canonical)
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert "has no SHA256SUMS at https://github.com/" in line and "not published yet" in line
     assert f"Check out the newest published release and rerun its installer: {NEWEST_RELEASE} (if that" in line
@@ -823,7 +823,7 @@ def test_an_unpublished_release_refuses_naming_the_newest_release(tmp_path):
     mirror.mkdir()
     refused = _run(mirror, f"{_fake_curl(mirror, 'printf 404' + chr(10) + 'exit 0' + chr(10))}; native_stage",
                    release=False, env={"PSEUDOLIFE_NATIVE_ARCHIVE_URL": "https://mirror.example.invalid/v9.8.7"})
-    assert refused.returncode == 1, refused.stdout + refused.stderr
+    assert refused.returncode == 2, refused.stdout + refused.stderr
     assert "has no SHA256SUMS" in refused.stderr
 
 
@@ -852,7 +852,7 @@ def test_a_late_tunnel_refusal_before_any_change_stops_and_says_nothing_changed(
     # runtime install itself refuses after the preflight passed (its check
     # timed out, or the release has none), and nothing had changed yet.
     result = _run(tmp_path, 'native_stage; ensure_shim; echo "GONE ON"', env={"STUB_REFUSE_TUNNEL_LATE": "1"})
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "GONE ON" not in result.stdout
     assert "runtime install refused: this machine stays on the Python client" in result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
@@ -893,7 +893,7 @@ def test_one_run_installs_the_client_once(tmp_path):
 def test_an_archive_url_with_credentials_refuses_without_printing_them(tmp_path):
     result = _run(tmp_path, "native_stage; echo STAGED",
                   env={"PSEUDOLIFE_NATIVE_ARCHIVE_URL": "https://user:sekrit@mirror.example.com/v9"})
-    assert result.returncode == 1
+    assert result.returncode == 2
     assert "carries a user name or password" in result.stderr
     assert "sekrit" not in result.stdout + result.stderr
     assert "STAGED" not in result.stdout
@@ -960,7 +960,7 @@ def _no_loader() -> str:
 ], ids=["noexec-folder", "client-only", "other-failure", "no-loader"])
 def test_a_client_that_does_not_run_gets_the_fix_of_its_own_cause(tmp_path, prefix, fix):
     result = _run(tmp_path, prefix + "native_stage; echo STAGED")
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert "does not run on this host" in line, line
     assert [text for text in (GLIBC_FIX, NOEXEC_FIX, RERUN_FIX) if text in line] == [fix], line
@@ -1031,7 +1031,7 @@ def test_a_download_folder_that_cannot_be_made_is_named_not_the_network(tmp_path
     home.mkdir()
     (home / ".pseudolife-mcp").write_text("a file, not a folder\n", encoding="utf-8")
     result = _run(tmp_path, 'native_stage; echo STAGED')
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert "/.pseudolife-mcp/downloads/" in line and "network" not in line
@@ -1066,7 +1066,7 @@ def test_a_sums_file_that_cannot_be_fetched_names_the_status_not_a_missing_file(
         result = _run(tmp_path, 'native_stage; echo STAGED', release=False, env={"PSEUDOLIFE_NATIVE_ARCHIVE_URL": url})
     finally:
         server.shutdown()
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert f"HTTP {status}" in line and "could not be fetched" in line and "retry" in line.lower()
     assert "has no SHA256SUMS" not in line
@@ -1078,14 +1078,14 @@ def test_a_sums_file_the_server_does_not_have_says_so(tmp_path):
         result = _run(tmp_path, 'native_stage; echo STAGED', release=False, env={"PSEUDOLIFE_NATIVE_ARCHIVE_URL": url})
     finally:
         server.shutdown()
-    assert result.returncode == 1
+    assert result.returncode == 2
     assert "has no SHA256SUMS" in result.stderr
 
 
 @pytest.mark.parametrize("hang", ["STUB_HANG_VERSION", "STUB_HANG_CAPABILITY"])
 def test_a_staged_client_that_does_not_answer_is_refused_in_time(tmp_path, hang):
     result = _run(tmp_path, 'native_stage; echo STAGED', env={hang: "1", "PSEUDOLIFE_NATIVE_PROBE_SECONDS": "2"})
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     step = "version" if hang == "STUB_HANG_VERSION" else "installer --capability"
     assert f"did not answer {step} within 2 s" in line
@@ -1114,7 +1114,7 @@ def test_a_checksum_line_in_no_standard_form_is_refused(tmp_path, separator):
     # The near miss: only two spaces or space-asterisk.
     _rewrite_sums(tmp_path, separator)
     result = _run(tmp_path, 'native_stage; echo STAGED', release=False)
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     assert f"lists {ASSET} 0 times, not once" in result.stderr
 
@@ -1124,7 +1124,7 @@ def test_a_line_naming_the_archive_in_no_standard_form_is_not_a_missing_platform
     # without this platform: its own cause, not that one.
     _rewrite_sums(tmp_path, " ")
     result = _run(tmp_path, 'native_stage; echo STAGED', release=False)
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     assert f"lists {ASSET} 0 times, not once (a line names it in no standard checksum form)" in result.stderr
     assert "publishes no native client" not in result.stderr
@@ -1137,7 +1137,7 @@ def test_a_crlf_line_naming_the_archive_in_no_standard_form_refuses(tmp_path):
     digest = hashlib.sha256((tmp_path / "release" / ASSET).read_bytes()).hexdigest()
     (tmp_path / "release" / "SHA256SUMS").write_bytes(f"{digest} {ASSET}\r\n".encode())
     result = _run(tmp_path, 'native_stage; echo STAGED', release=False)
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     assert f"lists {ASSET} 0 times, not once (a line names it in no standard checksum form)" in result.stderr
 
@@ -1160,7 +1160,7 @@ def test_the_probe_deadline_is_read_as_a_decimal_number_of_seconds(tmp_path, val
 
 def test_a_leading_zero_deadline_still_refuses_with_the_timeout_cause(tmp_path):
     result = _run(tmp_path, 'native_stage; echo STAGED', env={"STUB_HANG_VERSION": "1", "PSEUDOLIFE_NATIVE_PROBE_SECONDS": "02"})
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert "did not answer version within 2 s" in line and "does not run on this host" not in line
 
@@ -1182,7 +1182,7 @@ def test_a_download_that_cannot_be_written_names_the_write_not_an_http_status(tm
     first = _fake_curl(tmp_path, "printf 200\nexit 23\n")
     result = _run(tmp_path, f"{first}; native_stage; echo STAGED", release=False,
                   env={"PSEUDOLIFE_NATIVE_ARCHIVE_URL": "https://release.example.invalid/v9.8.7"})
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert "HTTP 200" not in line and "proxy" not in line
     assert "could not be written" in line and "curl exit 23" in line and ".pseudolife-mcp" in line
@@ -1203,7 +1203,7 @@ def test_a_missing_downloader_is_named_not_the_network(tmp_path):
     result = _run(tmp_path, 'native_stage; echo STAGED', release=False,
                   env={"PATH": f"{_p(tmp_path / 'bin')}:{tools}",
                        "PSEUDOLIFE_NATIVE_ARCHIVE_URL": "https://release.example.invalid/v9.8.7"})
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert "curl" in line and "network" not in line and "proxy" not in line
     assert "install curl" in line.lower()
@@ -1211,7 +1211,7 @@ def test_a_missing_downloader_is_named_not_the_network(tmp_path):
 
 def test_a_mismatched_archive_refusal_names_only_what_is_kept(tmp_path):
     result = _run(tmp_path, "native_stage; echo STAGED", sums_override="f" * 64)
-    assert result.returncode == 1
+    assert result.returncode == 2
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert "was removed" in line
     # The archive is gone; only SHA256SUMS stays, and the refusal says so.
@@ -1246,7 +1246,7 @@ def test_another_names_line_never_supplies_the_digest(tmp_path):
     # `9[.]8[.]7+meta` as a regex matches `9.8.77meta`: that line must not count.
     _local_release(tmp_path, f"pseudolife-mcp-9.8.77meta-{TARGET}.tar.gz")
     result = _run(tmp_path, 'native_stage; echo STAGED', release=False, version=LOCAL)
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     assert f"its SHA256SUMS lists no pseudolife-mcp-{LOCAL}-{TARGET}.tar.gz" in result.stderr
 
@@ -1259,7 +1259,7 @@ def test_a_local_release_file_that_cannot_be_copied_names_the_copy_not_curl(tmp_
         result = _run(tmp_path, "native_stage; echo STAGED", release=False)
     finally:
         (tmp_path / "release" / "SHA256SUMS").chmod(0o644)
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     [line] = [text for text in result.stderr.splitlines() if "cannot be installed" in text]
     assert "curl" not in line
     assert "could not be copied" in line and "release" in line
@@ -1361,7 +1361,7 @@ V0270_NOTE = (
 @pytest.mark.parametrize("text", [V0270_REFUSAL, V0270_REFUSAL_WINDOWS], ids=["unix", "windows"])
 def test_a_v0270_tunnel_refusal_is_relayed_without_its_python_route(tmp_path, text):
     result = _run(tmp_path, "native_stage; echo STAGED", env={"STUB_TUNNEL_TEXT": text})
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "STAGED" not in result.stdout
     assert "PSEUDOLIFE_SHIM_ENGINE='python'" not in result.stderr
     assert "PSEUDOLIFE_SHIM_ENGINE=python" not in result.stderr and "to stay on it" not in result.stderr
@@ -1389,7 +1389,7 @@ def test_a_v0270_late_refusal_is_relayed_without_its_python_route(tmp_path):
     # stay on the Python client goes, as from its --check; the rest stays.
     result = _run(tmp_path, 'native_stage; ensure_shim; echo "GONE ON"',
                   env={"STUB_REFUSE_TUNNEL_LATE": "1", "STUB_LATE_TEXT": V0270_REFUSAL})
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 2, result.stdout + result.stderr
     assert "PSEUDOLIFE_SHIM_ENGINE=python" not in result.stderr and "to stay on it" not in result.stderr
     assert "pseudolife-tunnel-dot.service-owner" in result.stderr, result.stderr
     assert "cannot be installed" in result.stderr
@@ -2084,10 +2084,17 @@ def test_an_empty_antigravity_config_holds_no_settings(tmp_path, monkeypatch):
             data["mcpServers"][name]["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] = "http://127.0.0.1:9"
             config.write_text(json.dumps(data), encoding="utf-8")
             custom = config.read_bytes()
-            output = install(expected=5)
-            assert "Nothing to do if Antigravity reaches your bank. Otherwise remove the pseudolife-memory entry" in output
+            output = install(5)
+            assert "This needs you:" in output and "Apps set up" not in output
+            assert "It names another address, which may be another bank. For Antigravity to use this one, remove the pseudolife-memory entry" in output
             assert "then rerun" not in output, output
             assert config.read_bytes() == custom
+            # Without a readable address nobody can say where it leads.
+            data["mcpServers"][name]["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] = "${BANK}"
+            config.write_text(json.dumps(data), encoding="utf-8")
+            output = install()
+            assert "The installer cannot check this for you:" in output and "This needs you:" not in output
+            assert "Nothing to do if Antigravity reaches your bank. Otherwise remove the pseudolife-memory entry" in output
             # As printed: without the entry, the installer again.
             del data["mcpServers"][name]
             config.write_text(json.dumps(data), encoding="utf-8")
