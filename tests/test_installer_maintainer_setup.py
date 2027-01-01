@@ -63,7 +63,7 @@ def _sh(shell: _Shell, *, tty: bool = True, reply: str = "", token: str = "minte
         + ("SHIM_OK=1; SHIM_PATH=fakeshim; }\n" if shim else "SHIM_OK=; SHIM_PATH=; }\n")
         + f"TOKEN_STATE={token}\nboard_file=/fixture/claude-code.token\n"
         + _block("maintainer setup offer", "install-native.sh")
-        + "\noffer_maintainer_setup\necho DONE\n",
+        + "\noffer_maintainer_setup\necho DONE\nprintf 'OPEN=%s\\n' \"${OPTIONAL_STEPS_OPEN:-}\"\n",
         extra_env={"FAKE_REPLY": reply, "FAKE_SETUP_EXIT": str(setup_exit),
                    "FAKE_CHECK_EXIT": str(check_exit)})
 
@@ -93,6 +93,7 @@ def test_sh_enter_or_no_skips_with_the_command_named(bash, tmp_path, reply):
     assert proc.returncode == 0, proc.stderr
     assert _shim_calls(shell) == []
     assert COMMAND in proc.stdout
+    assert "OPEN=\n" in proc.stdout.replace("\r\n", "\n")
 
 
 @BASH
@@ -130,6 +131,7 @@ def test_sh_a_failed_setup_warns_and_the_install_completes(bash, tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "WARNING" in proc.stderr and COMMAND in proc.stderr
     assert "DONE" in proc.stdout
+    assert "OPEN=The passkeys are not set up." in proc.stdout
 
 
 @BASH
@@ -139,6 +141,7 @@ def test_sh_without_the_shim_it_says_so_and_goes_on(bash, tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "WARNING" in proc.stderr and COMMAND in proc.stderr
     assert "DONE" in proc.stdout
+    assert "OPEN=The passkeys are not set up." in proc.stdout
 
 
 # -- install-native.ps1 --------------------------------------------------------
@@ -158,7 +161,7 @@ def _ps(ps: _PowerShell, *, tty: bool = True, reply: str = "", token: str = "min
            else "function Install-ShimOnce { $script:shimInstallPath = $null; $false }\n")
         + f"$tokenState = '{token}'\n$boardFile = '/fixture/claude-code.token'\n"
         + _block("maintainer setup offer", "install-native.ps1")
-        + "\nInvoke-MaintainerSetupOffer\nWrite-Output DONE\n")
+        + "\nInvoke-MaintainerSetupOffer\nWrite-Output DONE \"OPEN=$script:optionalStepsOpen\"\n")
 
 
 @pytest.mark.parametrize("reply", ["y", "Yes"])
@@ -181,6 +184,7 @@ def test_ps_enter_or_no_skips_with_the_command_named(tmp_path, reply):
     assert proc.returncode == 0, _output(proc)
     assert ps.logged() == []
     assert COMMAND in _output(proc)
+    assert "OPEN=\n" in _output(proc).replace("\r\n", "\n")
 
 
 def test_ps_without_a_terminal_one_line_names_the_command(tmp_path):
@@ -213,6 +217,7 @@ def test_ps_a_failed_setup_warns_and_the_install_completes(tmp_path):
     assert proc.returncode == 0, _output(proc)
     assert "WARNING" in _output(proc) and COMMAND in _output(proc)
     assert "DONE" in proc.stdout
+    assert "OPEN=The passkeys are not set up." in _output(proc)
 
 
 def test_ps_without_the_shim_it_says_so_and_goes_on(tmp_path):
@@ -220,3 +225,4 @@ def test_ps_without_the_shim_it_says_so_and_goes_on(tmp_path):
     assert proc.returncode == 0, _output(proc)
     assert "WARNING" in _output(proc) and COMMAND in _output(proc)
     assert "DONE" in proc.stdout
+    assert "OPEN=The passkeys are not set up." in _output(proc)

@@ -153,7 +153,7 @@ def test_sh_a_recorded_python_choice_is_refused_naming_the_native_choice(tmp_pat
     assert text.strip() == "python"
     record = _record(tmp_path, text)
     proc = _sh(tmp_path, None, "--yes")
-    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert proc.returncode == 2, proc.stdout + proc.stderr
     _nothing_changed(tmp_path)
     assert proc.stdout == ""
     [line] = proc.stderr.splitlines()
@@ -201,7 +201,7 @@ def test_sh_without_the_native_installer_refuses(tmp_path):
     with user_path_unchanged(tmp_path):
         proc = subprocess.run([BASH, _bash_path(repo / "ops" / "install.sh"), "--yes"], env=_env(tmp_path, None),
                               capture_output=True, text=True, timeout=120, check=False, stdin=subprocess.DEVNULL)
-    assert proc.returncode == 1
+    assert proc.returncode == 2
     [line] = proc.stderr.splitlines()
     assert "install-native.sh" in line and line.endswith(
         "it predates the native installer): update the checkout (git pull) and rerun. Nothing was changed."), line
@@ -232,7 +232,7 @@ def test_ps_python_is_refused_as_retired_and_changes_nothing(tmp_path):
 def test_ps_a_recorded_python_choice_is_refused_naming_the_native_choice(tmp_path, text):
     record = _record(tmp_path, text)
     proc = _ps(tmp_path, None, "-ClientOnly", "-NoArt")
-    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert proc.returncode == 2, proc.stdout + proc.stderr
     _nothing_changed(tmp_path)
     [line] = proc.stderr.splitlines()
     assert line == (f"This machine recorded a Python client choice in {record}; the Python client is retired. "
@@ -303,7 +303,7 @@ def test_the_tunnel_switch_is_refused_as_retired(tmp_path, engine, tunnel, shell
         assert RETIRED in proc.stderr
         _nothing_changed(tmp_path)
     elif tunnel:
-        assert proc.returncode == 1, output
+        assert proc.returncode == 2, output
         _nothing_changed(tmp_path)
         # PowerShell can create its own cache before the script is entered.
         assert not (tmp_path / "home" / ".pseudolife-mcp").exists()
@@ -327,7 +327,8 @@ FAILED_PROBE = ("if ($IsWindows) { & (Join-Path $env:SystemRoot 'System32' 'cmd.
     (FAILED_PROBE + "'installed'\n", 0),          # ends normally: success, as when run itself
     (FAILED_PROBE + "exit 0\n", 0),
     (FAILED_PROBE + "exit 5\n", 5),
-    ("$ErrorActionPreference = 'Stop'\nthrow 'boom'\n", 1),
+    # Before its first change, so it is a refusal.
+    ("$ErrorActionPreference = 'Stop'\nthrow 'boom'\n", 2),
 ])
 def test_ps_native_exits_as_the_native_installer_run_itself_would(tmp_path, ending, status):
     proc = _ps(tmp_path, "native", "-NoArt", ending=ending)
@@ -344,7 +345,7 @@ def test_ps_without_the_native_installer_refuses(tmp_path):
         proc = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-File", str(repo / "ops" / "install.ps1"), "-NoArt"],
                               env=_env(tmp_path, None), capture_output=True, text=True, timeout=120, check=False,
                               stdin=subprocess.DEVNULL)
-    assert proc.returncode == 1
+    assert proc.returncode == 2
     [line] = proc.stderr.splitlines()
     assert "install-native.ps1" in line and line.endswith(
         "it predates the native installer): update the checkout (git pull) and rerun. Nothing was changed."), line

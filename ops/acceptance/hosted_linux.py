@@ -34,7 +34,8 @@ DAEMON = "pseudolife-mcp-daemon"
 POSTGRES = "pseudolife-mcp-postgres"
 # Runs on the PostgreSQL image and only keeps the bank's volumes in use.
 KEEPER = "pseudolife-mcp-keep-volumes"
-DOCKER_FLAGS = ["--yes", "--client", "codex", "--extractor", "openai-only", "--firewall-rule", "no"]
+DOCKER_FLAGS = ["--yes", "--client", "codex", "--extractor", "openai-only", "--firewall-rule", "no",
+                "--codex-hook-trust", "no"]
 CLIENT_FLAGS = ["--yes", "--client-only", "--client", "codex", "--claude-plugin", "skip",
                 "--codex-hooks", "manual", "--codex-hook-trust", "yes", "--client-update-schedule", "no"]
 BASELINE_MESSAGES = (
@@ -346,7 +347,7 @@ def baseline(release, path, scratch, output):
                                                              or "default Rust daemon is unavailable" in line)]
         receipt = {
             "platform": "linux-arm64",
-            "command": f"{installer()} --yes --client codex --extractor openai-only --firewall-rule no",
+            "command": " ".join([installer(), *DOCKER_FLAGS]),
             "exit_code": result.code, "seconds": result.seconds,
             "last_lines_sanitized": installer_tail(result.output),
             "installer_engine_lines": selected_engine,

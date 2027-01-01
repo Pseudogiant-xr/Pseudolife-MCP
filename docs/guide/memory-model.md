@@ -628,8 +628,20 @@ by the rules above.
 - An agent that works through a `/dream` session with the tools writes
   deliberately. What it copies out of an old note counts as a correction,
   because the tool cannot see the note.
-- A claim for which the dream names no note counts as said by the newest note of
-  its batch.
+- A claim for which the dream names no note can come from any note of its batch.
+  When you corrected the fact after the oldest of them and not after the newest,
+  nobody knows which was said last. The correction stays, and the claim waits
+  beside it as an open question (`memory_fact_resolve`), also when it would put
+  back an entry that somebody took out. An entry that somebody added stays, and
+  the change log gets a line. An open question that somebody raised keeps its
+  place, and the claim changes nothing.
+- An entry that waits this way comes back with `memory_set_add`. Accepting the
+  question is refused while the slot holds a list. If the list is empty by the
+  time you accept, the value is stored as a single value; use `memory_set_add`
+  instead to put it in the list.
+- An entry that somebody took out of a list can still come back from an older
+  note when the list was emptied and a dream has since put a single value in the
+  slot.
 - Once a newer note has replaced a correction, the value is the dream's own. An
   older note whose claim the same dream writes after that can replace it.
 - Rejecting an open question (`memory_fact_resolve` with `accept=false`) is no

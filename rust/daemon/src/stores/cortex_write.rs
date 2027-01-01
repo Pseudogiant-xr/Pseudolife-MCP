@@ -122,6 +122,41 @@ const SAID_ONCE: f64 = 0.8;
 /// the same thing: nothing was written.
 pub const OLDER_NOTE: &str = "older_note";
 
+/// Why a claim is an [`OLDER_NOTE`], in the change log: its note is older.
+const SAID_BEFORE: &str = "said_before_the_correction";
+/// The dream named no note for the claim, and the correction was said between
+/// the oldest and the newest it can come from ([`SaidAt`]).
+pub(super) const NO_NOTE_NAMED: &str = "no_note_named";
+
+/// When what a dream claim says was said: the time its note was saved, or for
+/// a claim tied to no note the times of the oldest and the newest note of its
+/// batch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SaidAt {
+    pub oldest: f64,
+    pub newest: f64,
+}
+
+impl From<f64> for SaidAt {
+    fn from(note: f64) -> SaidAt {
+        SaidAt {
+            oldest: note,
+            newest: note,
+        }
+    }
+}
+
+impl SaidAt {
+    /// Why somebody's word on `r` holds against the claim.
+    pub(super) fn why_not(self, r: &CortexRecord) -> &'static str {
+        if said_after(r, self.newest) {
+            SAID_BEFORE
+        } else {
+            NO_NOTE_NAMED
+        }
+    }
+}
+
 /// `_norm_value` (`cortex.py:73`): strip and casefold.
 pub fn norm_value(s: &str) -> String {
     py_casefold(s.trim_matches(py_isspace))
@@ -368,9 +403,14 @@ pub(super) fn said_after(r: &CortexRecord, note: f64) -> bool {
 /// `last_confirmed` after a confirm: now, but for a dream's confirm of what
 /// somebody said the time of its note. A value a dream confirmed today would
 /// otherwise outlive a newer note the next dream reads.
-pub(crate) fn confirmed_at(r: &CortexRecord, now: f64, dream: bool, said_at: Option<f64>) -> f64 {
+pub(crate) fn confirmed_at(
+    r: &CortexRecord,
+    now: f64,
+    dream: bool,
+    said_at: Option<SaidAt>,
+) -> f64 {
     if dream && by_hand(r) {
-        said_at.map_or(r.last_confirmed, |t| py_max(r.last_confirmed, t))
+        said_at.map_or(r.last_confirmed, |t| py_max(r.last_confirmed, t.newest))
     } else {
         now
     }
@@ -433,7 +473,7 @@ pub struct FactWrite<'a> {
     pub dream: bool,
     /// When the note a dream claim comes from was saved; None for every
     /// other write.
-    pub said_at: Option<f64>,
+    pub said_at: Option<SaidAt>,
     /// Somebody named the slot and the value in the call: only the bindings
     /// of `memory_fact_set`, `memory_set_add` and `POST /api/facts/set` set
     /// it. Such a write confirms a value only with the same text
@@ -581,20 +621,34 @@ impl CortexStore {
 
     /// The answer to a claim [`Self::outdated_by`] the record at `i`: one
     /// line in the change log and nothing else.
-    pub(super) fn older_note(&mut self, i: usize, w: &FactWrite<'_>) -> WriteOutcome {
-        self.log(
-            i,
-            w.value,
-            w.confidence,
-            w.now,
-            OLDER_NOTE,
-            "said_before_the_correction",
-            w,
-        );
+    pub(super) fn older_note(&mut self, i: usize, w: &FactWrite<'_>, reason: &str) -> WriteOutcome {
+        self.log(i, w.value, w.confidence, w.now, OLDER_NOTE, reason, w);
         WriteOutcome {
             action: OLDER_NOTE,
             record: i,
         }
+    }
+
+    /// The answer to a claim whose oldest possible note is older than
+    /// somebody's word at `i`. Where the newest is too, the claim is an
+    /// [`OLDER_NOTE`]; otherwise nobody knows which came last, and the claim
+    /// waits beside that word as the slot's open question, unless somebody
+    /// asked another one there.
+    pub(super) fn older_or_unsure(&mut self, i: usize, w: &FactWrite<'_>) -> WriteOutcome {
+        let key = slot_key(w.entity, w.attribute);
+        let newest = w.said_at.map(|t| t.newest);
+        if self.outdated_by(&key, w.value, newest, false).is_some() {
+            return self.older_note(i, w, SAID_BEFORE);
+        }
+        if let Some(asked) = self.active_contender(&key)
+            && by_hand(&self.records[asked])
+            && !self.says(w, asked)
+        {
+            return self.older_note(asked, w, NO_NOTE_NAMED);
+        }
+        let current = self.current.get(&key).copied();
+        self.dirty_slots.insert(key);
+        self.contend(current, w, NO_NOTE_NAMED)
     }
 
     /// The write's stamp is not older than the current record's: a later
@@ -802,7 +856,7 @@ impl CortexStore {
         // A dream's own value takes over somebody's mark: their word, or the
         // dream's note if that is newer, dates it, not the dream.
         let word = (said_by_hand(&self.records[c]).filter(|_| w.dream))
-            .map(|t| w.said_at.map_or(t, |note| py_max(t, note)));
+            .map(|t| w.said_at.map_or(t, |note| py_max(t, note.newest)));
         {
             let rec = &mut self.records[new];
             if let Some(word) = word.filter(|_| !by_hand(rec)) {
@@ -909,11 +963,11 @@ impl CortexStore {
         }
         if w.dream
             && let Some(e) = self.active_contender(&key)
-            && w.said_at
-                .is_some_and(|note| said_after(&self.records[e], note))
+            && let Some(note) = w.said_at
+            && said_after(&self.records[e], note.oldest)
         {
             // The slot's one open question is somebody's later word.
-            return self.older_note(e, w);
+            return self.older_note(e, w, note.why_not(&self.records[e]));
         }
         let mut supersedes = None;
         let mut raw_supersedes = None;
@@ -969,11 +1023,11 @@ impl CortexStore {
             return Ok(self.contend(cur, w, "handoff_slot"));
         }
         if w.dream
-            && let Some(i) = self.outdated_by(&key, w.value, w.said_at, false)
+            && let Some(i) = self.outdated_by(&key, w.value, w.said_at.map(|t| t.oldest), false)
             && !(self.current.get(&key) == Some(&i)
                 && is_compression_echo(w.value, &self.records[i].value))
         {
-            return Ok(self.older_note(i, w));
+            return Ok(self.older_or_unsure(i, w));
         }
         let Some(idx) = self.current.get(&key).copied() else {
             if w.force_contend {
@@ -1479,9 +1533,9 @@ mod tests {
             source,
             ..write("team", "start", value, "agent", 0.8, now)
         };
-        let dream = |value, now, said_at| FactWrite {
+        let dream = |value, now, said_at: Option<f64>| FactWrite {
             dream: true,
-            said_at,
+            said_at: said_at.map(SaidAt::from),
             ..by(value, now, Source::Entry(1))
         };
         // Said at 10 and again at 20; the claim's dream runs at 30.
@@ -1508,6 +1562,55 @@ mod tests {
         }
     }
 
+    /// The dream named no note for its claim: somebody's word at 10 stays, and
+    /// the claim waits beside it when one of the batch's notes can be older
+    /// and another is not. A question somebody asked keeps its place.
+    #[test]
+    fn a_claim_without_a_note_waits_beside_the_correction() {
+        let by = |value, now, source| FactWrite {
+            source,
+            ..write("team", "start", value, "agent", 0.8, now)
+        };
+        for (oldest, newest, source, asked, want) in [
+            (5.0, 15.0, Source::Hand, None, "contested"),
+            (5.0, 10.0, Source::Hand, None, "contested"),
+            (5.0, 9.0, Source::Hand, None, OLDER_NOTE),
+            (10.0, 15.0, Source::Hand, None, "superseded"),
+            (5.0, 15.0, Source::Entry(2), None, "superseded"),
+            (5.0, 15.0, Source::Hand, Some(4.0), OLDER_NOTE),
+            (5.0, 15.0, Source::Hand, Some(12.0), OLDER_NOTE),
+        ] {
+            let case = format!("{oldest} {newest} {source:?} {asked:?}");
+            let mut s = store(vec![]);
+            s.write_fact(&by("ten", 10.0, source)).unwrap();
+            if let Some(at) = asked {
+                let question = FactWrite {
+                    force_contend: true,
+                    ..by("eleven", at, Source::Hand)
+                };
+                assert_eq!(s.write_fact(&question).unwrap().action, "contested");
+            }
+            let claim = FactWrite {
+                dream: true,
+                said_at: Some(SaidAt { oldest, newest }),
+                ..by("nine", 30.0, Source::Unknown)
+            };
+            assert_eq!(s.write_fact(&claim).unwrap().action, want, "{case}");
+            let now = &s.lookup("team", "start").unwrap().value;
+            let replaced = want == "superseded";
+            assert_eq!(now, if replaced { "nine" } else { "ten" }, "{case}");
+            let waiting: Vec<_> = (s.contenders_for("team", "start").iter())
+                .map(|r| r.value.clone())
+                .collect();
+            let left = match (want, asked) {
+                ("contested", _) => vec!["nine"],
+                (_, Some(_)) => vec!["eleven"],
+                _ => vec![],
+            };
+            assert_eq!(waiting, left, "{case}");
+        }
+    }
+
     /// A dream that confirms what somebody said does so as of its note, so a
     /// newer note still counts, in the same dream and in the next.
     #[test]
@@ -1525,7 +1628,7 @@ mod tests {
         ] {
             let w = FactWrite {
                 dream: true,
-                said_at: Some(said_at),
+                said_at: Some(SaidAt::from(said_at)),
                 source: Source::Entry(1),
                 ..write("team", "start", value, "agent", 0.8, now)
             };
@@ -1541,7 +1644,7 @@ mod tests {
         let mut step = |value, now, said_at: Option<f64>, source| {
             let w = FactWrite {
                 dream: said_at.is_some(),
-                said_at,
+                said_at: said_at.map(SaidAt::from),
                 source,
                 ..write("team", "start", value, "agent", 0.8, now)
             };
@@ -1577,7 +1680,7 @@ mod tests {
         };
         let dream = |value, now, said_at| FactWrite {
             dream: true,
-            said_at: Some(said_at),
+            said_at: Some(SaidAt::from(said_at)),
             source: source.clone(),
             ..write("team", "start", value, "agent", 0.8, now)
         };

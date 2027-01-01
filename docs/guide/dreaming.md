@@ -1449,7 +1449,7 @@ extraction can leave no run row.
 - `memory_dream(action="runs")` lists recent passes: id, cursor movement,
   tallies (including the literal-gate counters and, since 0.30.0,
   `source_forgotten` for a claim whose note was forgotten while the pass
-  ran, and `older_note` for one whose note is older than somebody's correction;
+  ran, and `older_note` for one that somebody's later correction keeps out;
   both write nothing), and lifecycle status
   (`running | committed | failed | rolled_back`). A `failed` run means a
   claim write or acknowledgement failed — partial claim writes are
@@ -1464,6 +1464,8 @@ extraction can leave no run row.
   including a failed run or one interrupted by a restart. It restores replaced
   values, retires inserted facts, reverses list changes and removes events the
   run inserted. The undo record and fact history remain.
+  A question that a dream had left open, and that a claim of this run
+  replaced with its own, is not opened again.
   Use `run_id` to name the run you intend to undo. If you get `stale_run_id`,
   check `latest` and undo that run first. A failed or interrupted run proven
   to have saved nothing is listed in `empty_runs` and skipped in the same call.

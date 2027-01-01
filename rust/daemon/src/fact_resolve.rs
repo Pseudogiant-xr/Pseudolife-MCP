@@ -39,9 +39,9 @@ pub(crate) struct ResolveArgs {
     /// in its place, also of the same value in other capitals, is not
     /// accepted.
     pub expect_parked_at: Option<f64>,
-    /// When the note a dream's promotion comes from was saved: one older than
-    /// somebody's word on the current value promotes nothing.
-    pub said_at: Option<f64>,
+    /// When the note a dream's promotion comes from was saved: one that is or
+    /// can be older than somebody's word on the current value promotes nothing.
+    pub said_at: Option<crate::stores::cortex_write::SaidAt>,
     pub journal: Option<Journal>,
     /// Whose accept this is (#2377): `Hand` only from the MCP, REST and
     /// Console bindings, the claim's entry for the quarantine's promotion,
@@ -189,7 +189,7 @@ pub(crate) async fn cortex_resolve(
         && let Some(parked) = parked.first()
         && copy
             .store
-            .outdated_by(&key, &parked.value, a.said_at, false)
+            .outdated_by(&key, &parked.value, a.said_at.map(|t| t.oldest), false)
             .is_some()
     {
         return Ok(a.unresolved(OLDER_NOTE));

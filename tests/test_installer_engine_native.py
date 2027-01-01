@@ -129,7 +129,8 @@ def test_the_rust_engine_follows_the_token_the_install_produced(tmp_path, script
         output = proc.stdout + proc.stderr
     assert "python after all" not in output, output
     if expected == "refused":
-        assert proc.returncode == 2, output
+        # Not a refusal with nothing changed: the image and the models may be here by now.
+        assert proc.returncode == 1, output
         assert "needs its bearer token" in output and "Nothing was started" in output
         assert "--engine python" not in output and "-Engine python" not in output, output
         assert "after the install" not in output, output
@@ -983,7 +984,7 @@ def _rerun_through_stage_4b(shell, env, args, *, native=True):
             # The restored extractor is checked by the real check, which the
             # recorded-choices tests cover; here it is a recorded sidecar.
             + "check_extractor_args() { :; }\n"
-            + _block("recorded choices") + 'echo "REPLAYED:NO_TOKEN=${NO_TOKEN}"\n'
+            + _block("a bank on this computer") + _block("recorded choices") + 'echo "REPLAYED:NO_TOKEN=${NO_TOKEN}"\n'
             + _block("engine flag") + get_env + "\n" + stub + stage
             # The managed block this run writes is what the next run replays.
             + "CLIENT_LIST=codex\nWRITER_ID=codex\nBANK_LOCATION=local\n"
