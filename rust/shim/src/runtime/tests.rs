@@ -1126,6 +1126,9 @@ fn an_antigravity_without_an_entry_is_named_wherever_it_came_from() {
     fs::remove_dir_all(second.parent().unwrap()).unwrap();
     let said = found().unwrap();
     assert!(said.contains(&own.display().to_string()), "{said}");
+    fs::write(&file, "{").unwrap();
+    assert_eq!(found(), None, "no advice to copy from a file without an entry");
+    fs::write(&file, entry).unwrap();
     fs::write(&own, "").unwrap();
     assert_eq!(found(), None, "an empty file takes the entry over");
     fs::remove_file(&file).unwrap();

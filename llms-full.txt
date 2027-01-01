@@ -15603,8 +15603,9 @@ own settings file already names other servers; the installer and
 `pseudolife-mcp doctor` then say which file that is. T3 Code writes no thread
 titles or commit messages with an Antigravity that has an MCP server; if you
 used a Google model for them, choose another one in its settings. Gemini CLI is
-optional. For a bank on this computer, run the installer of release 0.32.0 or newer. Antigravity needs the `shim`
-transport. Name every app you use, because the list replaces the saved one. For
+optional. For a bank on this computer, run the installer of release 0.32.0 or
+newer; only releases after 0.35.0 find the copy in T3 Code. Antigravity needs
+the `shim` transport. Name every app you use, because the list replaces the saved one. For
 example, with Claude Code, Codex and Antigravity:
 
 ```bash

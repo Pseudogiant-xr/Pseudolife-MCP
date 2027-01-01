@@ -577,17 +577,20 @@ fn antigravity_in_t3(home: &Path) -> Vec<PathBuf> {
 /// cannot be read.
 pub(crate) fn antigravity_unconnected(home: &Path) -> Option<String> {
     let folder = home.join(".gemini/config");
-    let connected = |path: &Path| match std::fs::read(path) {
+    // None: the file is there and cannot be read.
+    let entry = |path: &Path| match std::fs::read(path) {
         Ok(bytes) => antigravity_json(path, &bytes)
-            .map_or(true, |data| !data["mcpServers"][SERVER].is_null()),
-        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+            .ok()
+            .map(|data| !data["mcpServers"][SERVER].is_null()),
+        Err(error) => (error.kind() == std::io::ErrorKind::NotFound).then_some(false),
     };
     let without: Vec<PathBuf> = antigravity_in_t3(home)
         .into_iter()
-        .filter(|file| !connected(file))
+        .filter(|file| entry(file) == Some(false))
         .collect();
     let settings = folder.join("mcp_config.json");
-    if connected(&settings) {
+    // Without an answer there, nothing is known to copy or to add.
+    if entry(&settings)? {
         // T3 Code takes the entry over from there into an empty file only.
         let own = without
             .iter()
