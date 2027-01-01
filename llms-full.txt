@@ -1564,7 +1564,7 @@ which one you want. The two most common answers:
 | What leaves the computer | Nothing | Your stored notes go to Anthropic, which turns them into facts |
 | Free disk to have | 13 GB, of which it uses about 11 GB | 9 GB, of which it uses about 4 GB |
 | Memory to give Docker | 10 GiB, of which it uses about 6 GB at rest | 4 GiB, of which it uses about 2 GB at rest |
-| Time to install | About 4 minutes | 3 to 4 minutes |
+| Time to install | 4 to 5 minutes | 3 to 4 minutes |
 
 The figures come from complete installs of this version on a clean Ubuntu
 24.04 on 1 and 2 January 2027. The memory in use is what Docker reported for
