@@ -1872,7 +1872,7 @@ tool. Defaults, the mapping per client, and deployments with a weak model:
 | `memory_search(query, top_k?, filters..., rerank?, bm25?, explain?, verbose?)` | Associative retrieval; canonical `cortex` facts surface ahead of recall hits, each dated (`asserted_at` / `last_confirmed` / human `age`, plus `stale` when it has rotted); `explain=True` attaches a ranking trace |
 | `memory_recent(n?, sources?, episodes?, tags?, verbose?)` | Newest stores, timestamp-ordered (debug + session catch-up) |
 | `memory_supersede(old_text?, new_text, entry_id?)` | Correct the selected entry by ID, or one unique exact-text match; ambiguous/missing targets fail closed. Keep the old entry as history; `derived_flagged` names canonical facts built on it (flagged, never rewritten) |
-| `memory_reinstate(entry_id, operation_id, expected_..., evidence_packet_sha256, reviewer_ids, reason)` | Reinstate one independently reviewed retired entry under its durable ID; Postgres-only, named-principal, exact-preimage, append-only and idempotent. Refuses any trace invalidation and never confirms derived cortex facts |
+| `memory_reinstate(entry_id, operation_id, expected_..., evidence_packet_sha256, reviewer_ids, reason)` | Reinstate one independently reviewed retired entry under its durable ID; Postgres-only, named-principal, exact-preimage, append-only and idempotent. Refuses outstanding source corrections and never confirms derived cortex facts |
 | `memory_forget(scope, ...)` | Forget from one store: `memory` and `fact` hard-delete; `world` and `lesson` retire the slot with an audit row, reversibly (filters and the bulk-delete confirmation: details below the table) |
 | `memory_stats()` | Store occupancy, hit rates, totals |
 | `memory_agents(action?, project?, task?, status?, lease?, worktree?, repository_id?, path?, expect?, children?, park_reason?, park_needs?, park_clear_by?, park_resume?, park_expires?, name?)` | Experimental peer awareness or update of the caller's registered context, on by default for authenticated installs ([coordination](configuration.md#experimental-agent-coordination)): `list` peers, `update` your own row, `claim`/`release` an advisory lease or file claim (details below the table) |
@@ -2123,6 +2123,22 @@ when it hides any.
     `memory_set_remove` for a list member, `memory_fact_set` for a value
     (check that the answer's `action` is `superseded`, not `confirmed`), or
     `memory_forget(scope="fact", entity, attribute)` for the slot.
+- **Forgetting a personal fact** removes the requested slot's history,
+  dream undo rows, source links, correction warnings and supersession
+  log entries. Omitting the attribute covers that entity's slots.
+  - With tracing on, the bank keeps the note numbers from the slot's
+    saved traces. If a retry attributes a claim for that slot to one of
+    those notes, the dream skips the claim. These numbers alone neither
+    warn on a new value nor prevent reinstating the note.
+  - A correction signal is deleted when the slot and the complete change
+    match the saved facts or the log. Identical signals, even those
+    entered by hand, go too. A signal can outlive both records of the
+    change and then cannot be matched. Earlier lessons, prompts already
+    selected for a dream and backups can still contain the values.
+  - The result reports positive counts in `log_entries_deleted_count`,
+    `signals_deleted_count`, `traces_deleted_count` and
+    `journal_entries_deleted_count`. These changes apply to new deletions.
+    An older daemon may refuse to reinstate the note or process it again.
 - **`lesson` and `world` scopes retire the slot** with an audit row and are
   reversible with
   `memory_graph_review(action="restore_slot", store=..., src="entity|attribute")`.
@@ -3672,6 +3688,23 @@ such as "you used to have X, then you changed it to Y". Ordinary
 is detected; that detection alone does not mark or downrank them as
 superseded. Whole-note replacement remains available through
 `memory_supersede` and `memory_consolidate`.
+
+When a live note has exactly the same text as a superseded one (a value
+corrected there and back, or saved again), a search that finds the text by
+meaning, by its words or by the timeline serves the live note. The
+superseded one can still be served, and marked, in three cases:
+
+- a filter (`sources`, `tags`, `episodes` or `bands`) leaves the live note out;
+- the question matches the entity slots stored with the superseded note, and
+  the search by meaning did not find the text ("I sold it", saved in a session
+  about a car, is found by the car's name). It is then served beside the live
+  note or instead of it, also when the words of the text match;
+- it stands next to a hit as one of the neighbours that
+  `memory.search.contiguity_neighbors` adds (off by default).
+
+With that setting on, the neighbours around such a live note are the lines
+saved beside it, in the session of the correction, and not those around the
+superseded note.
 
 ```yaml
 memory:
@@ -13787,9 +13820,11 @@ One update runs at a time on a host. Every daemon-recreating run
 (`pseudolife-mcp update` in release or checkout mode, so also
 `ops/update.ps1` and `ops/update.sh`), every `--clients-only` run and the
 unattended run hold an exclusive OS lock on `~/.pseudolife-mcp/update.lock`
-(under `PSEUDOLIFE_MCP_DATA_DIR` when that is set) until they exit; the OS
-drops it if the process dies, and the holder's pid sits beside it in
-`update.lock.pid`. An attended run that finds it held exits 2 with
+(under `PSEUDOLIFE_MCP_DATA_DIR` when that is set) until they exit. After a
+kill, a Docker command that was cut off, or a passkey setup that failed or was
+refused while a newer updater ran the update, the lock stays held on Linux and
+macOS until the programs that the update left running have ended. The holder's pid sits
+beside it in `update.lock.pid`. An attended run that finds it held exits 2 with
 "another pseudolife-mcp update, restore, backup or move is running (pid N)"
 and changes nothing (all of these, the daily backup too, hold that lock); the
 unattended run treats it as a hold-off (exit 4, with a notice), never a

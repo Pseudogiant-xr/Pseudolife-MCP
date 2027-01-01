@@ -696,7 +696,13 @@ impl Drop for UpdateLock {
     fn drop(&mut self) {
         if let Some((mut lock, pid)) = self.held.take() {
             let _ = fs::remove_file(&pid);
-            lock.release();
+            // A command that was cut off may still be at work: it keeps the
+            // lock, as after a kill.
+            if seams::cut_off() {
+                lock.leave_to_children();
+            } else {
+                lock.release();
+            }
         }
     }
 }
@@ -1290,7 +1296,11 @@ impl Update {
         if let Some(path) = self.o.handoff.report.clone() {
             // What the updater that handed this run its client steps reads
             // back as its own result (`clients::handoff::hand_off`).
-            let written = serde_json::to_vec(&self.report)
+            let mut report = serde_json::to_value(&self.report).unwrap_or_default();
+            if seams::cut_off() {
+                report[full_handoff::CUT_OFF] = json!(true);
+            }
+            let written = serde_json::to_vec(&report)
                 .ok()
                 .is_some_and(|bytes| fs::write(&path, bytes).is_ok());
             if !written {
@@ -1402,7 +1412,7 @@ impl Update {
         let args = self.maintainer_command(&exe, &container, false);
         let mut command = std::process::Command::new(&args[0]);
         command.args(&args[1..]);
-        if !command.status().is_ok_and(|status| status.success()) {
+        if !seams::run_attended(&mut command) {
             self.warn("pseudolife-mcp maintainer setup failed; the update itself succeeded");
         }
     }

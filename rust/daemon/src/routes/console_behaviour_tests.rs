@@ -80,11 +80,16 @@ async fn a_null_fact_never_replaces_the_value_or_enters_its_history() {
     let h = read(&f, "/api/facts/history?entity=Server&attribute=host").await;
     assert_eq!(h["count"], 2, "{h}");
     assert_eq!(read(&f, "/api/facts").await["entries"][0]["value"], "alpha");
+    f.expect_count(1, "SELECT count(*) FROM meta WHERE key='cortex_supersession_log' AND value->-1->>'old_value'='prior' AND value->-1->>'new_value'='alpha'").await;
     assert_eq!(
         write(&f, FORGET, json!({"entity":"Server"})).await["removed"],
         2
     );
-    f.expect_count(1, "SELECT count(*) FROM meta WHERE key='cortex_supersession_log' AND value->-1->>'old_value'='prior' AND value->-1->>'new_value'='alpha'").await;
+    f.expect_count(
+        1,
+        "SELECT count(*) FROM meta WHERE key='cortex_supersession_log' AND value='[]'::jsonb",
+    )
+    .await;
 }
 
 /// console-facts-forget

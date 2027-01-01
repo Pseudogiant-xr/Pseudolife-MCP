@@ -63,8 +63,8 @@ pub struct Ready {
     pub dream: Arc<tokio::sync::Mutex<crate::dream::service::Tracking>>,
     /// The dream pass's process-local state (`dream::run::RunState`): the
     /// single-flight guard, the per-batch failure counter, the alias-name
-    /// memo, the stall tracker and the last extractor record. Never held
-    /// across an await that takes `write`.
+    /// memo, the stall tracker and the last extractor record. Only the
+    /// claim journal guard may be held while waiting for `write`.
     pub dream_run: Arc<crate::dream::run::RunState>,
 }
 
