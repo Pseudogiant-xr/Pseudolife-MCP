@@ -6,10 +6,11 @@
 //! daemon step. The order keeps an extractor that works until the new one has
 //! answered: the old image copies its own model into the volume, the
 //! extractor alone is recreated, it answers one real extraction request, and
-//! only then do the old image and the build cache's copies of the model go. A
-//! run that was cut short is repeated from the start; what is there already is
-//! kept. A model of the user's own (a mounted file, a `build:` in the override
-//! file, another model in the image) stays as it is.
+//! only then does the old image go. Docker's build cache is the user's: a run
+//! names the command that clears it and removes nothing there. A run that was
+//! cut short is repeated from the start; what is there already is kept. A model
+//! of the user's own (a mounted file, a `build:` in the override file, another
+//! model in the image) stays as it is.
 #[cfg(not(test))]
 use super::update::schedules::cancelled;
 use super::update::{
@@ -36,21 +37,8 @@ const RELEASED: [&str; 2] = [
 ];
 /// The image that releases name now, whatever its version.
 const SERVER_IMAGE: &str = "ghcr.io/ggml-org/llama.cpp:";
-const MODEL_GB: f64 = 5.335;
 /// Runs the service in the old image (ops/docker-compose.keep-extractor.yml).
 const KEEP: &str = "services:\n  pseudolife-extractor:\n    build: !reset null\n    image: pseudolife-extractor:gemma4-e4b\n";
-/// The build steps that put the model into the build cache, as Docker
-/// describes them there: the download of releases 0.34.0 and 0.35.0, that of
-/// those from 0.27.0, that of those before (`EARLY`), and the `COPIED` layer
-/// of those before 0.34.0.
-const BUILD_STEPS: [&str; 4] = [
-    r#"mount / from exec /bin/sh -c curl -fSL --create-dirs --retry 3 --retry-delay 5 "$MODEL_URL" -o /models/extractor.gguf && { echo "${MODEL_SHA256} /models/extractor.gguf" | sha256sum -c - || { echo "the GGUF does not match MODEL_SHA256: pass --build-arg MODEL_SHA256=<its sha256> with MODEL_URL" >&2; exit 1; }; }"#,
-    r#"mount / from exec /bin/sh -c curl -fSL --retry 3 --retry-delay 5 "$MODEL_URL" -o /tmp/extractor.gguf && { echo "${MODEL_SHA256} /tmp/extractor.gguf" | sha256sum -c - || { echo "the GGUF does not match MODEL_SHA256: pass --build-arg MODEL_SHA256=<its sha256> with MODEL_URL" >&2; exit 1; }; }"#,
-    r#"mount / from exec /bin/sh -c curl -fSL --retry 3 --retry-delay 5 "$MODEL_URL" -o /tmp/extractor.gguf"#,
-    "[stage-1 2/2] COPY --from=fetch /tmp/extractor.gguf /models/extractor.gguf",
-];
-const EARLY: usize = 2;
-const COPIED: usize = 3;
 /// In the data folder during a move, with the step it is at, so that the next
 /// run finishes one that was cut short.
 const UNDER_WAY: &str = "extractor-move";
@@ -58,8 +46,6 @@ const COPYING: &str = "copying";
 /// A run that ends here may leave no extractor running, which the next one
 /// must not take for the user's wish.
 const REPLACING: &str = "replacing";
-/// The new extractor has answered, and the old image was ours.
-const CLEARING: &str = "clearing";
 /// On the containers that copy or download the model.
 const STEP_LABEL: &str = "com.pseudolife.extractor-move";
 const HEALTH_TRIES: u32 = 150;
@@ -117,7 +103,7 @@ impl Move<'_> {
             return Ok(Outcome::Current);
         }
         let Ok(old) = image_id(u, OLD_IMAGE) else {
-            return Ok(self.unknown(u));
+            return self.unknown(u);
         };
         if !service["build"].is_null() {
             return self.users_build(u, service, old.is_some());
@@ -128,9 +114,6 @@ impl Move<'_> {
         let image = service["image"].as_str().unwrap_or_default().to_owned();
         let under_way = self.under_way();
         let Some(old) = old else {
-            if under_way == CLEARING {
-                self.clear_cache(u);
-            }
             // Neither extractor may run, and the old one cannot any more.
             if under_way == REPLACING && !self.installer && !self.up(u, None) {
                 return Ok(self.kept(u, "the new extractor could not be started"));
@@ -139,7 +122,7 @@ impl Move<'_> {
                 self.forget();
             }
             if self.installer {
-                self.first_model(u, &image);
+                self.first_model(u, &image)?;
             }
             return Ok(Outcome::Current);
         };
@@ -155,7 +138,7 @@ impl Move<'_> {
         }
         if !self.installer && under_way != REPLACING {
             let Ok(running) = self.running(u) else {
-                return Ok(self.unknown(u));
+                return self.unknown(u);
             };
             if running != Some(true) {
                 self.forget();
@@ -222,20 +205,22 @@ impl Move<'_> {
                 &format!("{why}, and the old one did not start again either"),
             ));
         }
-        self.note(CLEARING);
+        // While the old image is here, the next update looks at it again.
+        self.forget();
         self.clear_old(u, &config, &old);
-        // After Ctrl+C the next run clears the rest.
-        if !cancelled() {
-            self.forget();
-        }
         Ok(Outcome::Moved)
     }
 
     /// Nothing is concluded from a Docker that did not answer: the note of a
-    /// move under way stays for the next run.
-    fn unknown(&self, u: &mut Update) -> Outcome {
+    /// move under way stays for the next run. The installers stop, because
+    /// they would start the stack next, and with it an extractor that may not
+    /// have its model.
+    fn unknown(&self, u: &mut Update) -> Result<Outcome, String> {
+        if self.installer {
+            return Err("Docker did not say whether an older local extractor is here, so nothing was started or replaced. Check that Docker answers (docker info), then rerun the installer.".into());
+        }
         self.say(u, "Local extractor: Docker did not say what is here, so nothing of it was changed; the next run looks again");
-        Outcome::Current
+        Ok(Outcome::Current)
     }
 
     /// Recreates the extractor alone, on the old image with `overlay`.
@@ -288,12 +273,36 @@ impl Move<'_> {
     }
 
     /// A first install downloads here, where the progress shows. The service
-    /// gets the model by itself if this fails.
-    fn first_model(&self, u: &mut Update, image: &str) {
+    /// gets the model by itself if this fails. An extractor that works is not
+    /// given up for one without its model: the installers stop.
+    fn first_model(&self, u: &mut Update, image: &str) -> Result<(), String> {
         self.say(u, "Local extractor: making sure that its image and its model are here (5.3 GB, downloaded once; a download that stops goes on where it was)");
-        if !self.pull(u, image) || self.model_step(u, None, "fetch", true).0 != 0 {
-            self.warn(u, "the local extractor's model is not here yet. The extractor tries again by itself while it runs (docker logs pseudolife-mcp-extractor); notes are kept, and dreams start once it has the model");
+        let missing = if !self.pull(u, image) {
+            "image"
+        } else if self.model_step(u, None, "fetch", true).0 != 0 {
+            "model"
+        } else {
+            return Ok(());
+        };
+        let works = match self.container(u) {
+            Ok(Some(id)) => self.healthy(u, &id),
+            Ok(None) => false,
+            Err(()) => return self.unknown(u).map(|_| ()),
+        };
+        if works {
+            return Err(format!(
+                "The local extractor's {missing} could not be downloaded, so the extractor that runs now was left as it is, and nothing was started or replaced. If you named another model in ops/.env, check PSEUDOLIFE_EXTRACTOR_MODEL_URL and PSEUDOLIFE_EXTRACTOR_MODEL_SHA256, or put back what was there before. Then rerun the installer."
+            ));
         }
+        self.warn(u, "the local extractor's model is not here yet. The extractor tries again by itself while it runs (docker logs pseudolife-mcp-extractor); notes are kept, and dreams start once it has the model");
+        Ok(())
+    }
+
+    /// Whether the server in this container has its model loaded.
+    fn healthy(&self, u: &Update, id: &str) -> bool {
+        u.docker_call(&["exec", id, "curl", "-fs", "http://localhost:8081/health"])
+            .0
+            == 0
     }
 
     /// Recreate the extractor on the new image and have it extract something.
@@ -307,9 +316,7 @@ impl Move<'_> {
             .flatten()
             .ok_or("the new extractor's container was not found")?;
         for tried in 0..HEALTH_TRIES {
-            let (code, _) =
-                u.docker_call(&["exec", &id, "curl", "-fs", "http://localhost:8081/health"]);
-            if code == 0 {
+            if self.healthy(u, &id) {
                 break;
             }
             if cancelled() || tried + 1 == HEALTH_TRIES {
@@ -343,8 +350,8 @@ impl Move<'_> {
         }
     }
 
-    /// The old image and what its build left in the cache. The model in it was
-    /// one of ours, and the new extractor has answered.
+    /// The old image goes: the model in it was one of ours, and the new
+    /// extractor has answered.
     fn clear_old(&self, u: &mut Update, config: &Value, old: &str) {
         // What a cut-short copy of ours left would hold the image.
         let project = config["name"].as_str().unwrap_or("pseudolife-mcp");
@@ -372,40 +379,7 @@ impl Move<'_> {
             self.say(u, &format!("Local extractor: Docker did not remove its old image, perhaps because another container uses it; Pseudolife does not need it any more: docker image rm {OLD_IMAGE}"));
             return;
         }
-        self.clear_cache(u);
-    }
-
-    fn clear_cache(&self, u: &mut Update) {
-        let found = cached_models(u);
-        if cancelled() {
-            return;
-        }
-        let Some((ours, unclear)) = found else {
-            self.say(u, "Local extractor: its old image is gone. Copies of the model may still be in Docker's build cache, and this Docker does not name them clearly enough to remove them for you: docker builder prune clears what no build of yours needs");
-            return;
-        };
-        let mut env = self.env.clone();
-        // That list is the Docker engine's own; another builder has its own.
-        env.insert("BUILDX_BUILDER".into(), "default".into());
-        let mut stays = unclear;
-        for (id, size) in ours {
-            let mut prune = words("builder prune -af --filter");
-            prune.push(format!("id={id}"));
-            if u.command(&prune, Some(&env), 300, false).0 != 0 {
-                stays.push((id, size));
-            }
-            if cancelled() {
-                return;
-            }
-        }
-        self.say(u, if stays.is_empty() {
-            "Local extractor: its old image and the copies of the model in Docker's build cache are gone"
-        } else {
-            "Local extractor: its old image is gone"
-        });
-        for (id, size) in stays {
-            self.say(u, &format!("Docker's build cache keeps {size} that may be another copy of the model; if you do not need it: docker builder prune -a --filter id={id}"));
-        }
+        self.say(u, "Local extractor: its old image is gone. Docker's build cache may still hold 10 GB or more from building it. To clear it: docker builder prune -a. That clears this computer's whole unused build cache, also what other projects left there");
     }
 
     /// Runs the service's own script once, in the old image with `overlay`.
@@ -558,64 +532,6 @@ fn can_build(build: &Value) -> bool {
     !build["dockerfile_inline"].is_null()
         || !context.is_absolute()
         || context.join(recipe).is_file()
-}
-
-/// The build cache's records with this model, as (ID, size): those that are
-/// certainly a release's, and those that a model of the user's own, built with
-/// our file, may have left. Docker gives both the same text, so records are a
-/// release's only when they have the model's size, each step is there once and
-/// none is from before 0.27.0: the image that just went was a release's, and
-/// the cache drops older records first. `None` when Docker does not say.
-#[allow(clippy::type_complexity)]
-fn cached_models(u: &Update) -> Option<(Vec<(String, String)>, Vec<(String, String)>)> {
-    // The filter by ID was tried on Docker 24 and later.
-    let (code, version) = u.docker_call(&["version", "-f", "{{.Server.Version}}"]);
-    let major: u32 = version.trim().split('.').next()?.parse().ok()?;
-    if code != 0 || major < 24 {
-        return None;
-    }
-    let list = ["system", "df", "-v", "--format", "{{json .BuildCache}}"].map(str::to_owned);
-    let (code, records) = u.command(&list, None, 300, false);
-    let records: Vec<Value> = serde_json::from_str(records.trim())
-        .ok()
-        .filter(|_| code == 0)?;
-    let (mut models, mut unclear) = (vec![], vec![]);
-    for record in &records {
-        let text = record["Description"].as_str().unwrap_or("");
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let (Some(id), Some(size)) = (record["ID"].as_str(), record["Size"].as_str()) else {
-            continue;
-        };
-        let Some(step) = BUILD_STEPS.iter().position(|step| *step == text) else {
-            continue;
-        };
-        if id.is_empty() {
-            continue;
-        }
-        let gb = size
-            .strip_suffix("GB")
-            .and_then(|n| n.trim().parse::<f64>().ok());
-        // The containerd image store keeps it packed too.
-        let fits = gb.is_some_and(|gb| {
-            [1.0, 2.0]
-                .iter()
-                .any(|n| (gb / (n * MODEL_GB) - 1.0).abs() < 0.02)
-        });
-        let record = (id.to_owned(), size.to_owned());
-        if fits {
-            models.push((step, record));
-        } else {
-            unclear.push(record);
-        }
-    }
-    let copied = models.iter().filter(|(step, _)| *step == COPIED).count();
-    let certain =
-        copied <= 1 && models.len() - copied <= 1 && models.iter().all(|(step, _)| *step != EARLY);
-    let mut ours: Vec<_> = models.into_iter().map(|(_, record)| record).collect();
-    if !certain {
-        unclear.append(&mut ours);
-    }
-    Some((ours, unclear))
 }
 
 #[cfg(test)]

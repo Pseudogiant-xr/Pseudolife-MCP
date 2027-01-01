@@ -470,18 +470,29 @@ compose file): it is used as it is, and nothing is downloaded.
 the model inside: `pseudolife-mcp update` and the installer move the model into
 the volume. They copy it out of the old image instead of downloading it again,
 start the sidecar on the new image, ask it for one real extraction, and only
-then remove the old image and the copies of the model in Docker's build cache.
-The old sidecar works on until the new one starts. An image from a release up
-to 0.12.0 holds an earlier model; there the current one is downloaded. Nothing
-moves, and the run says why, when the disk has no room for a second copy
-(7.3 GB free), when the new sidecar does not answer (the old one is started
-again), or when the image holds any other model, such as one of your own. Where
-the build cache has two copies that look alike, or one from before 0.27.0, it
-may be yours, so the run prints the commands that remove them and removes
-none. A `build:` for `pseudolife-extractor` in your override file keeps
-working while the image it built is there. To build a recipe of your own, give
-the image a name beside the `build:` (`image: my-extractor:1`); for another
-model use the two lines above instead.
+then remove the old image. The old sidecar works on until the new one starts.
+Docker's build cache may still hold 10 GB or more from building the old image,
+so the disk space comes back only when you clear it with
+`docker builder prune -a`. Pseudolife leaves that to you, because Docker does
+not say whose a cache entry is, and the command clears this computer's whole
+unused build cache, also what other projects left there.
+
+An image from a release up to 0.12.0 holds an earlier model; there the current
+one is downloaded. Nothing moves, and the run says why, when the disk has no
+room for a second copy (7.3 GB free), when the new sidecar does not answer (the
+old one is started again), or when the image holds any other model, such as one
+of your own. A `build:` for `pseudolife-extractor` in your override file keeps
+working while the image it built is there.
+
+**An image of your own.** For another model alone use the two lines above. To
+run a recipe of your own, give the image a name beside the `build:`
+(`image: my-extractor:1`), or name a finished one with `image:`. The Compose
+file sets an `entrypoint:` for this service that starts `/app/llama-server`, as
+the llama.cpp image has it. An image that starts in another way needs its own
+`entrypoint:` in your override file too, or it does not start.
+
+If another model cannot be downloaded while a sidecar works, the installer
+stops, says so and leaves that sidecar as it is.
 
 ## Extractor modes and dreamer models
 

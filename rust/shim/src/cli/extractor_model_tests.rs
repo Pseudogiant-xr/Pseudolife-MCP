@@ -19,8 +19,6 @@ struct Docker {
     running: Option<bool>,
     ready: bool,
     answer: &'static str,
-    version: &'static str,
-    cache: Option<Value>,
     back: i32,
     /// Docker calls that end with this text get no answer.
     silent: Option<&'static str>,
@@ -59,8 +57,6 @@ impl Docker {
             running: Some(true),
             ready: true,
             answer: CLAIMS,
-            version: "29.1.0",
-            cache: Some(json!([])),
             back: 0,
             silent: None,
             cancel: None,
@@ -115,19 +111,13 @@ impl Docker {
                 };
                 id.map_or((1, "No such image".into()), ok)
             }
-            "image" if args[1] == "rm" => {
-                assert_eq!(self.noted(), "clearing");
-                done(0)
-            }
+            "image" if args[1] == "rm" => done(0),
             "inspect" => ok(&json!([{"State": {"Running": self.running}}]).to_string()),
             "exec" if line.ends_with("/health") => done(i32::from(!self.ready)),
             "exec" => ok(self.answer),
             "logs" => ok("noise\nextractor model: it is broken\n"),
             "ps" => ok("oneoff\n"),
             "rm" => done(0),
-            "version" => ok(self.version),
-            "system" => self.cache.as_ref().map_or(done(1), |c| ok(&c.to_string())),
-            "builder" => done(0),
             _ => panic!("unexpected: docker {line}"),
         }
     }
@@ -169,8 +159,6 @@ fn run_in(docker: Docker, installer: bool, noted: &str) -> Ran {
         "ps -a",
         "inspect ",
         "logs ",
-        "version ",
-        "system df",
     ];
     let changes = docker
         .lock()
@@ -221,10 +209,6 @@ const BACK: &str = "old up -d --no-deps --no-build pseudolife-extractor";
 const ASKED: &str = "exec c1";
 const GONE: [&str; 2] = ["rm oneoff", "image rm pseudolife-extractor:gemma4-e4b"];
 
-fn record(id: &str, text: &str, size: &str) -> Value {
-    json!({"ID": id, "Description": text, "Size": size, "InUse": "false"})
-}
-
 #[test]
 fn the_model_is_copied_and_the_old_image_goes_after_the_new_one_answered() {
     let ran = updated(|_| {});
@@ -234,7 +218,17 @@ fn the_model_is_copied_and_the_old_image_goes_after_the_new_one_answered() {
     assert_eq!(ran.changes, expected);
     assert_eq!(ran.noted, "");
     assert!(!ran.said.contains("WARNING"), "{}", ran.said);
-    assert!(!ran.said.contains("cache keeps"), "{}", ran.said);
+    // The build cache can hold other projects' work, so the user clears it.
+    let cache = ran
+        .said
+        .lines()
+        .find(|l| l.contains("build cache"))
+        .unwrap();
+    assert!(cache.contains("docker builder prune -a."), "{cache}");
+    assert!(
+        cache.contains("whole unused build cache, also what other projects"),
+        "{cache}"
+    );
     // The wait for the answer can be long, so it is announced.
     assert!(
         ran.said.contains("asking it one test question"),
@@ -381,13 +375,6 @@ fn a_move_that_was_cut_short_is_finished() {
     // Killed before the old image went: the new one runs already.
     let ran = updated(|d| d.has_new = true);
     assert_eq!(ran.changes[ran.changes.len() - 2..], GONE);
-    // Killed between the old image and the build cache.
-    let mut docker = Docker::new();
-    docker.old = None;
-    docker.cache = Some(json!([record("one", BUILD_STEPS[0], "5.34GB")]));
-    let ran = run_in(docker, false, "clearing");
-    assert_eq!(ran.changes, ["builder prune -af --filter id=one"]);
-    assert_eq!(ran.noted, "");
 }
 
 #[test]
@@ -413,7 +400,6 @@ fn a_docker_that_does_not_answer_settles_nothing() {
     let old_image = "{{.Id}} pseudolife-extractor:gemma4-e4b";
     for (step, silent) in [
         ("replacing", old_image),
-        ("clearing", old_image),
         ("copying", old_image),
         ("copying", "ps -a -q pseudolife-extractor"),
         ("copying", "inspect c1"),
@@ -452,23 +438,13 @@ fn after_ctrl_c_the_next_run_goes_on_from_the_same_step() {
         (" pull ", "copying"),
         (" up -d ", "replacing"),
         ("exec c1", "replacing"),
-        ("image rm", "clearing"),
-        ("system df", "clearing"),
-        ("builder prune", "clearing"),
+        // The new one has answered; an old image that stays is found again.
+        ("image rm", ""),
     ] {
-        let ran = updated(|d| {
-            d.cache = Some(json!([record("one", BUILD_STEPS[0], "5.34GB")]));
-            d.cancel = Some(during);
-        });
+        let ran = updated(|d| d.cancel = Some(during));
         assert_eq!(ran.noted, step, "{during}");
-        assert!(!ran.said.contains("are gone"), "{during}: {}", ran.said);
+        assert!(!ran.said.contains("is gone"), "{during}: {}", ran.said);
     }
-    // The rest of the clearing, once the old image has gone.
-    let mut docker = Docker::new();
-    docker.old = None;
-    docker.cache = Some(json!([record("one", BUILD_STEPS[0], "5.34GB")]));
-    docker.cancel = Some("builder prune");
-    assert_eq!(run_in(docker, false, "clearing").noted, "clearing");
 }
 
 #[test]
@@ -593,92 +569,56 @@ fn a_first_install_downloads_the_model_and_goes_on_without_it() {
             if pulls { vec![PULL, FETCH] } else { vec![PULL] }
         );
     }
+    // One that never got its model has nothing to lose by another try.
+    let ran = installed(|d| (d.old, d.ready, d.fetch) = (None, false, 1));
+    assert_eq!(ran.outcome, Ok(Outcome::Current));
     // The installers start the stack next, so a container is not needed.
     let ran = installed(|d| d.running = Some(false));
     assert_eq!(ran.outcome, Ok(Outcome::Moved));
 }
 
 #[test]
-fn only_our_own_copies_leave_the_build_cache() {
-    let folded = BUILD_STEPS[0]
-        .replace(" && ", "     && ")
-        .replace(" || ", "          || ");
-    let other = "mount / from exec /bin/sh -c curl -fSL https://example.com/extractor.gguf -o /models/extractor.gguf";
-    // One download and one layer; the containerd store keeps them packed too.
-    let ran = updated(|d| {
-        d.cache = Some(json!([
-            record("one", &folded, "5.34GB"),
-            record("copied", BUILD_STEPS[3], "10.67GB"),
-            // The user's own model, built with our file: the same text.
-            record("lighter", BUILD_STEPS[0], "2.44GB"),
-            record("theirs", other, "5.34GB"),
-            record("", BUILD_STEPS[0], "5.34GB"),
-        ]));
-    });
-    let pruned: Vec<_> = ran
-        .changes
-        .iter()
-        .filter(|c| c.starts_with("builder"))
-        .collect();
-    let by_id = |id: &str| format!("builder prune -af --filter id={id}");
-    assert_eq!(pruned, [&by_id("one"), &by_id("copied")]);
-    assert!(ran.said.contains("keeps 2.44GB"), "{}", ran.said);
-    assert!(ran.said.contains("--filter id=lighter"), "{}", ran.said);
-    assert!(!ran.said.contains("theirs"), "{}", ran.said);
-}
-
-#[test]
-fn copies_that_may_be_the_users_are_named_and_left() {
-    // One of two can be a model of the user's own, built with our file, and
-    // so can a single one from before 0.27.0.
-    for steps in [&[1, 1, 3][..], &[0, 1], &[3, 3], &[2], &[2, 3], &[0, 2]] {
-        let ran = updated(|d| {
-            d.cache = Some(
-                steps
-                    .iter()
-                    .enumerate()
-                    .map(|(n, step)| record(&format!("r{n}"), BUILD_STEPS[*step], "5.34GB"))
-                    .collect(),
-            );
-        });
-        assert!(
-            !ran.changes.iter().any(|c| c.starts_with("builder")),
-            "{steps:?}: {:?}",
-            ran.changes
-        );
-        for n in 0..steps.len() {
-            assert!(ran.said.contains(&format!("--filter id=r{n}")), "{steps:?}");
+fn a_failed_download_never_replaces_an_extractor_that_works() {
+    for (fetch, pulls, missing) in [(1, true, "model"), (0, false, "image")] {
+        let ran = installed(|d| (d.old, d.fetch, d.pulls) = (None, fetch, pulls));
+        let refusal = ran.outcome.unwrap_err();
+        for said in [
+            &format!("extractor's {missing} could not be downloaded"),
+            "was left as it is",
+            "PSEUDOLIFE_EXTRACTOR_MODEL_URL",
+            "rerun the installer",
+        ] {
+            assert!(refusal.contains(said), "{said}: {refusal}");
         }
-        assert!(!ran.said.contains("cache are gone"), "{}", ran.said);
-    }
-}
-
-#[test]
-fn a_cache_that_docker_does_not_name_clearly_is_left() {
-    type Change = fn(&mut Docker);
-    let cases: [Change; 4] = [
-        |d| d.version = "20.10.24",
-        |d| d.version = "",
-        |d| d.cache = None,
-        |d| d.cache = Some(json!("a table")),
-    ];
-    for change in cases {
-        let ran = updated(|d| {
-            d.cache = Some(json!([record("one", BUILD_STEPS[0], "5.34GB")]));
-            change(d);
-        });
-        assert_eq!(ran.outcome, Ok(Outcome::Moved));
         assert!(
-            !ran.changes.iter().any(|c| c.starts_with("builder")),
+            !ran.changes.iter().any(|c| c.contains(" up -d ")),
             "{:?}",
             ran.changes
         );
-        assert!(ran.said.contains("docker builder prune"), "{}", ran.said);
+    }
+    // With the model here the installer goes on.
+    let ran = installed(|d| d.old = None);
+    assert_eq!(ran.outcome, Ok(Outcome::Current));
+}
+
+#[test]
+fn an_installer_whose_docker_does_not_answer_starts_nothing() {
+    for (silent, old) in [
+        (
+            "{{.Id}} pseudolife-extractor:gemma4-e4b",
+            Some("sha256:old"),
+        ),
+        ("ps -a -q pseudolife-extractor", None),
+    ] {
+        let ran = installed(|d| (d.silent, d.old, d.fetch) = (Some(silent), old, 1));
+        let refusal = ran.outcome.unwrap_err();
+        assert!(refusal.contains("Docker did not say"), "{refusal}");
+        assert!(refusal.contains("nothing was started"), "{refusal}");
     }
 }
 
-/// The texts above are what a build of the released file leaves, and the
-/// overlay is the one that the installers use.
+/// The model is the one that the released file builds in, and the overlay the
+/// one that the installers use.
 #[test]
 fn the_texts_match_the_files_in_ops() {
     let ops = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
@@ -688,15 +628,6 @@ fn the_texts_match_the_files_in_ops() {
             .replace("\r\n", "\n")
     };
     let recipe = read("Dockerfile.extractor").replace("\\\n", " ");
-    let run = recipe
-        .lines()
-        .find_map(|line| line.strip_prefix("RUN "))
-        .unwrap();
-    let run = run.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert_eq!(
-        format!("mount / from exec /bin/sh -c {run}"),
-        BUILD_STEPS[0]
-    );
     assert!(recipe.contains(&format!("ARG MODEL_SHA256={}\n", RELEASED[0])));
     let overlay = read("docker-compose.keep-extractor.yml");
     let overlay: String = overlay

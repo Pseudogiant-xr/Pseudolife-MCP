@@ -2,9 +2,7 @@
 # built it. Nothing here builds it any more: the service in
 # ops/docker-compose.yml runs the llama.cpp image as it is and downloads the
 # model into a Docker volume (docs/guide/dreaming.md, "The sidecar's model").
-# The file stays because clients up to 0.35.0 refuse a release without it, and
-# the client recognises that image's build cache by the RUN below
-# (rust/shim/src/cli/extractor_model.rs), so keep it as it is.
+# The file stays because clients up to 0.35.0 refuse a release without it.
 #
 # Default = the bespoke Pseudolife extractor fine-tune (Gemma 4 E4B QLoRA,
 # multi-task v3: claims + dated-events extraction, Opus-5 teacher, Q4_K_M
