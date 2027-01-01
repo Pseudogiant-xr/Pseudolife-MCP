@@ -1206,6 +1206,8 @@ fn what_only_looks_like_a_backup_stops_nothing() {
             "pseudolife_memory-20270102-030000-0a1b2c3d.sql.gz.part",
             "my_pseudolife_memory-20270102-030000.sql.gz",
             "pseudolife_memories-20270102.sql.gz",
+            "pseudolife_memorylane.sql.gz",
+            "pseudolife_stateful-20270102.tgz",
             "pseudolife_memory-20270102.json",
             "pseudolife_state-20270102.sql.gz",
             "pseudolife_memory-20270102.tgz",
@@ -1241,7 +1243,9 @@ fn a_look_for_backups_follows_no_link() {
     home.install();
     home.write(&format!("mine/{DUMP}"), "mine");
     let folder = home.path(".pseudolife-mcp/downloads");
-    link_folder(&home.path("mine"), &folder.join("a-link"));
+    for link in ["a-link", DUMP] {
+        link_folder(&home.path("mine"), &folder.join(link));
+    }
     for back in ["a", "b", "c", "d"] {
         link_folder(&folder, &folder.join(back));
     }
