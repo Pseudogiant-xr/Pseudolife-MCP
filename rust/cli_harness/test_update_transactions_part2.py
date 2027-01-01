@@ -3101,6 +3101,34 @@ def test_an_update_that_moved_postgres_retires_older_rollback_images_at_its_end(
             assert calls.index(["rmi", removed[0]]) > last_up
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["ok", "daemon-fails"])
+def test_an_update_retires_old_daemon_images_only_when_it_has_succeeded(tmp_path, fails):
+    # Issue #2887: an update that fails removes none of its ways back.
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        state = json.loads(state_path.read_text())
+        _rust_host(state, env)
+        scope = hashlib.sha256(json.dumps(
+            [state["config"]["name"], "fixture-state"], separators=(",", ":")).encode()).hexdigest()
+        repository = "ghcr.io/pseudogiant-xr/pseudolife-daemon-rust"
+        own = [f"{repository}:0.1{n}.0-pre-update-pl-{scope}-2000010{n}-000000" for n in (1, 2)]
+        state["list_images"] = True
+        state["images"].update({tag: f"sha256:daemon-{n}" for n, tag in enumerate(own)})
+        if fails:
+            state["failure"] = "up"
+        state_path.write_text(json.dumps(state))
+        result = run_arm(repo, env, binary, [*RELEASE, "--keep-rollbacks", "0"])
+        assert result.returncode == (1 if fails else 0), result.stdout + result.stderr
+        calls = json.loads(state_path.read_text())["calls"]
+        removed = [a[-1] for a in calls if a[:1] == ["rmi"] and a[-1].startswith(repository + ":")]
+        assert sorted(removed) == ([] if fails else own), calls
+        if removed:
+            last_up = max(i for i, a in enumerate(calls) if a[:1] == ["compose"] and "up" in a)
+            assert calls.index(["rmi", removed[0]]) > last_up
+
+
 def test_unattended_restored_postgres_lists_no_daemon_rollback(tmp_path):
     with _pg_host(tmp_path, no_board_peer=True) as (repo, env, state_path):
         env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
