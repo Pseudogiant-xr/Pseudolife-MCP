@@ -75,6 +75,9 @@ def _texts() -> dict[str, str]:
 
 
 SCRIPT = re.compile(r"\bops[/\\]([A-Za-z][\w-]*)\.(\*|(?:sh|ps1)(?:\|\.(?:sh|ps1))?)")
+# Before a script's path: it is the value of another command's option, as in
+# ``Test-Path -LiteralPath '...' -PathType Leaf``, so nothing runs it there.
+LOOKED_FOR = re.compile(r"""(?<![\w-])-(?:Literal)?Path\s+(?:'[^'\n]*|"[^"\n]*|[^\s'"]*)$""", re.I)
 OPTION = re.compile(r"(?<![\w-])(--?[A-Za-z][A-Za-z0-9-]*)")
 # Where a command ends inside a sentence or a string.
 COMMAND_END = re.compile(r"[`;|)\"]|\.\s|,\s|\n\s*\n|\bops[/\\]|\bpseudolife-mcp\b")
@@ -128,6 +131,8 @@ def script_faults(texts: dict[str, str]) -> list[str]:
                 continue
             if not (ROOT / "ops" / f"{name}.{kind}").is_file():
                 faults.append(f"{where}: ops/{name}.{kind} does not exist")
+                continue
+            if LOOKED_FOR.search(text[text.rfind("\n", 0, match.start()) + 1:match.start()]):
                 continue
             known = {option.lower() if kind == "ps1" else option
                      for option in _script_options(name, kind)}
@@ -216,6 +221,12 @@ def test_the_checks_see_each_kind_of_fault():
     assert not script_faults({"x": "run `ops/backup.sh` with `--keep-days 3`"})
     # An option that the script only gives to another program.
     assert script_faults({"x": "ops/restore.sh --volumes-from x"})
+    # A script that another command only looks for: the options are that command's.
+    for look in ("-LiteralPath '@\\ops\\backup.ps1'", "-Path ops/backup.ps1", '-literalpath "C:\\a b\\ops\\backup.ps1"'):
+        assert not script_faults({"x": f"if (-not (Test-Path {look} -PathType Leaf)) {{"}), look
+        assert script_faults({"x": f"Test-Path {look.replace('backup', 'bakcup')}"}), look
+    for call in ("& '@\\ops\\backup.ps1'", "pwsh -File ops/backup.ps1"):
+        assert script_faults({"x": f"{call} -PathType Leaf"}), call
     assert client_faults({"x": "run `pseudolife-mcp bakcup`"})
     # Words of the help that are no command.
     for word in ("sanitize", "are", "file", "help-options"):
