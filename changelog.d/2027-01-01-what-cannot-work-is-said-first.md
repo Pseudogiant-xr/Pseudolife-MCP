@@ -7,5 +7,5 @@
   the fallback, on a rerun, or where the service was started by hand, it goes on.
 - The installers warn at the start when Claude Code does not look signed in and
   the extractor mode uses it.
-- A first install on Linux measures the free space in Docker's own folder, and
-  no longer warns that it could not.
+- A first install no longer warns that Docker's storage could not be checked,
+  right after the installer had checked it.

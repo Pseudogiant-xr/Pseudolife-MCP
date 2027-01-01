@@ -38,17 +38,6 @@ fn available(output: &str) -> Result<u64> {
         .ok_or_else(|| UpdateError::usage("cannot read Docker free space; make `df -Pk` work in the container and retry. Nothing was changed"))
 }
 
-/// Docker's data folder in `docker info`'s answer, when it is a folder of
-/// this computer: Docker Desktop keeps its data on a virtual disk, and a
-/// Docker elsewhere answers with that computer's name.
-fn local_folder(about: &str) -> Option<PathBuf> {
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
-    let mut parts = about.trim().splitn(3, '|');
-    let (name, system, folder) = (parts.next()?, parts.next()?, Path::new(parts.next()?));
-    (name == host.trim() && !system.contains("Docker Desktop") && folder.is_dir())
-        .then(|| folder.to_owned())
-}
-
 impl Update {
     pub fn disk_container(&self, name: &str, path: &str) -> Result<()> {
         let (code, output) = self.docker_call(&["exec", name, "df", "-Pk", path]);
@@ -60,30 +49,29 @@ impl Update {
         require(available(&output)?, &format!("{name}:{path}"))
     }
 
+    /// Docker's storage as a running container sees it; false without one.
+    pub fn running_storage(&mut self, daemon: &str, pg: Option<&str>) -> Result<bool> {
+        for name in pg.into_iter().chain(std::iter::once(daemon)) {
+            let (code, output) = self.docker_call(&["exec", name, "df", "-Pk", "/"]);
+            if code == 0 {
+                require(available(&output)?, "Docker storage")?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn disk_storage(
         &mut self,
         daemon: &str,
         pg: Option<&str>,
         image: Option<&str>,
     ) -> Result<()> {
-        for name in pg.into_iter().chain(std::iter::once(daemon)) {
-            let (code, output) = self.docker_call(&["exec", name, "df", "-Pk", "/"]);
-            if code == 0 {
-                return require(available(&output)?, "Docker storage");
-            }
+        if self.running_storage(daemon, pg)? {
+            return Ok(());
         }
         let Some(image) = image else {
-            let (code, about) = self.docker_call(&[
-                "info",
-                "--format",
-                "{{.Name}}|{{.OperatingSystem}}|{{.DockerRootDir}}",
-            ]);
-            if let Some(folder) = local_folder(&about).filter(|_| code == 0)
-                && let Ok(free) = crate::runtime::available_space(&folder)
-            {
-                return require(free, &folder.display().to_string());
-            }
-            self.warn("Docker storage space could not be checked before this first install; the host filesystem check passed. Keep at least 8 GiB free in Docker's data storage");
+            self.warn("Docker storage space could not be checked before this first build; the host filesystem check passed. Keep at least 8 GiB free in Docker's data storage");
             return Ok(());
         };
         let helper = format!("pseudolife-diskcheck-{}", uuid::Uuid::new_v4().simple());
@@ -169,26 +157,6 @@ mod tests {
         assert!(host_with(&path, |_| Ok::<u64, ()>(MIN_FREE - 1)).is_err());
         // The real probe answers for that filesystem, whatever it holds.
         assert!(crate::runtime::available_space(&std::env::current_dir().unwrap()).is_ok());
-    }
-
-    /// The first install of a host: there is no container to ask yet.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_first_install_measures_dockers_folder_when_it_is_here() {
-        let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
-        let (host, folder) = (host.trim(), std::env::temp_dir());
-        let about = |name: &str, system: &str, folder: &str| {
-            local_folder(&format!("{name}|{system}|{folder}\n"))
-        };
-        let here = folder.to_str().unwrap();
-        assert_eq!(
-            about(host, "Ubuntu 24.04.3 LTS", here),
-            Some(folder.clone())
-        );
-        assert_eq!(about("elsewhere", "Ubuntu 24.04.3 LTS", here), None);
-        assert_eq!(about(host, "Docker Desktop", here), None);
-        assert_eq!(about(host, "Ubuntu 24.04.3 LTS", "/no/such/folder"), None);
-        assert_eq!(local_folder("Cannot connect to the Docker daemon"), None);
     }
 
     #[test]

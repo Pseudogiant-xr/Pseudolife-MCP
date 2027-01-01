@@ -2016,15 +2016,20 @@ if ($codexShimMode -and
 # >>> extractor login check >>>
 # As in ops/install-native.sh, whose other check here is systemd's: this
 # installer registers the service with Task Scheduler, which Windows always
-# has. Claude Code keeps its login in this file, except on a Mac.
+# has. The service reads Claude Code's login from this user's own folder (on a
+# Mac from the keychain). What is only in this shell does not reach it; a
+# variable that Windows keeps for the user does.
 if ($claudeShimMode -and -not $IsMacOS) {
-    $claudeFolder = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME ".claude" }
+    $claudeFolder = [Environment]::GetEnvironmentVariable("CLAUDE_CONFIG_DIR", "User")
+    if (-not $claudeFolder) { $claudeFolder = Join-Path $(if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }) ".claude" }
     $claudeSettings = Join-Path $claudeFolder "settings.json"
-    $claudeSigned = "$env:ANTHROPIC_API_KEY$env:ANTHROPIC_AUTH_TOKEN$env:CLAUDE_CODE_OAUTH_TOKEN$env:CLAUDE_CODE_USE_BEDROCK$env:CLAUDE_CODE_USE_VERTEX" -or
+    $claudeSigned = [Environment]::GetEnvironmentVariable("ANTHROPIC_API_KEY", "User") -or
+        [Environment]::GetEnvironmentVariable("ANTHROPIC_AUTH_TOKEN", "User") -or
         (Test-Path -LiteralPath (Join-Path $claudeFolder ".credentials.json") -PathType Leaf) -or
-        ((Test-Path -LiteralPath $claudeSettings -PathType Leaf) -and "$(Get-Content -LiteralPath $claudeSettings -Raw)".Contains('"apiKeyHelper"'))
+        ((Test-Path -LiteralPath $claudeSettings -PathType Leaf) -and
+         "$(Get-Content -LiteralPath $claudeSettings -Raw)" -cmatch '"(apiKeyHelper|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_[A-Z]+)"')
     if (-not $claudeSigned) {
-        Write-Warning "Claude Code does not look signed in for this user, and extractor mode $Extractor asks it for every dream. Run claude once and sign in; notes are kept until then."
+        Write-Warning "Claude Code does not look signed in for the extractor's service, and extractor mode $Extractor asks it for every dream. Run claude once and sign in; notes are kept until then. A login that is only in this shell's environment, or under CLAUDE_CONFIG_DIR, does not reach the service."
     }
 }
 # <<< extractor login check <<<

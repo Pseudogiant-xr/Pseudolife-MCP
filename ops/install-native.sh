@@ -2177,31 +2177,32 @@ fi
 # registers with systemd --user at its end. Without that the install ended
 # with an extractor that does not run, after several GB of downloads. So it is
 # asked for first. A first install of a mode with nothing beside the service
-# is refused; where the bundled model takes over, where the daemon is here
-# already, or where a service started by hand answers, the run goes on.
+# is refused; where the bundled model takes over, on a rerun (also after
+# docker compose down), or where a service started by hand answers, signed in
+# or not, the run goes on.
 extractor_service_check() {
-    local why="" login
+    local why="" login left="Nothing was changed."
     if ! command -v systemctl >/dev/null 2>&1; then why="this computer has no systemctl"
     elif ! systemctl --user show-environment >/dev/null 2>&1; then why="systemctl --user does not answer in this login"; fi
     [ -n "$why" ] || return 0
-    if curl --noproxy '*' -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$SHIM_PORT/health" 2>/dev/null; then return 0; fi
-    login="On a computer with systemd, log in as this user directly (not with su or sudo), or run sudo loginctl enable-linger $(id -un) and log in again; in WSL, turn systemd on in /etc/wsl.conf first."
+    if curl --noproxy '*' -sS -o /dev/null --max-time 5 "http://127.0.0.1:$SHIM_PORT/health" 2>/dev/null; then return 0; fi
+    login="On a computer with systemd, log in as this user directly (not with su or sudo), or run sudo loginctl enable-linger $(id -un) and then export XDG_RUNTIME_DIR=/run/user/$(id -u); in WSL, turn systemd on in /etc/wsl.conf first."
     case "$EXTRACTOR" in
         *-only)
-            if ! docker container inspect pseudolife-mcp-daemon >/dev/null 2>&1; then
-                echo "Extractor mode $EXTRACTOR runs a small service of this user's, and $why, so dreams could not run after this install. $login Then rerun, or rerun with a mode that needs no such service: --extractor sidecar, or --extractor endpoint --extractor-url <url> --model <name>. Nothing was pulled or started." >&2
+            if [ -z "${INSTALLER_RERUN:-}${restored_extractor:-}" ] && ! docker container inspect pseudolife-mcp-daemon >/dev/null 2>&1; then
+                [ -z "${NATIVE_STAGED:-}" ] || left="Nothing else was changed: the download in $native_dir is kept for a rerun (delete it to free the space)."
+                echo "Extractor mode $EXTRACTOR runs a small service of this user's, and $why, so dreams could not run after this install. $login Then rerun, or rerun with a mode that needs no such service: --extractor sidecar, or --extractor endpoint --extractor-url <url> --model <name>. $left" >&2
                 exit 2
             fi ;;
     esac
     echo "WARNING: extractor mode $EXTRACTOR runs a small service of this user's, and $why, so it cannot be registered here. $login" >&2
 }
-# Claude Code keeps its login in this file on Linux. An API key or a token in
-# the environment is a login too.
+# The service reads Claude Code's login from this user's own folder. A token or
+# CLAUDE_CONFIG_DIR of this shell does not reach it; the settings file does.
 claude_login_check() {
-    [ -z "${ANTHROPIC_API_KEY:-}${ANTHROPIC_AUTH_TOKEN:-}${CLAUDE_CODE_OAUTH_TOKEN:-}${CLAUDE_CODE_USE_BEDROCK:-}${CLAUDE_CODE_USE_VERTEX:-}" ] || return 0
-    [ ! -s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" ] || return 0
-    ! grep -qs '"apiKeyHelper"' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" || return 0
-    echo "WARNING: Claude Code does not look signed in for this user, and extractor mode $EXTRACTOR asks it for every dream. Run claude once and sign in; notes are kept until then." >&2
+    [ ! -s "$HOME/.claude/.credentials.json" ] || return 0
+    ! grep -qsE '"(apiKeyHelper|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_[A-Z]+)"' "$HOME/.claude/settings.json" || return 0
+    echo "WARNING: Claude Code does not look signed in for the extractor's service, and extractor mode $EXTRACTOR asks it for every dream. Run claude once and sign in; notes are kept until then. A login that is only in this shell's environment, or under CLAUDE_CONFIG_DIR, does not reach the service." >&2
 }
 if [ "$(uname -s 2>/dev/null)" = Linux ]; then
     if [ -n "$claude_shim_mode$codex_shim_mode" ]; then extractor_service_check; fi

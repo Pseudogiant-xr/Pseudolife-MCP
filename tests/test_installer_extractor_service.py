@@ -22,7 +22,7 @@ def _between(script, start, end):
 
 
 def _run(tmp_path, mode="claude-only", *, manager=False, installed=False, answers=False, system="Linux",
-         signed_in=True, extra_env=None, missing=False, settings=None):
+         signed_in=True, extra_env=None, missing=False, settings=None, recorded="", staged=False):
     variants = _bash_variants()
     if not variants:
         pytest.skip("Bash unavailable")
@@ -31,6 +31,8 @@ def _run(tmp_path, mode="claude-only", *, manager=False, installed=False, answer
     _stub(shell.bin / "systemctl", "printf 'systemctl|%s\\n' \"$*\" >>\"$CALL_LOG\"\n"
           + ("exit 0\n" if manager else "echo 'Failed to connect to bus: No medium found' >&2\nexit 1\n"))
     _stub(shell.bin / "docker", f"exit {0 if installed else 1}\n")
+    if answers == "signed-out":  # /health then answers 503, which only curl -f takes for a failure
+        _stub(shell.bin / "curl", 'case " $* " in *" -f"*|*" --fail"*) exit 22 ;; esac\nexit 0\n')
     claude = shell.home / ".claude"
     claude.mkdir(exist_ok=True)
     if signed_in:
@@ -41,7 +43,9 @@ def _run(tmp_path, mode="claude-only", *, manager=False, installed=False, answer
     gone = 'command() { [ "${2:-}" != systemctl ] || return 1; builtin command "$@"; }\n' if missing else ""
     proc = shell.run(f"EXTRACTOR={mode}\nSHIM_PORT=8082\n"
                      f"claude_shim_mode={'1' if mode.startswith('claude') else ''}\n"
-                     f"codex_shim_mode={'1' if mode.startswith('openai') else ''}\n" + gone + block + "\necho AFTER\n",
+                     f"codex_shim_mode={'1' if mode.startswith('openai') else ''}\n"
+                     + (f"{recorded}=1\n" if recorded else "")
+                     + ("NATIVE_STAGED=fixture\nnative_dir=/fixture/downloads\n" if staged else "") + gone + block + "\necho AFTER\n",
                      strict="set -euo pipefail",
                      extra_env={"FAKE_CURL_EXIT": "0" if answers else "7", "FAKE_HEALTH": "ok", **(extra_env or {})})
     return proc, proc.stdout + proc.stderr, shell.logged()
@@ -56,12 +60,21 @@ def test_a_first_install_whose_extractor_could_not_run_is_refused(tmp_path, mode
     assert ("has no systemctl" if missing else NO_MANAGER) in output, output
     for way_on in ("loginctl enable-linger", "--extractor sidecar", "--extractor endpoint"):
         assert way_on in output, output
-    assert "Nothing was pulled or started." in output, output
+    assert output.rstrip().endswith("Nothing was changed."), output
+
+
+def test_a_refusal_names_the_client_that_was_downloaded_before_it(tmp_path):
+    proc, output, _ = _run(tmp_path, staged=True)
+    assert proc.returncode == 2 and "Nothing was changed." not in output, output
+    assert "Nothing else was changed: the download in /fixture/downloads is kept" in output, output
 
 
 @pytest.mark.parametrize("state", [
     {"mode": "claude-fallback"}, {"mode": "openai-fallback"}, {"installed": True},
-], ids=["claude-with-the-bundled-model", "codex-with-the-bundled-model", "rerun"])
+    # After docker compose down the container is gone, and the install is not.
+    {"recorded": "INSTALLER_RERUN"}, {"recorded": "restored_extractor"},
+], ids=["claude-with-the-bundled-model", "codex-with-the-bundled-model", "rerun", "rerun-containers-down",
+        "older-rerun-containers-down"])
 def test_an_install_that_is_of_use_without_the_service_goes_on(tmp_path, state):
     proc, output, _ = _run(tmp_path, **state)
     assert proc.returncode == 0 and "AFTER" in output, output
@@ -69,8 +82,10 @@ def test_an_install_that_is_of_use_without_the_service_goes_on(tmp_path, state):
 
 
 @pytest.mark.parametrize("state", [
-    {"manager": True}, {"answers": True}, {"system": "Darwin"}, {"mode": "sidecar"}, {"mode": "endpoint"},
-], ids=["service-manager", "service-started-by-hand", "mac", "sidecar", "endpoint"])
+    {"manager": True}, {"answers": True}, {"answers": "signed-out"}, {"system": "Darwin"}, {"mode": "sidecar"},
+    {"mode": "endpoint"},
+], ids=["service-manager", "service-started-by-hand", "signed-out-service-started-by-hand", "mac", "sidecar",
+        "endpoint"])
 def test_every_other_install_goes_on_without_a_word(tmp_path, state):
     proc, output, calls = _run(tmp_path, **state)
     assert proc.returncode == 0 and "AFTER" in output, output
@@ -81,11 +96,15 @@ def test_every_other_install_goes_on_without_a_word(tmp_path, state):
 
 @pytest.mark.parametrize("state, said", [
     ({}, True), ({"mode": "claude-fallback"}, True),
-    ({"extra_env": {"ANTHROPIC_API_KEY": "fixture"}}, False),
-    ({"extra_env": {"CLAUDE_CODE_OAUTH_TOKEN": "fixture"}}, False),
+    # The service starts without this shell's environment.
+    ({"extra_env": {"ANTHROPIC_API_KEY": "fixture"}}, True),
+    ({"extra_env": {"CLAUDE_CODE_OAUTH_TOKEN": "fixture"}}, True),
     ({"settings": '{"apiKeyHelper": "/bin/key"}'}, False),
+    ({"settings": '{"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}'}, False),
+    ({"settings": '{"env": {"ANTHROPIC_MODEL": "fixture"}}'}, True),
     ({"mode": "openai-only"}, False), ({"mode": "sidecar"}, False),
-], ids=["claude", "claude-fallback", "api-key", "token", "key-helper", "codex", "sidecar"])
+], ids=["claude", "claude-fallback", "api-key-of-the-shell", "token-of-the-shell", "key-helper", "bedrock-in-settings",
+        "settings-without-a-login", "codex", "sidecar"])
 def test_a_claude_that_is_not_signed_in_is_said_before_the_download(tmp_path, state, said):
     proc, output, _ = _run(tmp_path, manager=True, signed_in=False, **state)
     assert proc.returncode == 0 and "AFTER" in output, output
@@ -93,19 +112,22 @@ def test_a_claude_that_is_not_signed_in_is_said_before_the_download(tmp_path, st
 
 
 @pytest.mark.parametrize("state, said", [
-    ("signed-out", True), ("signed-in", False), ("api-key", False), ("key-helper", False), ("codex", False),
+    ("signed-out", True), ("signed-in", False), ("api-key", True), ("key-helper", False), ("bedrock", False),
+    ("codex", False),
 ])
 def test_powershell_says_the_same(tmp_path, state, said):
     if sys.platform == "darwin":
         pytest.skip("a Mac keeps the login in its keychain")
     ps = _PowerShell(tmp_path)
-    folder = tmp_path / "claude-folder"
-    folder.mkdir()
+    folder = ps.home / ".claude"
+    folder.mkdir(exist_ok=True)
     if state == "signed-in":
         (folder / ".credentials.json").write_text("{}", encoding="utf-8")
-    if state == "key-helper":
-        (folder / "settings.json").write_text('{"apiKeyHelper": "key"}', encoding="utf-8")
-    env = {"CLAUDE_CONFIG_DIR": str(folder), **({"ANTHROPIC_API_KEY": "fixture"} if state == "api-key" else {})}
+    if state in ("key-helper", "bedrock"):
+        (folder / "settings.json").write_text({"key-helper": '{"apiKeyHelper": "key"}',
+                                               "bedrock": '{"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}'}[state],
+                                              encoding="utf-8")
+    env = {"ANTHROPIC_API_KEY": "fixture"} if state == "api-key" else {}
     block = _between("install-native.ps1", "# >>> extractor login check >>>", "# <<< extractor login check <<<")
     proc = ps.run(f"$Extractor='claude-only'\n$claudeShimMode=${'false' if state == 'codex' else 'true'}\n" + block
                   + '\n"AFTER"\n', extra_env=env)
