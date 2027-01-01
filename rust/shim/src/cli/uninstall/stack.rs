@@ -414,7 +414,7 @@ fn describe(containers: &[Value]) -> Record {
             record.checkout = ops.parent().map(Path::to_owned);
         }
         if built_here(std::slice::from_ref(container)) {
-            record.start = start(container);
+            record.start = start(container, containers);
         }
         if let Some(version) = label(container, engine::RELEASE_LABEL) {
             record.version = Some(version.to_owned());
@@ -451,11 +451,11 @@ fn built_here(containers: &[Value]) -> bool {
     })
 }
 
-/// The Compose command that starts the containers again from the images that
-/// are here, with the files that Compose noted when it made them; none when
-/// one of those is gone.
-fn start(container: &Value) -> Option<String> {
-    let quote = |path: &Path| crate::cli::update::seams::quote(&path.display().to_string());
+/// The Compose command that starts the containers again, with the files that
+/// Compose noted when it made them; none when one of those is gone. An image
+/// that is not here any more is made or fetched, but only where PostgreSQL's
+/// has the libraries of ours: on others nothing but what ran may open the bank.
+fn start(container: &Value, containers: &[Value]) -> Option<String> {
     let files = label(container, FILES_LABEL)?;
     let mut words = format!("docker compose -p {PROJECT}");
     for file in files.split(',') {
@@ -471,7 +471,10 @@ fn start(container: &Value) -> Option<String> {
         }
         words.push_str(&format!(" --env-file {}", quote(settings)));
     }
-    words.push_str(" up -d --no-build --pull never");
+    words.push_str(" up -d");
+    if !containers.iter().any(holds_the_bank) || other_libraries(containers).is_some() {
+        words.push_str(" --no-build --pull never");
+    }
     Some(words)
 }
 
@@ -514,6 +517,9 @@ fn completed(mut now: Record, earlier: Option<Record>) -> Record {
         now.start = earlier.start;
         now.version = earlier.version;
         now.port = earlier.port;
+    } else if now.bank.is_none() {
+        // PostgreSQL's container said whether an image may be fetched.
+        now.start = earlier.start.or(now.start);
     }
     now.bank = now.bank.or(earlier.bank);
     now.state = now.state.or(earlier.state);
@@ -730,9 +736,31 @@ fn quoted(value: &str) -> Result<String, String> {
 
 const REPOSITORY: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP";
 
+/// A path as one word for the shell that the printed commands are for.
+fn quote(path: &Path) -> String {
+    let path = path.display().to_string();
+    if cfg!(windows) {
+        for_powershell(&path)
+    } else {
+        crate::cli::update::seams::quote(&path)
+    }
+}
+
+/// PowerShell ends a text in quotes at the typographic ones, too.
+fn for_powershell(text: &str) -> String {
+    let mut word = String::from("'");
+    for letter in text.chars() {
+        if matches!(letter, '\'' | '\u{2018}'..='\u{201B}') {
+            word.push(letter);
+        }
+        word.push(letter);
+    }
+    word.push('\'');
+    word
+}
+
 /// The command that gives a checkout the kept settings file.
 fn put_back(machine: &Machine, settings: &Path) -> String {
-    let quote = |path: &Path| crate::cli::update::seams::quote(&path.display().to_string());
     let kept = quote(&folder(machine).join(kept_bank::PASSWORD));
     let word = if cfg!(windows) { "copy" } else { "cp" };
     format!("{word} {kept} {}", quote(settings))
@@ -746,7 +774,7 @@ const INSTALLER: &str = if cfg!(windows) {
 
 /// The line that runs an installer, in the shell that ran this command.
 fn run_it(installer: &Path) -> String {
-    let quoted = crate::cli::update::seams::quote(&installer.display().to_string());
+    let quoted = quote(installer);
     if cfg!(windows) {
         format!("& {quoted}")
     } else {
@@ -782,10 +810,7 @@ fn way_back(machine: &Machine, record: &Record) -> String {
     if knows {
         return format!("To use it again, run the installer once more:\n  {run}\n");
     }
-    let git = format!(
-        "git -C {}",
-        crate::cli::update::seams::quote(&checkout.display().to_string())
-    );
+    let git = format!("git -C {}", quote(checkout));
     format!(
         "To use it again, run the installer of this version:\n  {git} fetch {REPOSITORY} tag v{ours}\n  {git} checkout v{ours}\n  {run}\n"
     )
@@ -1220,7 +1245,7 @@ fn look<'a>(machine: &'a Machine, plan: &mut Plan<'a>, running: &[String]) -> Re
                 match found
                     .iter()
                     .filter(|it| built_here(std::slice::from_ref(it)))
-                    .find_map(start)
+                    .find_map(|it| start(it, &found))
                 {
                     Some(start) => format!("Start the whole bank with: {start}"),
                     None => "Run its installer again, which finishes it".into(),

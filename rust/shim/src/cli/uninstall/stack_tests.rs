@@ -210,3 +210,20 @@ fn a_backup_from_before_the_bank_ran_again_counts_for_nothing() {
         assert!(!backup.still_holds(&[later]));
     }
 }
+
+/// PowerShell reads four more letters as a quote.
+#[test]
+fn a_path_for_powershell_keeps_every_quote() {
+    for (path, word) in [
+        (r"C:\a b\c", r"'C:\a b\c'"),
+        (r"C:\O'Brien", r"'C:\O''Brien'"),
+        ("O\u{2019}Brien", "'O\u{2019}\u{2019}Brien'"),
+        (
+            "\u{2018}\u{201A}\u{201B}",
+            "'\u{2018}\u{2018}\u{201A}\u{201A}\u{201B}\u{201B}'",
+        ),
+        ("\u{201C}$HOME`", "'\u{201C}$HOME`'"),
+    ] {
+        assert_eq!(for_powershell(path), word);
+    }
+}

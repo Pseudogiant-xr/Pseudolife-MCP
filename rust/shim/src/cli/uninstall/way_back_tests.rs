@@ -29,9 +29,13 @@ fn run(text: &str, folder: &Path) {
     );
 }
 
+/// PowerShell takes a typographic apostrophe for a quote, too.
 #[test]
 fn the_way_back_works_as_it_is_printed() {
-    let base = std::env::temp_dir().join(format!("pl it's $HOME {}", uuid::Uuid::new_v4()));
+    let base = std::env::temp_dir().join(format!(
+        "pl it's O\u{2019}Brien $HOME {}",
+        uuid::Uuid::new_v4()
+    ));
     let mut machine = crate::cli::uninstall::background::test_machine();
     machine.home = base.join("home");
     std::fs::create_dir_all(folder(&machine)).unwrap();

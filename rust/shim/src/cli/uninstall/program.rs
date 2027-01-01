@@ -9,7 +9,10 @@
 //! A program that runs keeps its file on Windows. The file can be renamed,
 //! so it moves into a folder of its own beside the others, and a small
 //! command removes that folder once nothing runs from it any more.
-use super::apps::{link_to, remove_empty, remove_file, remove_folder};
+use super::apps::{
+    NEAR_DATA, holds_data, link_to, near_data, remove_empty, remove_file, remove_folder,
+    remove_program_folder,
+};
 use super::{Machine, Plan};
 use crate::runtime::{self, BINARY, Layout};
 use std::path::{Path, PathBuf};
@@ -65,7 +68,7 @@ pub(super) fn kept(machine: &Machine) -> Option<String> {
 /// The versions' folders, and what an update left of one.
 fn versions(layout: &Layout) -> Vec<PathBuf> {
     let mut found = entries(&layout.root, version);
-    found.retain(|folder| link_to(&layout.root, folder).is_none());
+    found.retain(|folder| link_to(&layout.root, folder).is_none() && !holds_data(folder));
     found
 }
 
@@ -156,7 +159,8 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, stack: bool) {
     let base = layout.root.parent().unwrap_or(&layout.root);
     // Releases bring them, each in a folder of its own.
     let compose = base.join("compose");
-    let goes = stack && compose.is_dir() && super::apps::link_to(base, &compose).is_none();
+    let near = near_data(&compose);
+    let goes = stack && compose.is_dir() && link_to(base, &compose).is_none() && !near;
     if goes {
         plan.step(
             GROUP,
@@ -168,19 +172,23 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, stack: bool) {
         !(matches!(name, "bin" | "runtimes" | "extractor-settings") || goes && name == "compose")
     });
     for path in others {
-        plan.stays(
-            GROUP,
-            format!(
-                "{} (it belongs to a memory bank, or is not Pseudolife's)",
-                machine.shown(&path)
-            ),
-        );
+        let why = if near && path == base.join("compose") {
+            NEAR_DATA
+        } else {
+            "it belongs to a memory bank, or is not Pseudolife's"
+        };
+        plan.stays(GROUP, format!("{} ({why})", machine.shown(&path)));
+    }
+    for path in entries(&layout.root, |name| version(name) || aside(name)) {
+        if holds_data(&path) {
+            plan.stays(GROUP, format!("{} ({NEAR_DATA})", machine.shown(&path)));
+        }
     }
     if !earlier(layout).is_empty() {
         plan.step(GROUP, "its earlier versions", move || {
             // What an earlier run moved out of the way can still be in use.
             for folder in entries(&layout.root, aside) {
-                let _ = remove_folder(&layout.root, &folder);
+                let _ = remove_program_folder(&layout.root, &folder);
             }
             earlier(layout)
                 .iter()
@@ -188,7 +196,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, stack: bool) {
         });
     }
     if (launcher && launcher_is_ours(layout))
-        || current(layout).is_some()
+        || current(layout).is_some_and(|folder| !holds_data(&folder))
         || !beside(layout).is_empty()
     {
         plan.step(
@@ -275,7 +283,7 @@ fn remove_version(layout: &Layout, folder: &Path) -> Result<(), String> {
         remove_program(layout, &program)?;
         crate::fault::point();
     }
-    remove_folder(&layout.root, folder)?;
+    remove_program_folder(&layout.root, folder)?;
     crate::fault::point();
     Ok(())
 }
@@ -337,7 +345,7 @@ pub(super) fn finish(machine: &Machine) -> Option<String> {
         return None;
     }
     for left in entries(&layout.root, |name| lock_file(name) || aside(name)) {
-        let _ = remove_folder(&layout.root, &left);
+        let _ = remove_program_folder(&layout.root, &left);
     }
     if let Some(base) = layout.root.parent()
         && let Some(data) = base.parent()
@@ -355,8 +363,10 @@ pub(super) fn finish(machine: &Machine) -> Option<String> {
             "Delete the folder {shown} yourself; it could not be removed."
         ));
     }
+    // That command looks at names only.
     #[cfg(windows)]
-    if later::start(layout).is_ok() {
+    if !entries(&layout.root, aside).iter().any(|it| holds_data(it)) && later::start(layout).is_ok()
+    {
         return Some(format!(
             "Windows removes the last files, in {shown}, a moment after this command ends. An app that still runs Pseudolife keeps its files there: close it, then delete that folder."
         ));

@@ -308,7 +308,7 @@ fn plan<'a>(machine: &'a Machine, options: &Options) -> Plan<'a> {
         None => stack::recorded(machine).is_none() || stack::add(machine, &mut plan, &[]),
     };
     let recorded = stack::recorded(machine).is_some();
-    let goes = !options.clients_only && bank_goes(&plan, bank.as_ref(), recorded);
+    let goes = !options.clients_only && bank_goes(&plan, bank.as_ref(), recorded, stack);
     background::scripts(machine, &mut plan, scripts, goes);
     if goes {
         background::linger(&mut plan);
@@ -321,8 +321,15 @@ fn plan<'a>(machine: &'a Machine, options: &Options) -> Plan<'a> {
 /// Whether the bank's programs go, or went in a run before that was stopped.
 /// Only the record of that run says so: without one the bank can still run,
 /// in a Docker that this shell does not find.
-fn bank_goes(plan: &Plan, bank: Option<&Bank>, recorded: bool) -> bool {
-    plan.steps.iter().any(|step| step.group == stack::GROUP) || (bank.is_none() && recorded)
+/// `stack`: nothing of it stays. That run can have stopped before the records
+/// of the accepted release went, too.
+fn bank_goes(plan: &Plan, bank: Option<&Bank>, recorded: bool, stack: bool) -> bool {
+    let gone = match bank {
+        None => true,
+        Some(Bank::Here(names)) => names.is_empty() && stack,
+        Some(Bank::Silent(_) | Bank::Perhaps(_)) => false,
+    };
+    plan.steps.iter().any(|step| step.group == stack::GROUP) || (gone && recorded)
 }
 
 /// A bank of this computer's own.
@@ -648,19 +655,31 @@ mod tests {
     #[test]
     fn a_docker_that_is_not_found_does_not_mean_the_bank_is_gone() {
         let nothing = Plan::default();
-        assert!(!bank_goes(&nothing, None, false));
+        assert!(!bank_goes(&nothing, None, false, true));
         let silent = Bank::Silent("no answer".into());
-        assert!(!bank_goes(&nothing, Some(&silent), true));
+        assert!(!bank_goes(&nothing, Some(&silent), true, true));
         assert!(!bank_goes(
             &nothing,
             Some(&Bank::Here(vec!["x".into()])),
+            true,
             true
         ));
         // A run that was stopped after the containers went.
-        assert!(bank_goes(&nothing, None, true));
+        assert!(bank_goes(&nothing, None, true, true));
+        // Stopped before the record of the accepted release went.
+        let record = Bank::Here(Vec::new());
+        assert!(bank_goes(&nothing, Some(&record), true, true));
+        assert!(!bank_goes(&nothing, Some(&record), true, false));
+        // `docker compose down` and no uninstall.
+        assert!(!bank_goes(&nothing, Some(&record), false, true));
         let mut plan = Plan::default();
         plan.step(stack::GROUP, "the containers", || Ok(()));
-        assert!(bank_goes(&plan, Some(&Bank::Here(vec!["x".into()])), false));
+        assert!(bank_goes(
+            &plan,
+            Some(&Bank::Here(vec!["x".into()])),
+            false,
+            true
+        ));
     }
 
     #[test]

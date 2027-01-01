@@ -1128,10 +1128,10 @@ bank runs, one last backup of it is made first.
   with another start time, because it could only fail without the program;
 - what you put at a place of your own: everything in the folder that
   `PSEUDOLIFE_MCP_DATA_DIR` names (except the program and the client's
-  `extractor-settings` folder, if they are in it), a link in the place of a
-  folder of Pseudolife's with what it leads to, and a program that
-  `PSEUDOLIFE_SHIM_RUNTIMES` and `PSEUDOLIFE_SHIM_LAUNCHER` or a link put
-  somewhere else;
+  `extractor-settings` folder, if they are in it), every folder that holds
+  that one, a link in the place of a folder of Pseudolife's with what it
+  leads to, and a program that `PSEUDOLIFE_SHIM_RUNTIMES` and
+  `PSEUDOLIFE_SHIM_LAUNCHER` or a link put somewhere else;
 - a plugin marketplace that you set to a branch or a repository of your own,
   with every file that came from it;
 - the copies of your settings that the installer made before it changed

@@ -1,6 +1,9 @@
 //! Pseudolife's own folder: logins, records and logs go; whatever holds
 //! memory, and whatever this list does not know, stays and is named.
-use super::apps::{link_to, not_through_links, remove_empty, remove_folder};
+use super::apps::{
+    holds_data, link_to, near_data, not_through_links, remove_empty, remove_folder,
+    remove_program_folder,
+};
 use super::{Machine, Plan};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -138,12 +141,10 @@ fn item(name: &str) -> Item {
 
 /// What is in our own folder, by name.
 fn found(machine: &Machine) -> Vec<(PathBuf, Item)> {
-    if machine.own_is_link() {
+    // In the folder that the variable names, nothing of ours is looked for.
+    if machine.own_is_link() || near_data(&machine.own()) && !holds_data(&machine.own()) {
         return Vec::new();
     }
-    let theirs = machine
-        .elsewhere()
-        .and_then(|folder| std::fs::canonicalize(folder).ok());
     let mut found: Vec<_> = std::fs::read_dir(machine.own())
         .into_iter()
         .flatten()
@@ -156,10 +157,12 @@ fn found(machine: &Machine) -> Vec<(PathBuf, Item)> {
                 item => item,
             };
             // The user's folder can be below ours.
-            let holds = theirs.as_ref().is_some_and(|theirs| {
-                std::fs::canonicalize(entry.path()).is_ok_and(|path| theirs.starts_with(path))
-            });
-            Some((entry.path(), if holds { Item::Unknown } else { item }))
+            let item = if near_data(&entry.path()) {
+                Item::Unknown
+            } else {
+                item
+            };
+            Some((entry.path(), item))
         })
         .collect();
     found.sort_by(|a, b| a.0.cmp(&b.0));
@@ -214,14 +217,20 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, bank: bool, sta
     }
     let notes = settings_notes().and_then(|(cache, notes)| {
         let mut mine = not_through_links(machine, plan, GROUP, &cache, vec![notes]);
-        Some((cache, mine.pop()?))
+        let notes = mine.pop()?;
+        if holds_data(&notes) {
+            let shown = machine.shown(&notes);
+            plan.stays(GROUP, format!("{shown} ({})", super::apps::NEAR_DATA));
+            return None;
+        }
+        Some((cache, notes))
     });
     if let Some((cache, notes)) = notes {
         plan.step(
             GROUP,
             format!("records in {}", machine.shown(&notes)),
             move || {
-                remove_folder(&cache, &notes)?;
+                remove_program_folder(&cache, &notes)?;
                 if let Some(folder) = notes.parent() {
                     // It stays while anything else is in it.
                     remove_empty(&cache, folder);

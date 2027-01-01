@@ -797,7 +797,7 @@ fn a_variable_that_names_the_programs_folder_leaves_the_bank_in_it() {
     home.install();
     let layout = home.layout();
     let base = layout.root.parent().unwrap();
-    for name in ["embedded_pg", "downloads"] {
+    for name in ["embedded_pg", "downloads", "compose"] {
         std::fs::create_dir_all(base.join(name)).unwrap();
         std::fs::write(base.join(name).join("a"), "mine").unwrap();
     }
@@ -809,9 +809,141 @@ fn a_variable_that_names_the_programs_folder_leaves_the_bank_in_it() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     left.sort();
-    assert_eq!(left, ["downloads", "embedded_pg"], "{text}");
+    assert_eq!(left, ["compose", "downloads", "embedded_pg"], "{text}");
     assert!(!home.path(".pseudolife-mcp").exists(), "{text}");
     assert!(text.contains("except for the program"), "{text}");
+}
+
+/// The variable can name a folder that this command otherwise removes, or one
+/// in it. The backups are there, so that folder stays whole and is named.
+#[test]
+fn a_folder_that_holds_the_users_data_stays() {
+    let notes = match () {
+        () if cfg!(windows) => "AppData/Local",
+        () if cfg!(target_os = "macos") => "Library/Caches",
+        () => ".cache",
+    };
+    let notes = format!("{notes}/pseudolife-mcp/extractor-settings");
+    let layout = |home: &Home| {
+        let layout = home.layout();
+        let base = layout.root.parent().unwrap().to_owned();
+        let version = |sequence| {
+            let mut all: Vec<_> = std::fs::read_dir(&layout.root)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.is_dir())
+                .collect();
+            all.sort();
+            all.swap_remove(sequence)
+        };
+        [base.join("compose"), version(0), version(1)]
+    };
+    let places = [
+        ".claude/plugins/cache/pseudolife-mcp",
+        ".codex/plugins/cache/pseudolife-mcp",
+        ".pseudolife-mcp/downloads",
+        &notes,
+    ];
+    for at in 0..places.len() + 3 {
+        for inside in ["", "mine"] {
+            let home = Home::new();
+            home.install();
+            let folder = if at < places.len() {
+                home.path(places[at])
+            } else {
+                layout(&home)[at - places.len()].clone()
+            };
+            let data = folder.join(inside);
+            let kept = [data.join("backups/1.dump"), folder.join("beside/it")];
+            for file in &kept {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, "mine").unwrap();
+            }
+            // The same folder by another name.
+            #[cfg(unix)]
+            let named = {
+                let link = home.path("a-link");
+                std::os::unix::fs::symlink(&data, &link).unwrap();
+                link
+            };
+            #[cfg(windows)]
+            let named = PathBuf::from(data.to_string_lossy().to_uppercase());
+            for data in [&data, &named] {
+                let (code, text) = home.run_with(Some(data), None, &["--yes"]);
+                assert_eq!(code, 0, "{}: {text}", folder.display());
+                assert!(!home.layout().launcher.exists(), "{text}");
+                for file in &kept {
+                    assert!(file.is_file(), "{}: {text}", file.display());
+                }
+                let first = !text.contains("is not installed here");
+                assert_eq!(first, data != &named, "{}: {text}", folder.display());
+                let last = folder.file_name().unwrap().to_string_lossy();
+                let stays = text.split_once("Stays").map_or("", |(_, stays)| stays);
+                assert!(!first || stays.contains(&*last), "{last}: {text}");
+            }
+        }
+    }
+}
+
+/// Another folder of the user's changes nothing about what is ours.
+#[test]
+fn a_data_folder_elsewhere_keeps_no_folder_of_ours() {
+    let home = Home::new();
+    home.install();
+    let layout = home.layout();
+    let compose = layout.root.parent().unwrap().join("compose");
+    std::fs::create_dir_all(compose.join("v0.34.0")).unwrap();
+    // Its name only begins like that of ours.
+    let data = compose.with_file_name("compose-mine");
+    std::fs::create_dir_all(data.join("backups")).unwrap();
+    let (code, text) = home.run_with(Some(&data), None, &["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    for gone in [
+        &compose,
+        &layout.root,
+        &home.path(".pseudolife-mcp"),
+        &home.path(".claude/plugins/cache/pseudolife-mcp"),
+    ] {
+        assert!(!gone.exists(), "{}: {text}", gone.display());
+    }
+    assert!(data.join("backups").is_dir(), "{text}");
+}
+
+/// Where the variable names a folder with everything in it, only the program
+/// and the apps' entries go.
+#[test]
+fn the_home_folder_as_data_folder_keeps_every_other_folder() {
+    let home = Home::new();
+    home.install();
+    let layout = home.layout();
+    for _ in 0..2 {
+        let (code, text) = home.run_with(Some(&home.path("")), None, &["--yes"]);
+        assert_eq!(code, 0, "{text}");
+        assert!(!layout.launcher.exists() && !layout.root.exists(), "{text}");
+        assert!(!home.read(".claude.json").contains("pseudolife"), "{text}");
+        for stays in [
+            ".pseudolife-mcp/claude-code.token",
+            ".claude/plugins/cache/pseudolife-mcp/pseudolife-memory/x",
+        ] {
+            assert!(home.path(stays).is_file(), "{stays}: {text}");
+        }
+    }
+}
+
+/// The last backup makes the folder that the variable names, in a folder that
+/// goes after it.
+#[cfg(unix)]
+#[test]
+fn a_last_backup_in_a_folder_of_ours_stays() {
+    let home = Home::with_a_bank();
+    let compose = home.layout().root.parent().unwrap().join("compose");
+    std::fs::create_dir_all(compose.join("v0.34.0")).unwrap();
+    let backups = compose.join("new/backups");
+    let (code, text) = home.run_with(backups.parent(), None, &["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(home.things("c").is_empty(), "{text}");
+    assert!(backups.join("last.dump").is_file(), "{text}");
+    assert!(compose.join("v0.34.0").is_dir(), "{text}");
 }
 
 /// An update holds the lock in the folder that it works in, and the record
@@ -1520,7 +1652,7 @@ echo "$*" >> "$s/log"
 plain() { printf %s "$1" | tr / +; }
 case "$1 $2" in
   "last-backup ") rm -f "$s"/o/*; [ ! -e "$s/no-backup" ] || exit 1
-    b="$HOME/.pseudolife-mcp"; mkdir -p "$b/backups"; echo '{}' > "$b/backup-computer.json"; echo new > "$b/backups/last.dump"
+    b="${PSEUDOLIFE_MCP_DATA_DIR:-$HOME/.pseudolife-mcp}"; mkdir -p "$b/backups"; echo '{}' > "$b/backup-computer.json"; echo new > "$b/backups/last.dump"
     if [ -e "$s/restarts" ]; then c="$s/c/pseudolife-mcp-postgres"; sed 's/2026-12-31T/2027-01-01T/' "$c" > "$s/new" && mv "$s/new" "$c"; fi ;;
   "ps --all") case "$4" in
     label=pseudolife.restore-helper) for f in "$s"/h/*; do [ -e "$f" ] && printf '%s\tpseudolife-mcp-daemon\n' "${f##*/}"; done; echo "theirs	another-daemon" ;;
@@ -1723,6 +1855,27 @@ impl Home {
         }
     }
 
+    /// The user's jobs run after logout; `ours`: the daily backup did that.
+    #[cfg(target_os = "linux")]
+    fn lingers(&self, ours: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        self.write(
+            ".pseudolife-mcp/backup-job.json",
+            &format!("{{\"linger\": {ours}}}"),
+        );
+        self.write("stand-in/things/linger", "");
+        let on = self.path("stand-in/things/linger");
+        self.write(
+            "stand-in/loginctl",
+            &format!(
+                "#!/bin/sh\ncase \"$*\" in\n*disable-linger) rm '{0}' ;;\nshow-user*) if [ -e '{0}' ]; then echo Linger=yes; else echo Linger=no; fi ;;\n*) exit 9 ;;\nesac\n",
+                on.display()
+            ),
+        );
+        let program = self.path("stand-in/loginctl");
+        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     /// The bank runs a server that `update --checkout` built.
     fn built_here(&self) {
         for file in ["docker-compose.yml", "docker-compose.ghcr.yml"] {
@@ -1839,7 +1992,11 @@ fn the_programs_of_a_bank_go_and_its_memory_stays() {
 /// on, four at a time, and hands each home to `check`. Ends at the stop that
 /// a whole run does not reach.
 #[cfg(unix)]
-fn stopped_at_every_step(arguments: &[&str], check: impl Fn(u32, &Home) + Sync) {
+fn stopped_at_every_step(
+    arguments: &[&str],
+    prepare: impl Fn(&Home) + Sync,
+    check: impl Fn(u32, &Home) + Sync,
+) {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
     let (next, end) = (AtomicU32::new(1), AtomicU32::new(u32::MAX));
     std::thread::scope(|scope| {
@@ -1851,6 +2008,7 @@ fn stopped_at_every_step(arguments: &[&str], check: impl Fn(u32, &Home) + Sync) 
                         break;
                     }
                     let home = Home::with_a_bank();
+                    prepare(&home);
                     let (code, text) = home.run_until(Some(stop), arguments);
                     if code == 0 {
                         end.fetch_min(stop, Relaxed);
@@ -1869,10 +2027,16 @@ fn stopped_at_every_step(arguments: &[&str], check: impl Fn(u32, &Home) + Sync) 
 #[cfg(unix)]
 #[test]
 fn a_run_that_stops_on_a_banks_computer_is_finished_by_the_next() {
-    stopped_at_every_step(&["--yes"], |stop, home| {
+    let prepare = |_home: &Home| {
+        #[cfg(target_os = "linux")]
+        _home.lingers(true);
+    };
+    stopped_at_every_step(&["--yes"], prepare, |stop, home| {
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 0, "stop {stop}: {text}");
         home.keeps_its_memory(&format!("stop {stop}: {text}"));
+        let on = home.path("stand-in/things/linger").exists();
+        assert!(!on, "stop {stop}: jobs still run after logout: {text}");
     });
 }
 
@@ -2149,6 +2313,21 @@ fn a_bank_that_was_built_here_leaves_no_note_of_a_release() {
         "{read_me}"
     );
     assert!(!read_me.contains("install.sh") && !read_me.contains("git clone"));
+    // An image that is not here any more is built or pulled; on other
+    // libraries only what ran opens the bank.
+    assert!(read_me.contains(" up -d\n"), "{read_me}");
+    let home = Home::with_a_bank();
+    home.built_here();
+    home.containers(&BANK[2..], |made| {
+        made["Config"]["Env"] = serde_json::json!(["PG_VERSION=18.1-1.pgdg13+2"]);
+    });
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    let read_me = home.read(".pseudolife-mcp/kept-bank/README.txt");
+    assert!(
+        read_me.contains(" up -d --no-build --pull never\n"),
+        "{read_me}"
+    );
 }
 
 /// The text indexes of a bank fit the libraries that PostgreSQL made them
@@ -2512,24 +2691,9 @@ fn a_checkout_without_its_settings_gets_the_kept_ones_first() {
 #[cfg(target_os = "linux")]
 #[test]
 fn what_the_daily_backup_switched_on_ends_with_the_bank() {
-    use std::os::unix::fs::PermissionsExt;
     let computer = |ours: bool| {
         let home = Home::with_a_bank();
-        home.write(
-            ".pseudolife-mcp/backup-job.json",
-            &format!("{{\"linger\": {ours}}}"),
-        );
-        home.write("stand-in/things/linger", "");
-        let on = home.path("stand-in/things/linger");
-        home.write(
-            "stand-in/loginctl",
-            &format!(
-                "#!/bin/sh\ncase \"$*\" in\n*disable-linger) rm '{0}' ;;\nshow-user*) if [ -e '{0}' ]; then echo Linger=yes; else echo Linger=no; fi ;;\n*) exit 9 ;;\nesac\n",
-                on.display()
-            ),
-        );
-        let program = home.path("stand-in/loginctl");
-        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        home.lingers(ours);
         home
     };
     let on = |home: &Home| home.path("stand-in/things/linger").exists();

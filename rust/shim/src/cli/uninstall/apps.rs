@@ -858,7 +858,7 @@ fn plugin<'a>(machine: &'a Machine, plan: &mut Plan<'a>, group: &'static str) {
         records.push((known, market));
         folders.extend(came);
     }
-    let folders = not_through_links(machine, plan, group, &home, folders);
+    let folders = removable(machine, plan, group, &home, folders);
     let recorded = records.iter().any(|(path, way)| {
         read(path)
             .ok()
@@ -926,6 +926,72 @@ pub(super) fn link_to(within: &Path, path: &Path) -> Option<PathBuf> {
         })
 }
 
+/// A path without the links in it, also where its last parts are not there
+/// yet, and on Windows in one case.
+fn resolved(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let real = path.ancestors().find_map(|at| {
+        let real = std::fs::canonicalize(at).ok()?;
+        // Joining nothing would end the path with a separator.
+        match path.strip_prefix(at).ok()? {
+            rest if rest.as_os_str().is_empty() => Some(real),
+            rest => Some(real.join(rest)),
+        }
+    });
+    let real = real.unwrap_or(path);
+    if cfg!(windows) {
+        real.to_string_lossy().to_lowercase().into()
+    } else {
+        real
+    }
+}
+
+/// The folder that `PSEUDOLIFE_MCP_DATA_DIR` names, where that is another one
+/// than our own. Backups go there, also the last one that this run makes, so
+/// it counts before it is there, too.
+fn users_data() -> Option<PathBuf> {
+    std::env::var_os("PSEUDOLIFE_MCP_DATA_DIR").filter(|named| !named.is_empty())?;
+    let data = resolved(&crate::cli::update::data_dir());
+    (data != resolved(&crate::runtime::home().join(".pseudolife-mcp"))).then_some(data)
+}
+
+/// Whether the user's data folder is `folder` or lies in it. Such a folder is
+/// never removed.
+pub(super) fn holds_data(folder: &Path) -> bool {
+    users_data().is_some_and(|data| data.starts_with(resolved(folder)))
+}
+
+/// The same, or `folder` lies in the user's data folder. Only the program and
+/// its notes are removed there.
+pub(super) fn near_data(folder: &Path) -> bool {
+    users_data().is_some_and(|data| {
+        let folder = resolved(folder);
+        data.starts_with(&folder) || folder.starts_with(&data)
+    })
+}
+
+/// Why a folder stays for that.
+pub(super) const NEAR_DATA: &str =
+    "it holds the folder that PSEUDOLIFE_MCP_DATA_DIR names, or lies in it";
+
+/// Those of `paths` that are there and ours to remove: no link leads to them,
+/// and the user's data folder is not near. The others stay, and are named.
+pub(super) fn removable(
+    machine: &Machine,
+    plan: &mut Plan,
+    group: &'static str,
+    within: &Path,
+    paths: Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    let (near, ours): (Vec<_>, Vec<_>) = not_through_links(machine, plan, group, within, paths)
+        .into_iter()
+        .partition(|path| near_data(path));
+    for path in near {
+        plan.stays(group, format!("{} ({NEAR_DATA})", machine.shown(&path)));
+    }
+    ours
+}
+
 /// Those of `paths` that are there and that no link below the folder `within`
 /// leads to. The others stay, and are named.
 pub(super) fn not_through_links(
@@ -958,8 +1024,20 @@ pub(super) fn not_through_links(
 }
 
 /// Removes a folder or a file that is ours as a whole and lies below the
-/// folder `within`, never through a link.
+/// folder `within`, never through a link, and never near the user's data.
 pub(super) fn remove_folder(within: &Path, folder: &Path) -> Result<(), String> {
+    if near_data(folder) {
+        return Err(format!("{} stays: {NEAR_DATA}", folder.display()));
+    }
+    remove_program_folder(within, folder)
+}
+
+/// The same for a folder of the program, which can lie in the user's data
+/// folder, but not hold it.
+pub(super) fn remove_program_folder(within: &Path, folder: &Path) -> Result<(), String> {
+    if holds_data(folder) {
+        return Err(format!("{} stays: {NEAR_DATA}", folder.display()));
+    }
     let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
     if !folder.starts_with(within) || folder == within {
         return Err(format!(
@@ -989,7 +1067,11 @@ pub(super) fn remove_folder(within: &Path, folder: &Path) -> Result<(), String> 
 /// Removes a folder below `within` when nothing is left in it. A link stays:
 /// on Windows that call takes a junction, whatever is in the folder behind it.
 pub(super) fn remove_empty(within: &Path, folder: &Path) {
-    if folder != within && folder.starts_with(within) && link_to(within, folder).is_none() {
+    if folder != within
+        && folder.starts_with(within)
+        && link_to(within, folder).is_none()
+        && !holds_data(folder)
+    {
         let _ = std::fs::remove_dir(folder);
     }
 }
