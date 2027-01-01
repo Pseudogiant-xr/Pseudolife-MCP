@@ -144,7 +144,7 @@ esac
 
 echo
 if [ "$fails" -eq 0 ]; then
-    echo "All checks passed — follow the README Quickstart."
+    echo "All checks passed."
 else
     echo "$fails check(s) failed — run the fix line(s) above, then re-run ops/preflight-native.sh."
     exit 1

@@ -362,6 +362,20 @@ def test_a_printed_configuration_is_named_at_the_end(tmp_path, shell):
 
 
 @pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
+def test_the_menus_word_on_antigravity_stays_in_the_menu(tmp_path, shell):
+    """The closing list reads $script:antigravityNote, and PowerShell takes a
+    variable of the menu with that name for the same one."""
+    said = "not set up here yet: open Antigravity once first"
+    [bash_line] = [line for line in _read("ops/install-native.sh").splitlines() if said in line]
+    [ps_line] = [line for line in _read("ops/install-native.ps1").splitlines() if said in line]
+    proc = _finished(tmp_path, shell, f"CLIENTS=claude\nantigravity_here() {{ return 1; }}\n{bash_line}",
+                     "function Test-AntigravityHere { $false }\n$antigravityDir = 'missing'\n"
+                     f"$clients = @('claude')\n{ps_line}")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert cannot_check(proc.stdout) == [], proc.stdout
+
+
+@pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
 def test_an_antigravity_step_without_a_report_is_a_failure(tmp_path, shell):
     """A client that stops without a word has set nothing up."""
     if shell == "powershell":

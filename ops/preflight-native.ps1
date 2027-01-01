@@ -137,7 +137,7 @@ if ($checks -contains "gemini") {
 
 Write-Host ""
 if ($script:fails -eq 0) {
-    Write-Host "All checks passed - follow the README Quickstart."
+    Write-Host "All checks passed."
     # Explicit: `&` on a .ps1 only refreshes the caller's $LASTEXITCODE when
     # the script exits by `exit` — falling off the end would leave whatever a
     # native probe above set.

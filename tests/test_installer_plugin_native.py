@@ -540,25 +540,10 @@ Write-Output ("LINE=" + (Describe-Instr $instrState['claude']))
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_explicit_append_writes_the_claude_block_beside_the_plugin(variant, tmp_path):
-    """An explicit `--instructions append` / `-Instructions append` always
-    writes the standing block (README install section), plugin or not: the
-    plugin hook serves only a compact core, and subagents read CLAUDE.md,
-    not hook output. Codex already honoured an explicit append; Claude
-    recorded covered-by-plugin before reading the choice (2026-09-25 review)."""
-    state, line, claude_md = _run_instructions(variant, tmp_path, choice="append", plugin=True)
-    block = (ROOT / "examples" / "CLAUDE.memory.md").read_text(encoding="utf-8")
-    assert claude_md.is_file()
-    assert block.strip() in claude_md.read_text(encoding="utf-8")
-    assert state.startswith("appended:") and state.endswith("CLAUDE.md")
-    assert line.startswith("[x] Standing file")
-
-
-@pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-@pytest.mark.parametrize("choice", ["auto", "skip"])
-def test_auto_and_skip_leave_claude_md_alone_beside_the_plugin(variant, tmp_path, choice):
-    """Only an explicit append edits CLAUDE.md beside the plugin; the
-    default keeps the 2026-09-25 decision to skip on the plugin path."""
+@pytest.mark.parametrize("choice", ["append", "auto", "skip"])
+def test_claude_md_stays_as_it_is_beside_the_plugin(variant, tmp_path, choice):
+    """`--instructions append` goes with `--codex-hooks skip`, for Codex. It
+    also put 9 KB into Claude Code's file, whose plugin serves the core."""
     state, line, claude_md = _run_instructions(variant, tmp_path, choice=choice, plugin=True)
     assert not claude_md.exists()
     assert state == "covered-by-plugin"
@@ -566,9 +551,9 @@ def test_auto_and_skip_leave_claude_md_alone_beside_the_plugin(variant, tmp_path
 
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
-def test_explicit_append_beside_the_plugin_never_doubles_the_block(variant, tmp_path):
+def test_an_append_never_doubles_the_block(variant, tmp_path):
     state, line, claude_md = _run_instructions(variant, tmp_path, choice="append",
-                                               plugin=True, block_present=True)
+                                               plugin=False, block_present=True)
     assert claude_md.read_text(encoding="utf-8").count("pseudolife-memory") == 1
     assert state.startswith("present:")
     assert line.startswith("[x] Standing file")
@@ -576,10 +561,8 @@ def test_explicit_append_beside_the_plugin_never_doubles_the_block(variant, tmp_
 
 @pytest.mark.parametrize("variant", VARIANTS, ids=IDS)
 @pytest.mark.parametrize("choice", ["append", "auto"])
-def test_plugin_banner_does_not_promise_to_skip_a_requested_append(variant, tmp_path, choice):
-    """Section 9 announces what the plugin covers before section 10 runs; it
-    must not say the CLAUDE.md block is skipped when append was requested
-    (reviewer finding on this change, 2026-09-25)."""
+def test_the_plugin_banner_says_that_claude_md_is_left_alone(variant, tmp_path, choice):
+    """Section 9 announces what the plugin covers before section 10 runs."""
     kind, bash = variant
     env = _fixture_env(tmp_path / f"{kind}-env")
     _record_plugin(Path(env["HOME"] if kind == "bash" else env["USERPROFILE"]))
@@ -615,12 +598,7 @@ function Step($message) {{ Write-Output "STEP: $message" }}
     out = _all_output(proc)
     assert proc.returncode == 0, out
     assert "plugin detected" in out
-    if choice == "append":
-        assert "CLAUDE.md block is still appended" in out
-        assert "hook and CLAUDE.md block" not in out
-    else:
-        assert "hook and CLAUDE.md block" in out
-        assert "still appended" not in out
+    assert "hook and CLAUDE.md block" in out
 
 
 def test_both_installers_document_the_flag_and_call_the_step():

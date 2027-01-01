@@ -275,8 +275,6 @@ for _cid, _needle, _val, _stated in [
 # lives under a dated currency note in the guide — pinned below.
 _TEASER_ALL = "| accuracy, all six question types | 0.688 | 0.690 |"
 _TEASER_TOKENS = "| context tokens per question | ~1210 | **~883** |"
-_TEASER_KU = ("| knowledge-update slice (78 of the 500) "
-              "| 0.859 | ~~0.936~~ (retired — see below) |")
 for _cid, _needle, _val, _stated, _places in [
     ("teaser-500-rag", _TEASER_ALL,
      lambda d: d["arms"]["rag"]["accuracy"], 0.688, 3),
@@ -286,10 +284,6 @@ for _cid, _needle, _val, _stated, _places in [
      lambda d: d["arms"]["rag"]["context_tokens"], 1210, 0),
     ("teaser-500-tokens-cascade", _TEASER_TOKENS,
      lambda d: d["arms"]["cascade"]["context_tokens"], 883, 0),
-    ("teaser-500-ku-rag", _TEASER_KU,
-     lambda d: d["types"]["knowledge-update"]["arms"]["rag"], 0.859, 3),
-    ("teaser-500-ku-cascade-retired", _TEASER_KU,
-     lambda d: d["types"]["knowledge-update"]["cascade"], 0.936, 3),
 ]:
     CLAIMS.append(Claim(
         id=_cid, doc=READ_ME, needle=_needle, artifacts=(ALLTYPES,),
@@ -3330,7 +3324,9 @@ def _check_raw_rows(claims: list[Claim]) -> None:
     # left it went (28 whose number the guide or evals/README.md still pins,
     # 6 BEAM abstention ones that moved to the guide under new ids); no
     # artifact or stated value is new.
-    assert fingerprint == "d99742b51d46e63cab3cace2fe884dd8ae12805bb6d2fc627fa1b6e5b270ead0", (
+    # 2027-01-01: two more claims went with the README's retired
+    # knowledge-update row; the guide still pins both numbers.
+    assert fingerprint == "463b5f2b4da849cab9a33d54bf0557b2d4460ea2f2927854e59fadf035b725a8", (
         "The historical claims changed. Supply raw_rows_sha256 on each new Claim "
         "as described in evals/README.md.")
 

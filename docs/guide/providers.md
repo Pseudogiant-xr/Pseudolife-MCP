@@ -591,7 +591,8 @@ rerun the installer as you installed it and add the flags that follow
 
 - **Bank on this computer:** name every app you use in `--client`, because the
   list replaces the saved one. `--instructions append` then applies to each
-  listed app that has a standing file.
+  listed app that has a standing file, except Claude Code while its plugin is
+  installed.
 - **Bank on another computer (client-only install):** name `codex` alone, [with
   its own token file](remote-bank.md#with-the-installer-client-only-path).
 
@@ -1189,7 +1190,8 @@ and reflect at the end (`memory_outcome`, with `used_ids` naming the hits
 that you really used).
 
 `ops/install.sh --instructions append` writes it where it is not already
-present. By hand, first check that the file has no such block, then, from
+present, but not for Claude Code while its plugin is installed: the plugin
+gives each session a short version. By hand, first check that the file has no such block, then, from
 a checkout:
 
 ```bash

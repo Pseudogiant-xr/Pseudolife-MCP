@@ -1,0 +1,16 @@
+### Fixed (2027-01-01 — The installer's menu, help and written files say what happens)
+
+- `--instructions append` (`-Instructions append`) leaves Claude Code's
+  `CLAUDE.md` alone while the Claude Code plugin is installed. Asking for
+  Codex's written instructions used to put the same 9 KB there as well.
+- The standing instructions that are written into your file no longer name a
+  file of Pseudolife's source code.
+- The menu of agents always lists Google Antigravity, and says so when it was
+  never opened on this computer.
+- `--help` no longer names internal documents, and says that `--no-token` is
+  refused. The hook menu says that it is about Codex. The check before the
+  install no longer ends by pointing back to the Quickstart.
+- A pairing code that is refused, or a missing token file, now names
+  `invite --replace` for a computer that was paired before.
+- The README's costs say how much of the memory each mode uses, and its
+  results no longer lead with a number that was retired.
