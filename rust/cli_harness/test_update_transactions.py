@@ -22,6 +22,7 @@ from .update_transactions_support import (
     ARCHIVED_PYTHON,
     _native_binary,
     _await_file,
+    BACKUP,
     DOCKER,
     host,
     run_arm,
@@ -340,6 +341,24 @@ def test_fixture_df_emits_one_terminated_filesystem_record(tmp_path, monkeypatch
         "overlay 99999999 1 99999998 1% /\n"
     )
     assert json.loads(state_path.read_text())["calls"] == [args]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-ins write in place on Windows")
+@pytest.mark.parametrize("script,args", [(DOCKER, ["port", "fixture-daemon", "8765/tcp"]), (BACKUP, [])],
+                         ids=["docker", "backup"])
+def test_a_stand_in_cut_short_while_it_saves_leaves_the_state_whole(tmp_path, script, args):
+    # A file size limit of 0 stops the write where an interrupt can: after
+    # the file is opened, before its content is there.
+    state_path = tmp_path / "fixture-state.json"
+    state = {"calls": [], "failure": "backup", "running": {"Id": "fixture-daemon"}}
+    state_path.write_text(json.dumps(state))
+    source = tmp_path / "stand_in.py"
+    source.write_text(script)
+    result = subprocess.run(["sh", "-c", 'ulimit -f 0; exec "$@"', "sh", sys.executable, "-B", str(source), *args],
+                            env={**os.environ, "UPDATE_FIXTURE_STATE": str(state_path)},
+                            capture_output=True, text=True, timeout=60)
+    assert "File too large" in result.stderr, result.stdout + result.stderr
+    assert json.loads(state_path.read_text()) == state
 
 
 @pytest.mark.parametrize("running,deployed,failure,expected", [

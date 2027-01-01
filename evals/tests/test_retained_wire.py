@@ -78,18 +78,18 @@ def test_gate_replays_current_sets_and_scalar_history_over_mcp(setup):
     assert row["echo_confirmed"] == []
 
 
-def test_gate_records_the_daemons_compression_echo_over_mcp(setup):
-    # The pinned fixture's q59 slot: the shorter rewording is kept as an echo (#1924).
+def test_gate_replays_a_shorter_rewording_as_a_version_over_mcp(setup):
+    # The pinned fixture's q59 slot. A named write counts by its exact text, so the
+    # shorter rewording is a version; until then the daemon kept the longer one (#1924).
     kept, written = "Planning to sign up for a triathlon in the fall", "Plans to sign up for a triathlon in the fall"
     slots = [{"entity": "user", "attribute": "triathlon-goal", "kind": "scalar",
               "values": [kept, written, "Signed up for the autumn triathlon in Sydney"]}]
     with setup.bank(fixture_config()) as bank:
         echoes = gate.replay_slots(bank, slots, "c7dc5443")
         history = bank.tool("memory_history", entity="user", attribute="triathlon-goal")
-    assert echoes == [{"question_id": "c7dc5443", "entity": "user", "attribute": "triathlon-goal",
-                       "written": written, "kept": kept}]
+    assert echoes == []
     assert [entry["value"] for entry in history["versions"]] == [
-        kept, "Signed up for the autumn triathlon in Sydney"]
+        kept, written, "Signed up for the autumn triathlon in Sydney"]
 
 
 def test_gate_parallel_cells_match_serial_cells_over_mcp(setup):
@@ -107,7 +107,7 @@ def test_gate_parallel_cells_match_serial_cells_over_mcp(setup):
     serial = gate.build_contexts(questions, controls, slots, lambda: setup.bank(config), 1)
     parallel = gate.build_contexts(questions, controls, slots, lambda: setup.bank(config), 2)
     assert parallel == serial
-    assert [len(row["echo_confirmed"]) for row in serial] == [0, 1]
+    assert [row["echo_confirmed"] for row in serial] == [[], []]
 
 
 def test_ladder_uses_rust_dream_results_and_separate_raw_control(setup, monkeypatch):

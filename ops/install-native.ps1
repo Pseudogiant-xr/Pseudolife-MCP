@@ -93,12 +93,12 @@
 # Extractor modes (spec: docs/superpowers/specs/
 # 2026-07-14-installer-extractor-choice-design.md; the modes and models:
 # docs/guide/dreaming.md, "Extractor modes and dreamer models"):
-#   claude-only      Claude CLI shim only — the ~11.8 GB sidecar image is never built
+#   claude-only      Claude CLI shim only — the sidecar and its 5.3 GB model are never downloaded
 #   claude-fallback  Claude CLI shim primary, sidecar fallback
-#   openai-only      Codex CLI (ChatGPT-plan) shim only — sidecar never built
+#   openai-only      Codex CLI (ChatGPT-plan) shim only — no sidecar
 #   openai-fallback  Codex CLI shim primary, sidecar fallback
 #   endpoint         any OpenAI-compatible server you name (-ExtractorUrl,
-#                    -Model) — sidecar never built
+#                    -Model) — no sidecar
 #   endpoint-fallback  that server primary, sidecar fallback
 #   sidecar          bundled local CPU extractor only (no plan or server needed)
 # The earlier spellings sonnet-only, sonnet-fallback, codex-only and
@@ -364,7 +364,7 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
     return [pscustomobject]@{ TimedOut = $false; Code = $process.ExitCode; Out = $out.Result; Err = $err.Result }
 }
 # The installer-protocol level the staged release must answer (Initialize-NativeClient).
-$NativeInstallerProtocol = 11
+$NativeInstallerProtocol = 12
 # The client side (the stdio MCP shim every agent registers, and the
 # pseudolife-mcp CLI) is the native binary published with this checkout's
 # release, so no Python is looked for or installed (docs/dev/native-runtimes.md,
@@ -1884,13 +1884,13 @@ if (-not $Extractor -and -not $ClientOnly) {
         Write-Host ""
         Write-Host "Which dream extractor should consolidate memories?"
         # >>> extractor catalogue: mode menu >>>
-        Write-Host "  1) claude-only       - lightest: Claude CLI shim only; sidecar never built (~11.8 GB lighter; needs logged-in Max-plan CLI; dreams pause when the shim is down)"
-        Write-Host "  2) claude-fallback   - Claude CLI shim primary, sidecar auto-fallback (Max-plan CLI plus the ~11.8 GB image)"
-        Write-Host "  3) sidecar           - bundled local CPU model (no Claude plan needed, works for everyone; ~11.8 GB image)"
+        Write-Host "  1) claude-only       - lightest: Claude CLI shim only; no sidecar (6.5 GB lighter; needs logged-in Max-plan CLI; dreams pause when the shim is down)"
+        Write-Host "  2) claude-fallback   - Claude CLI shim primary, sidecar auto-fallback (Max-plan CLI plus a 5.6 GB download)"
+        Write-Host "  3) sidecar           - bundled local CPU model (no Claude plan needed, works for everyone; 6.5 GB)"
         Write-Host "  4) openai-fallback   - Codex CLI (ChatGPT-plan) shim primary, sidecar auto-fallback (not yet measured on the extraction ladder - see docs/guide/dreaming.md)"
-        Write-Host "  5) openai-only       - Codex CLI shim only; sidecar never built (not yet measured on the extraction ladder; dreams pause when the shim is down)"
-        Write-Host "  6) endpoint          - any OpenAI-compatible server you name (LM Studio, Ollama, vLLM, a hosted API); sidecar never built"
-        Write-Host "  7) endpoint-fallback - that server primary, sidecar auto-fallback (~11.8 GB image)"
+        Write-Host "  5) openai-only       - Codex CLI shim only; no sidecar (not yet measured on the extraction ladder; dreams pause when the shim is down)"
+        Write-Host "  6) endpoint          - any OpenAI-compatible server you name (LM Studio, Ollama, vLLM, a hosted API); no sidecar"
+        Write-Host "  7) endpoint-fallback - that server primary, sidecar auto-fallback (6.5 GB)"
         while (-not $Extractor) {
             $choice = Read-Host "Choose 1-7 (Enter = 3, sidecar)"
             switch ($choice) {
@@ -2031,12 +2031,9 @@ if (-not $ClientOnly) {
 # on a virtual disk of its own, whose room cannot be measured from here, so
 # there the need is only said.
 $DiskDaemonGb = 6
-$DiskSidecarGb = 18
-# Docker 28 and older, and a host upgraded from them, keep an image once.
-$DiskSidecarOnceGb = 7
+$DiskSidecarGb = 7
 # What every install asks for: later steps refuse below 8 GiB.
 $DiskLeastGb = 9
-$ExtractorRecipe = "2"
 function Get-DockerDataFolder {
     $name, $system, $root, $rest = $diskAbout -split '\|', 4
     # Not MachineName, which ends at a host name's first dot; Docker's does not.
@@ -2066,39 +2063,28 @@ function Get-DockerSays([string[]]$Ask) {  # nothing when Docker refuses
     if ($LASTEXITCODE -ne 0) { return "" }
     return "$says".Trim()
 }
-# An extractor image of an older release works and is never built again here,
-# as in `pseudolife-mcp update`: stage 7 leaves its build out.
-$diskKeepExtractor = $false
 if (-not $ClientOnly) {
     $diskNeed = 0
     $diskPartly = $false  # part of the need may be met already
-    $diskBuild = $false   # the local extractor is still to be built
+    $diskModel = $false   # the local extractor's model is still to be downloaded
     $diskAbout = Get-DockerSays @("info", "--format", "{{.Name}}|{{.OperatingSystem}}|{{.DockerRootDir}}|{{.DriverStatus}}")
-    # containerd's store keeps an image packed and unpacked beside the build
-    # cache, so the model lies there three times.
-    $diskSidecar = if (-not $diskAbout -or $diskAbout.Contains("io.containerd.snapshotter")) { $DiskSidecarGb } else { $DiskSidecarOnceGb }
     if (-not (Get-DockerSays @("container", "inspect", "--format", "{{.Id}}", "pseudolife-mcp-daemon"))) {
         $diskNeed += $DiskDaemonGb
         # An install that broke off, or a stack taken down.
         if (Get-DockerSays @("volume", "inspect", "--format", "{{.Name}}", "pseudolife-mcp_pseudolife_rust_models")) { $diskPartly = $true }
-    } elseif ($diskSidecar -eq $DiskSidecarGb) {
-        # The build keeps what it took, and with this store it also replaces
-        # PostgreSQL's container, after a bank backup that asks for its own room.
-        $diskSidecar += $DiskLeastGb
     }
     if (-not (Test-ExtractorDisablesSidecar)) {
-        $diskLabels = Get-DockerSays @("image", "inspect", "--format", "{{json .Config.Labels}}", "pseudolife-extractor:gemma4-e4b")
         $diskOverride = if (Test-Path -LiteralPath $overrideFile -PathType Leaf) { "$(Get-Content -LiteralPath $overrideFile -Raw -Encoding UTF8)" } else { "" }
         if ($diskOverride.Contains("pseudolife-extractor") -and -not $diskOverride.StartsWith("# pseudolife-mcp install: managed override ")) {
             $diskPartly = $true
         }
-        if (-not $diskLabels) {
-            $diskBuild = $true
-        } elseif (-not $diskLabels.Contains("`"pseudolife.extractor.recipe`":`"$ExtractorRecipe`"")) {
-            $diskKeepExtractor = $true
-            Step "The local extractor stays as it is: the installer does not build an older release's image again."
+        # The model is in its volume, or in an older release's image: stage 7
+        # copies it from there, and looks at the disk itself first.
+        if (-not (Get-DockerSays @("volume", "inspect", "--format", "{{.Name}}", "pseudolife-mcp_pseudolife_extractor_model")) -and
+            -not (Get-DockerSays @("image", "inspect", "--format", "{{.Id}}", "pseudolife-extractor:gemma4-e4b"))) {
+            $diskModel = $true
+            $diskNeed += $DiskSidecarGb
         }
-        if ($diskBuild) { $diskNeed += $diskSidecar }
     }
     if ($diskNeed -gt 0) {
         $diskFolder = Get-DockerDataFolder
@@ -2115,7 +2101,7 @@ if (-not $ClientOnly) {
                 $diskLeft = "Nothing else was changed: the download in $($script:nativeDownloads) is kept for a rerun (delete it to free the space)."
             }
             $diskLess = ""
-            if ($diskBuild) {
+            if ($diskModel) {
                 $diskLess = ", or rerun with a mode that runs no local model, which takes $DiskLeastGb GB of free disk: -Extractor claude-only, -Extractor openai-only, or -Extractor endpoint -ExtractorUrl <url> -Model <name>"
             }
             [Console]::Error.WriteLine("Extractor mode $Extractor needs about $diskAsk GB of free disk while it installs, and $diskFree GB are free in $diskFolder, where Docker keeps its data. Free up space there$diskLess. $diskLeft")
@@ -2501,8 +2487,8 @@ if ($ClientOnly) {
             Write-Host "            profiles: [`"disabled`"]"
         }
     }
-    # Remove a leftover running extractor container (container only - it has
-    # no volumes; the image is kept for an easy switch back).
+    # Remove a leftover running extractor container (container only: its image
+    # and the volume with its model are kept for an easy switch back).
     $extractorOwner = docker inspect -f '{{.Id}} {{index .Config.Labels "com.docker.compose.project"}}' pseudolife-mcp-extractor 2>$null
     if ($LASTEXITCODE -eq 0 -and "$extractorOwner" -match '^([a-f0-9]+) pseudolife-mcp$') {
         # Remove the verified ID, never a name another stack could acquire.
@@ -2528,7 +2514,19 @@ if (-not $ClientOnly) {
     foreach ($engineFile in $engineFiles) {
         $engineStateArgs += @("--overlay", $engineFile)
     }
-    if ($diskKeepExtractor) { $engineStateArgs += @("--overlay", (Join-Path $repo "ops\docker-compose.keep-extractor.yml")) }
+    if (-not (Test-ExtractorDisablesSidecar)) {
+        # The local extractor's model comes into its Docker volume here: copied
+        # out of the image that an older release built, or downloaded. Exit 10
+        # says that the extractor stays on that image, 12 that it stays on one
+        # of your own; a refusal names its fix.
+        $script:nativeHostChanging = $true
+        Invoke-NativeHelper extractor-model --repo $repo --env-file $envFile --override $overrideFile @engineStateArgs
+        if ($LASTEXITCODE -eq 10) {
+            $engineStateArgs += @("--overlay", (Join-Path $repo "ops\docker-compose.keep-extractor.yml"))
+        } elseif ($LASTEXITCODE -eq 12) {
+            $engineStateArgs += @("--overlay", (Join-Path $repo "ops\docker-compose.keep-extractor-build.yml"))
+        } elseif ($LASTEXITCODE -ne 0) { throw "The installer stopped at the local extractor; fix the cause above and rerun the installer." }
+    }
     $composeSnapshotJson = Invoke-InstallerState plan --snapshot --repo $repo --env-file $envFile --override $overrideFile @engineStateArgs
     $composePlan = ($composeSnapshotJson | ConvertFrom-Json).action
     if ($composePlan -eq 'unchanged') {
@@ -2537,7 +2535,7 @@ if (-not $ClientOnly) {
         if ($composePlan -eq 'start') {
             Step "Starting Docker stack with existing images (no build)..."
         } else {
-            Step "Building and starting the Docker stack (checkout or images changed)..."
+            Step "Starting the Docker stack (checkout or images changed)..."
         }
         $script:nativeHostChanging = $true
         # The native step runs the stack's docker compose up. While a

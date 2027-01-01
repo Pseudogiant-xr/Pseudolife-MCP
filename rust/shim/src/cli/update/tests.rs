@@ -2379,8 +2379,10 @@ fn the_retired_python_step_check_spares_the_rust_route() {
     ));
 }
 
-/// Rollback-tag retention (`Update::prune_rollbacks`) runs after a deploy
-/// takes its rollback tag and before it recreates the daemon. Every failure
+/// Rollback-tag retention (`Update::prune_rollbacks`) runs after a checkout
+/// deploy takes its rollback tag and before it recreates the daemon, and as
+/// part of `Update::daemon_retire` once a release update has succeeded. Every
+/// failure
 /// in it warns and hands control back to its caller (#2133). These tests
 /// drive the function itself inside `run_with`, not a whole deploy; Docker is
 /// answered by a scripted fake that refuses any call it was not given.
@@ -2404,6 +2406,10 @@ mod rollback_retention {
         running: Vec<(String, String)>,
         /// (reference, created, image id) of each local image tag.
         images: Vec<(String, String, String)>,
+        /// The image a stopped container still uses.
+        stopped: Option<&'static str>,
+        /// Ask for the containers of an image, or for its names, and get none.
+        silent: Option<&'static str>,
     }
 
     thread_local! {
@@ -2466,6 +2472,35 @@ mod rollback_retention {
                         || (1, format!("Error: No such image: {reference}")),
                         |(_, created, id)| (0, format!("{created}|{id}\n")),
                     ),
+                ["ps", "-aq", ..] if docker.silent == Some("containers") => refused,
+                ["ps", "-aq", "--filter", of] => {
+                    let id = of.strip_prefix("ancestor=").expect("an image filter");
+                    let used = docker.running.iter().any(|(_, image)| image == id)
+                        || docker.stopped == Some(id);
+                    (0, if used { "c0ffee-user\n" } else { "" }.to_owned())
+                }
+                ["image", "inspect", "--format", "{{json .RepoTags}}", _]
+                    if docker.silent == Some("names") =>
+                {
+                    refused
+                }
+                ["image", "inspect", "--format", "{{json .RepoTags}}", id] => {
+                    let names: Vec<_> = docker
+                        .images
+                        .iter()
+                        .filter(|(.., image)| image == id)
+                        .map(|(tag, ..)| tag.clone())
+                        .collect();
+                    if names.is_empty() {
+                        (1, format!("Error: No such image: {id}"))
+                    } else {
+                        (0, json!(names).to_string())
+                    }
+                }
+                ["image", "rm", reference] => {
+                    docker.images.retain(|(tag, ..)| tag != reference);
+                    (0, format!("Untagged: {reference}\n"))
+                }
                 ["rmi", reference] if docker.fail_rmi.iter().any(|tag| tag == reference) => (
                     1,
                     format!("Error response from daemon: conflict: unable to remove repository reference \"{reference}\""),
@@ -2784,6 +2819,95 @@ mod rollback_retention {
         assert_handed_back(&update, code, None);
         assert_eq!(rmi_attempts(), [third]);
         assert!(present(&newest) && present(&second));
+    }
+
+    fn release(version: &str) -> String {
+        format!("{REPO}:{version}")
+    }
+
+    /// Three updates ago to now: each older release under its own tag and the
+    /// rollback tag that the update away from it took; 0.27.0 runs.
+    fn host_with_old_releases(update: &Update) -> [String; 3] {
+        let ways_back = [("0.24.0", "01"), ("0.25.0", "02"), ("0.26.0", "03")]
+            .map(|(version, day)| own(update, version, &format!("202612{day}-000000")));
+        DOCKER.with(|docker| {
+            let mut docker = docker.borrow_mut();
+            docker.running = vec![("c0ffee-daemon".into(), "sha256:0.27.0".into())];
+            docker.images = vec![image(
+                &release("0.27.0"),
+                "2026-12-04T00:00:00Z",
+                "sha256:0.27.0",
+            )];
+            for (n, (version, tag)) in ["0.24.0", "0.25.0", "0.26.0"]
+                .iter()
+                .zip(&ways_back)
+                .enumerate()
+            {
+                let (created, id) = (
+                    format!("2026-12-0{}T00:00:00Z", n + 1),
+                    format!("sha256:{version}"),
+                );
+                docker.images.push(image(tag, &created, &id));
+                docker.images.push(image(&release(version), &created, &id));
+            }
+        });
+        ways_back
+    }
+
+    #[test]
+    fn a_daemon_image_goes_with_its_last_way_back() {
+        // Issue #2887: the release's own tag kept every old image on the disk.
+        let mut update = scoped(1);
+        let [oldest, older, newest] = host_with_old_releases(&update);
+        update.daemon_retire();
+        for gone in [&oldest, &older, &release("0.24.0"), &release("0.25.0")] {
+            assert!(!present(gone), "{gone} is still there");
+        }
+        for kept in [&newest, &release("0.26.0"), &release("0.27.0")] {
+            assert!(present(kept), "{kept} was removed");
+        }
+        let steps = update.report.steps.join("\n");
+        assert!(
+            steps.contains(&format!(
+                "removed the unused daemon image {}",
+                release("0.24.0")
+            )),
+            "{steps}"
+        );
+        assert!(!steps.contains("WARNING"), "{steps}");
+    }
+
+    #[test]
+    fn a_daemon_image_something_still_needs_stays() {
+        for case in ["stopped", "named", "moving tag", "containers", "names"] {
+            let mut update = scoped(2);
+            host_with_old_releases(&update);
+            let other = match case {
+                "named" => format!("{REPO}:0.24.0-keep"),
+                _ => format!("{REPO}:latest"),
+            };
+            DOCKER.with(|docker| {
+                let mut docker = docker.borrow_mut();
+                match case {
+                    "stopped" => docker.stopped = Some("sha256:0.24.0"),
+                    "named" | "moving tag" => {
+                        docker
+                            .images
+                            .push(image(&other, "2026-12-01T00:00:00Z", "sha256:0.24.0"))
+                    }
+                    asked => docker.silent = Some(asked),
+                }
+            });
+            update.daemon_retire();
+            assert!(present(&release("0.24.0")), "{case}");
+            let steps = update.report.steps.join("\n");
+            // Where Docker did not answer, the image is named.
+            assert_eq!(
+                steps.contains("still needs the daemon image"),
+                ["containers", "names"].contains(&case),
+                "{case}: {steps}"
+            );
+        }
     }
 }
 

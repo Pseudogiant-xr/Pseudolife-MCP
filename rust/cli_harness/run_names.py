@@ -28,8 +28,10 @@ class RunNames:
         stem = label
         room = max_length - len(self._suffix) - 1
         if len(stem) > room:
-            digest = hashlib.sha256(label.encode()).hexdigest()[:6]
-            stem = stem[:room - 7] + "_" + digest
+            # Hundreds of labels of one run share their start (a slice and a
+            # clock), so the digest alone tells them apart.
+            digest = hashlib.sha256(label.encode()).hexdigest()[:10]
+            stem = stem[:room - len(digest) - 1] + "_" + digest
         allocated = stem + "_" + self._suffix
         if allocated in self.labels:
             raise ValueError("disposable database label collision")

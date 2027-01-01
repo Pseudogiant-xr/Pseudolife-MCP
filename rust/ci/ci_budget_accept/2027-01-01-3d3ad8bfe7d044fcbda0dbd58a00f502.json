@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "53620d016628fb1a",
+  "fingerprint": "99c5378ccd7258d9",
+  "reason": "The scope map as it is with both the extractor's model move (rows of update) and the client command uninstall (no row of its own), for a batch that merges both pull requests. No suite, shard or step changed, so a full run does the same work as before."
+}

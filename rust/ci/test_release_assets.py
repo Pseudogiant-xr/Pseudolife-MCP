@@ -78,8 +78,10 @@ def test_extractor_build_needs_no_unbundled_copy_inputs():
     for line in source.splitlines():
         if line.startswith(("COPY ", "ADD ")):
             assert line.startswith("COPY --from="), "add local extractor inputs to BUNDLE_FILES before release"
-    overlay = (assets.ROOT / "ops/docker-compose.rust-ghcr.yml").read_text()
-    assert "pseudolife-extractor:\n    build:\n      context: .\n      dockerfile: Dockerfile.extractor" in overlay
+    # Nothing in the bundle builds it: clients up to 0.35.0 refuse a bundle
+    # without this file, and it stays for whoever puts a model into an image.
+    for name in assets.COMPOSE_FILES:
+        assert "dockerfile: Dockerfile.extractor" not in (assets.ROOT / "ops" / name).read_text(encoding="utf-8"), name
 
 
 def test_assemble_refuses_missing_or_extra_targets_before_checksums(tmp_path):

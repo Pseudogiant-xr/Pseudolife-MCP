@@ -1,0 +1,7 @@
+# The installers add this file while an image of your own, which
+# ops/docker-compose.override.yml names and builds for the local extractor, is
+# here but can no longer be built: releases up to 0.35.0 had the recipe that it
+# builds on. Compose then starts that image and builds nothing for the service.
+services:
+  pseudolife-extractor:
+    build: !reset null

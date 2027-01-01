@@ -951,7 +951,6 @@ async fn an_undo_keeps_a_member_said_again_through_the_unwinding() {
     let (svc, ready) = fixture_service().await;
     let app = app(&svc);
     let text = "Cache ports and hosts: second, and third as well.";
-    note(&svc, &ready, text, "conversation").await;
     for attribute in ["port", "host"] {
         fact(&app, "Cache", attribute, "first", None).await;
         let args = json!({"entity": "Cache", "attribute": attribute, "value": "second",
@@ -959,6 +958,7 @@ async fn an_undo_keeps_a_member_said_again_through_the_unwinding() {
         let out = tool(&app, "memory_fact_set", args).await;
         assert_eq!(out["action"], "contested", "{out}");
     }
+    note(&svc, &ready, text, "conversation").await;
     pass_over(
         &svc,
         &ready,
@@ -1169,7 +1169,7 @@ async fn an_undo_keeps_what_a_note_said(source: &str) {
         let later = now() + 31.0 * 86400.0;
         let purged = ready
             .cortex
-            .write(|s| s.compact(0, 30.0, later, &replayable));
+            .write(|s| s.compact(0, 30.0, later, &replayable, None));
         assert!(purged >= 2, "nothing was compacted: {purged}");
         crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
     }
@@ -1327,7 +1327,7 @@ async fn an_unfinished_undo_keeps_its_history_behind_a_failed_dream() {
         let later = now() + 31.0 * 86400.0;
         ready
             .cortex
-            .write(|s| s.compact(0, 30.0, later, &replayable));
+            .write(|s| s.compact(0, 30.0, later, &replayable, None));
         crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
     }
     let other = [said("Bob", "drink", "coffee", 0.8, None)];
@@ -1997,7 +1997,7 @@ async fn clear_then_undo(compact: bool) {
         let later = now() + 31.0 * 86400.0;
         let purged = ready
             .cortex
-            .write(|s| s.compact(0, 30.0, later, &replayable));
+            .write(|s| s.compact(0, 30.0, later, &replayable, None));
         assert!(purged > 0);
         crate::fact_set::save_cortex(svc, ready).await.unwrap();
     } else {
@@ -2503,7 +2503,9 @@ async fn a_legacy_undo_never_guesses_a_value_after_compaction() {
     sql(&ready, "UPDATE dream_runs SET tallies = '{}'").await;
     {
         let _ws = ready.write.lock().await;
-        let removed = ready.cortex.write(|s| s.compact(0, 0.0, now() + 1.0, &[]));
+        let removed = ready
+            .cortex
+            .write(|s| s.compact(0, 0.0, now() + 1.0, &[], None));
         assert_eq!(removed, 1);
         crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
     }
@@ -2843,6 +2845,67 @@ async fn a_dream_never_saves_an_older_history_over_an_unanswered_commit() {
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_dream_never_saves_an_older_slot_over_an_unanswered_commit() {
     Box::pin(dream_after_an_unanswered_commit("desk")).await;
+}
+
+/// Somebody drops a parked value while a dream runs. That is saved, but the
+/// COMMIT's answer is lost, so memory still holds the value as parked. The
+/// dream must not promote it from there over what the bank holds. The lost
+/// answer is staged: after a real one the connection is gone, and the dream,
+/// which holds the same connection, can save nothing.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_promotion_never_brings_back_a_value_dropped_by_an_unanswered_commit() {
+    use crate::fact_resolve::{ResolveArgs, cortex_resolve};
+
+    let (svc, ready) = fixture_service_with(|c| c.dream.quarantine_low_trust = true).await;
+    fact(&app(&svc), "Cache", "eviction", "FIFO", None).await;
+    for (text, source) in GATE_NOTES {
+        note(&svc, &ready, text, source).await;
+    }
+    let pulled = {
+        let _ws = ready.write.lock().await;
+        crate::dream::service::pull(&ready, &svc.runtime_config().dream, 50)
+            .await
+            .unwrap()
+    };
+    let who = caller();
+    let run = start_run(&ready, 0.0, 3, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &who, run);
+    pass.entries = parse_entries(&pulled);
+    let sighting = |pass: &Pass<'_>, n: usize| {
+        let at = pass.entries.iter().position(|e| e.text == GATE_NOTES[n].0);
+        let (claim, src) = said("Cache", "eviction", "LRU", 0.7, at);
+        (claim, pass.entries[src.unwrap()].db_id, src)
+    };
+    let (claim, id, src) = sighting(&pass, 0);
+    pass.claim(&claim, id, src, &HashSet::new(), &mut vec![])
+        .await
+        .unwrap();
+    let both = [("FIFO", "current"), ("LRU", "contested")];
+    left(&ready, "Cache", "eviction", &both, &Value::Null).await;
+
+    crate::txn::lost_answer::arm(1);
+    let drop = ResolveArgs::new("Cache", "eviction", false);
+    let dropped = cortex_resolve(&svc, &ready, drop).await;
+    assert!(dropped.is_err(), "{dropped:?}");
+    let kept = [("FIFO".to_string(), "current".to_string())];
+    assert_eq!(saved(&ready, "Cache", "eviction").await, kept);
+    assert_eq!(values(&ready, "Cache", "eviction").len(), 2);
+
+    let (claim, id, src) = sighting(&pass, 2);
+    let promoted = pass
+        .claim(&claim, id, src, &HashSet::new(), &mut vec![])
+        .await;
+    assert_eq!(
+        saved(&ready, "Cache", "eviction").await,
+        kept,
+        "{promoted:?}"
+    );
+    assert!(promoted.is_err(), "{promoted:?}");
+    // The next call reads the bank again.
+    svc.ensure_init().await.unwrap();
+    let want = [("FIFO", "current")];
+    left(&ready, "Cache", "eviction", &want, &Value::Null).await;
 }
 
 /// A Python list under the old spelling survived a forget. On upgrade

@@ -123,6 +123,7 @@
       "unit_tests": [
         "test_native_transactions_use_the_standard_lane_candidate",
         "test_fixture_df_emits_one_terminated_filesystem_record",
+        "test_a_stand_in_cut_short_while_it_saves_leaves_the_state_whole",
         "test_fixture_running_format_preserves_pre_recreate_state",
         "test_fixture_backup_finds_bash_when_powershell_is_in_a_separate_directory"
       ]

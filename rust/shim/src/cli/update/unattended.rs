@@ -14,8 +14,10 @@ use std::{
 #[path = "unattended/schedule.rs"]
 mod schedule;
 pub(crate) use schedule::{
-    Blocker, Installed, NAMES, Stop, TARGET, Task, backup_job, installed, installed_kind,
-    load_units, preflight, reschedule, retoken, schedule, task, task_again, unschedule,
+    Blocker, Definition, Installed, NAMES, Stop, TARGET, Task, backup_job, installed,
+    installed_kind, load_units, one_action, own_backup, own_launcher, preflight, reschedule,
+    retoken, schedule, task, task_again, task_text, unschedule, windows_removal_refused,
+    windows_tasks,
 };
 
 pub(crate) const LOG_NAME: &str = "unattended-update.log";
@@ -522,6 +524,13 @@ fn run_inner(
         update.step(format!(
             "current: {current} is the newest release; nothing to do"
         ));
+        if crate::cli::extractor_model::cut_short(&seams::data_dir())
+            && let Ok(lock) = super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref())
+        {
+            update.lock = Some(lock);
+            update.extractor_model();
+            update.lock = None;
+        }
         logins_alone(update);
         return Ok(3);
     }
@@ -632,6 +641,7 @@ fn run_inner(
         notice(update, &text);
         return Err(error);
     }
+    update.extractor_model();
     let clients = update
         .report
         .clients

@@ -9,7 +9,7 @@ use tokio::io::AsyncBufReadExt;
 /// Whether somebody can answer: stdin is a terminal. On Windows `isatty()` is
 /// also true for `NUL`, which is what an agent's run gets, so the console is
 /// asked as well.
-pub(super) fn interactive() -> bool {
+pub(in crate::cli) fn interactive() -> bool {
     super::procs::stdin_is_tty() && io::stdin().is_terminal()
 }
 

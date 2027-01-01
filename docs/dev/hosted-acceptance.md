@@ -65,12 +65,14 @@ The Linux arm64 job starts with the tagged stock Docker installer and
 checks that the runner has no amd64 emulator. For a release whose verified
 `RELEASE-READY.json` lists both platforms, both running images must be
 Linux arm64. The Rust daemon must match the marker's index digest.
-The installer builds PostgreSQL locally. The job checks its OS release,
-libc, ICU and PostgreSQL major against the release baseline.
+PostgreSQL must match the marker's digest too, or be the local build that
+the installers of release 0.35.0 and earlier make. The job checks its OS
+release, libc, ICU and PostgreSQL major against the release baseline.
 
 After the first session the job runs `update --daemon-only --reinstall`
 at the same version. It checks the backup dump and requires a new
-PostgreSQL container. Both running images must now match the repository
+PostgreSQL container where the installer had built one, and the same
+container where it already ran the release's image. Both running images must now match the repository
 digests in the marker and serve an authenticated read through the daemon.
 The job uses that stack for ordinary use, failure and retry, and bank
 recovery. A missing or mismatched image fails the stock check.

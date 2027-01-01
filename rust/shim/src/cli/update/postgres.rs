@@ -606,6 +606,19 @@ pub(crate) fn rollback_reference(image: &str, suffix: &str) -> String {
 /// The longest tag Docker accepts.
 const MAX_TAG: usize = 128;
 
+/// `image`'s repository and tag without what an earlier rollback tag added:
+/// the installer keeps a PostgreSQL that was rolled back on its rollback tag,
+/// and a second suffix on that one is longer than Docker accepts.
+fn without_rollback(image: &str) -> String {
+    let (repository, tag) = repository_and_tag(image);
+    let end = ["-pre-update-", "-pre-install-"]
+        .iter()
+        .filter_map(|mark| tag.find(mark))
+        .min()
+        .unwrap_or(tag.len());
+    format!("{repository}:{}", &tag[..end])
+}
+
 fn repository_and_tag(image: &str) -> (&str, &str) {
     let name = image.split('@').next().unwrap_or(image);
     match name.rsplit_once(':') {
@@ -617,18 +630,21 @@ fn repository_and_tag(image: &str) -> (&str, &str) {
 }
 
 /// Docker said that it has no such image, not that it could not answer.
-pub(super) fn no_such_image(out: &str) -> bool {
+pub(crate) fn no_such_image(out: &str) -> bool {
     out.to_lowercase().contains("no such image")
 }
 
 /// `reference` is a release's own tag in `repository`: `18-0.35.0`, with
-/// nothing after the version. A moving tag (`18`), a rollback tag and any
-/// other name are not.
+/// nothing after the version, and for the daemon's image `0.35.0`. A moving
+/// tag (`18`), a rollback tag and any other name are not.
 fn release_tag(repository: &str, reference: &str) -> bool {
-    reference
+    let tag = reference
         .strip_prefix(repository)
-        .and_then(|rest| rest.strip_prefix(':'))
-        .and_then(|tag| tag.split_once('-'))
+        .and_then(|rest| rest.strip_prefix(':'));
+    if repository == release::RUST_IMAGE {
+        return tag.is_some_and(plain_release);
+    }
+    tag.and_then(|tag| tag.split_once('-'))
         .is_some_and(|(major, version)| {
             !major.is_empty() && major.bytes().all(|b| b.is_ascii_digit()) && plain_release(version)
         })
@@ -1253,6 +1269,23 @@ impl Update {
     pub(crate) fn postgres_retire(&mut self, plan: &Plan) {
         let repository = repository_and_tag(&plan.image).0.to_owned();
         let removed = self.retire_rollbacks(&repository, true);
+        self.retire_releases("PostgreSQL", &repository, &removed);
+    }
+
+    /// The daemon's half, once an update has replaced the daemon and the new
+    /// one is healthy (issue #2887), also when a client step then failed. An
+    /// update that first imports a legacy bank prunes its rollback tags
+    /// before that, and never comes here.
+    pub(crate) fn daemon_retire(&mut self) {
+        self.prune_rollbacks(release::PYTHON_IMAGE);
+        let removed = self.retire_rollbacks(release::RUST_IMAGE, false);
+        self.retire_releases("daemon", release::RUST_IMAGE, &removed);
+    }
+
+    /// `removed` are the rollback tags of `repository` that just went, with
+    /// their images: an image that now has only release tags left loses those
+    /// too, unless a container uses it.
+    fn retire_releases(&mut self, what: &str, repository: &str, removed: &[(String, String)]) {
         for id in removed.iter().map(|(_, id)| id).collect::<BTreeSet<_>>() {
             let (code, out) =
                 self.docker_call(&["image", "inspect", "--format", "{{json .RepoTags}}", id]);
@@ -1263,12 +1296,12 @@ impl Update {
                 no_such_image(&out).then(Vec::new)
             };
             let Some(left) = left else {
-                self.unanswered(id);
+                self.unanswered(what, id);
                 continue;
             };
             // Another name (another project's rollback tag, an operator's, a
             // build's) keeps the image, so removing ours would free nothing.
-            if !left.iter().all(|tag| release_tag(&repository, tag)) {
+            if !left.iter().all(|tag| release_tag(repository, tag)) {
                 continue;
             }
             let tags: Vec<_> = removed
@@ -1277,9 +1310,9 @@ impl Update {
                 .map(|(tag, _)| tag.as_str())
                 .collect();
             self.remove_overlays(&tags);
-            if !left.is_empty() && self.image_unused(id, &left.join(" ")) {
+            if !left.is_empty() && self.image_unused(what, id, &left.join(" ")) {
                 for tag in &left {
-                    self.remove_image(tag);
+                    self.remove_image(what, tag);
                 }
             }
         }
@@ -1320,27 +1353,27 @@ impl Update {
     /// No container, running or stopped, uses the image `id` (called `name`)
     /// or one built on it. A Docker that does not answer counts as used, and
     /// the image is named: no later update looks for it again.
-    fn image_unused(&mut self, id: &str, name: &str) -> bool {
+    fn image_unused(&mut self, what: &str, id: &str, name: &str) -> bool {
         let (code, out) = self.docker_call(&["ps", "-aq", "--filter", &format!("ancestor={id}")]);
         if code != 0 {
-            self.unanswered(name);
+            self.unanswered(what, name);
         }
         code == 0 && out.trim().is_empty()
     }
 
-    fn unanswered(&mut self, image: &str) {
+    fn unanswered(&mut self, what: &str, image: &str) {
         self.warn(format!(
-            "Docker did not say whether anything still needs the PostgreSQL image {image}, so the update left it; if it is still there and nothing needs it (docker image inspect {image} shows its names), docker image rm {image} removes it"
+            "Docker did not say whether anything still needs the {what} image {image}, so the update left it; if it is still there and nothing needs it (docker image inspect {image} shows its names), docker image rm {image} removes it"
         ));
     }
 
-    fn remove_image(&mut self, tag: &str) {
+    fn remove_image(&mut self, what: &str, tag: &str) {
         if self.docker_call(&["image", "rm", tag]).0 != 0 {
             self.warn(format!(
-                "could not remove the unused PostgreSQL image {tag} (docker image rm); remove it by hand if the disk is short"
+                "could not remove the unused {what} image {tag} (docker image rm); remove it by hand if the disk is short"
             ));
         } else {
-            self.step(format!("removed the unused PostgreSQL image {tag}"));
+            self.step(format!("removed the unused {what} image {tag}"));
         }
     }
 
@@ -1348,9 +1381,9 @@ impl Update {
     fn discard_refused_image(&mut self, image: &str) {
         let (code, id) = self.docker_call(&["image", "inspect", "-f", "{{.Id}}", image]);
         if code != 0 {
-            self.unanswered(image);
-        } else if self.image_unused(id.trim(), image) {
-            self.remove_image(image);
+            self.unanswered("PostgreSQL", image);
+        } else if self.image_unused("PostgreSQL", id.trim(), image) {
+            self.remove_image("PostgreSQL", image);
         }
     }
 
@@ -1385,11 +1418,12 @@ impl Update {
         // stack that pins an image with a long tag has no room for it: the
         // short form still names the way back, and no retention removes it.
         let own = self.o.rollback_suffix.is_empty();
-        let short = || rollback_reference(&plan.image, &format!("pre-update-{}", stamp()));
+        let named = without_rollback(&plan.image);
+        let short = || rollback_reference(&named, &format!("pre-update-{}", stamp()));
         let mut tag = if own && self.rollback_scope.is_none() {
             short()
         } else {
-            rollback_reference(&plan.image, &self.rollback_suffix())
+            rollback_reference(&named, &self.rollback_suffix())
         };
         if own && repository_and_tag(&tag).1.len() > MAX_TAG {
             tag = short();

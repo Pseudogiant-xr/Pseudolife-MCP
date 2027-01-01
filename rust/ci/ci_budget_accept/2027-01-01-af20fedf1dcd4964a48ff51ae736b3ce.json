@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "53620d016628fb1a",
+  "fingerprint": "2c322ce7556553ef",
+  "reason": "The scope map names the new client command uninstall with no harness row of its own, like installer. No suite, shard or step changed, so a full run does the same work as before."
+}

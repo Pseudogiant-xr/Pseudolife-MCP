@@ -254,16 +254,15 @@ What each part keeps on disk once it is installed:
 |---|---|
 | The daemon's image | about 0.3 GB (measured 2026-11-10) |
 | The daemon's pinned models, downloaded once into their own volume | about 2.5 GB |
-| The PostgreSQL image, built at install | about 0.6 GB (measured 2026-08-20) |
-| The extractor sidecar's image, built once, with its model inside | ~11.8 GB (measured 2026-08-20) |
+| The PostgreSQL image, downloaded at install | about 0.6 GB (measured 2026-08-20) |
+| The extractor sidecar's image | 1.2 GB (measured 2027-01-01) |
+| The extractor sidecar's model, downloaded once into its own volume | 5.3 GB |
 | The `pseudolife-mcp` client | about 18 MB as a download (release 0.33.0, Linux) |
 
-`claude-only`, `openai-only` and `endpoint` run no sidecar, so its image is
-never built or pulled: such an install is ~11.8 GB lighter. Your memory
-itself is in the two data volumes and grows with what the agents store.
+`claude-only`, `openai-only` and `endpoint` run no sidecar: such an
+install is ~6.5 GB lighter. Your memory itself is in the two data volumes and grows with what the agents store.
 
-Building the sidecar needs far more free disk than its finished image,
-and the installer needs free disk before it starts: the measured figures
+The installer needs free disk before it starts: the measured figures
 for a whole install are in the README, under
 [What it costs](../../README.md#what-it-costs). What the installer asks
 for, part by part, is in the disk table under
@@ -278,8 +277,8 @@ image from the same version tag on either architecture.
 
 On ARM, the installer and updater check the selected release's
 `RELEASE-READY.json` for both `linux/amd64` and `linux/arm64`.
-The installer pulls the daemon and builds PostgreSQL locally, as on
-x86_64. A release update that recreates PostgreSQL pulls its published
+The installer pulls the daemon's and PostgreSQL's images, as on x86_64. A
+release update that recreates PostgreSQL pulls its published
 image after checking the Compose definition. For each release image
 they pull, the installer and updater check that Docker selected Linux
 arm64 and that the repository digest matches the release's image index.
@@ -326,36 +325,23 @@ fit is refused, with both numbers and the modes that need less.
 | What is still to be installed | Free disk asked for | Peak use |
 |---|---|---|
 | The daemon and PostgreSQL (every mode) | 6 GB | 5.1 GB |
-| The local extractor (`sidecar` and the `-fallback` modes), in addition | 18 GB | 17 GB |
-| The same on Docker's older image store | 7 GB | 6.2 GB |
-| A switch to the local extractor on an installed host | 27 GB (older store: 9 GB) | 17 GB (6.2 GB) |
+| The local extractor (`sidecar` and the `-fallback` modes), in addition | 7 GB | 6.5 GB |
 
-- Measured on 28 December 2026 on Ubuntu 24.04 with Docker 29.1.3. The 17 GB
-  are calculated from a build with a smaller model (2.6 GB instead of 5.3 GB);
-  the same calculation for the older store gave what a build with the real
-  model used there.
-- Docker 29 keeps new images in containerd's store, which holds the model
-  three times: packed, unpacked and in the build cache. A host upgraded from
-  Docker 28 keeps the older store, which holds it once.
-- A switch asks for 9 GB more on the newer store: the installer then also
-  replaces PostgreSQL's container, and backs the bank up first.
-- Of the 17 GB, 5.3 GB are build cache. The installer leaves it, because
-  without it the next build downloads the model again.
+- The daemon's figures were measured on 28 December 2026 on Ubuntu 24.04 with
+  Docker 29.1.3, the local extractor's on 1 January 2027 with Docker 29.
 - Whatever the mode, have 9 GB free: later steps refuse below 8 GiB on the disk
   of your home folder, and a backup before an update needs the same.
 - What the host already has is not asked for again, so a rerun on an installed
   host is not refused for space it does not use.
-- An extractor image from an older release stays as it is, and the installer
-  says so. That holds with a `build:` of your own in
-  `docker-compose.override.yml` too. To have it built again, from this
-  release's recipe or your own, check the free space first: once the image is
-  gone, the installer asks for 27 GB (older store: 9 GB). Then remove it
-  (`docker rm -f pseudolife-mcp-extractor`, then `docker image rm
-  pseudolife-extractor:gemma4-e4b`) and run the installer again.
+- With an extractor image from an older release, which has the model inside, the
+  installer copies the model into its volume and then removes that image. It
+  needs 7.3 GB free for the second copy; with less, the extractor stays on the
+  old image and the installer says so
+  ([the sidecar's model](dreaming.md#the-sidecars-model)).
 - The installer says what it can need, and goes on, where it cannot tell
   exactly: after an install that broke off, with a
   `docker-compose.override.yml` of your own that changes the extractor (it may
-  build a smaller model), with Docker Desktop (its data is on a virtual disk of
+  use a smaller model), with Docker Desktop (its data is on a virtual disk of
   its own), a remote Docker, Docker's images and volumes on two disks, or a
   containerd that was started with options of its own.
 
@@ -512,6 +498,20 @@ accepted record.
 Follow the printed pull command to restore the native image and rerun.
 A rollback tag is local, so restore it with the printed pull and tag
 commands if it is missing.
+
+**PostgreSQL's image.** A first install runs the release's own image,
+`ghcr.io/pseudogiant-xr/pseudolife-pg:18-<version>`, and builds none. A rerun
+keeps the image PostgreSQL runs; `pseudolife-mcp update` moves it to the next
+release's. A PostgreSQL that the installer of release 0.35.0 or earlier built
+stays a local build, which a rerun can build again, until the next update. With
+the container removed (`docker compose down`), a rerun uses a local build where
+there is one, and otherwise the image of the release this host runs. An
+image or a `build:` of your own in `docker-compose.override.yml` is always kept.
+
+The installer reads the Compose files without filling in their variables. So an
+`extends:` in your override whose `file:` path holds a variable, such as
+`${PARTS}/common.yml`, stops it with `Cannot render the stack's Compose
+configuration`, before anything starts. Write that path out, then rerun.
 
 **PostgreSQL on a rerun.** A rerun that would not replace the PostgreSQL
 container leaves it as it is and takes no backup. When it would (a rebuilt
@@ -927,15 +927,14 @@ Choose one path, then redeploy with the same env file:
   `PSEUDOLIFE_DREAM_MODEL` to the shim's model. The CLI must be signed in
   on that host. [Shim setup](dreaming.md) has the platform details, and
   [Linux and Docker Engine notes](#linux-and-docker-engine-notes) the host firewall.
-- **CPU sidecar (explicit local build):** the extractor image is not
-  published on GHCR. In a checkout, opt into
+- **CPU sidecar:** in a checkout, opt into
   [`ops/docker-compose.stack-extractor.yml`](../../ops/docker-compose.stack-extractor.yml)
   as a second file; set `PSEUDOLIFE_DREAM_BASE_URL` to
   `http://pseudolife-extractor:8081/v1` and `PSEUDOLIFE_DREAM_MODEL=extractor`.
   Run `docker compose --env-file "$HOME/pseudolife-stack/.env" -f
-  ops/docker-compose.stack.yml -f ops/docker-compose.stack-extractor.yml up -d
-  --build`. This path needs the checkout/build context and a manager that
-  supports local builds; keep the default two-image file for GHCR-only hosts.
+  ops/docker-compose.stack.yml -f ops/docker-compose.stack-extractor.yml up
+  -d`. Nothing is built: its first start downloads the model (5.3 GB) into a
+  Docker volume.
 
 Run directly, `pseudolife-mcp extractor-shim install-autostart claude|codex`
 registers the stable `pseudolife-mcp` launcher (a checkout build registers
@@ -1076,10 +1075,66 @@ Keep one daemon for one bank.
 
 ## Remove Pseudolife
 
-There is no command that removes an install, so removal is by hand. Do the
-steps in this order. An agent that still has a hook or a registration for a
-program that is gone reports an error in every session, and Codex can fail
-to start.
+On a machine that only connects to a bank elsewhere (a client-only
+install), one command removes everything:
+
+```bash
+pseudolife-mcp uninstall
+```
+
+It shows what it found, what goes and what stays, and asks once.
+`--dry-run` only shows it, and `--yes` does not ask. The bank and its
+machine are not touched. An entry that you changed yourself stays and is
+named with its file, and so do the copies that earlier runs kept of your
+settings. A service or a scheduled task that starts exactly what
+Pseudolife's setup wrote goes, also when you gave it another start time,
+because it could only fail without the program. One that starts anything
+else stays and is named, and so does a service that you built something on,
+such as a drop-in file, a link or another timer. If
+`PSEUDOLIFE_MCP_DATA_DIR` names a folder other than `~/.pseudolife-mcp`, the
+command leaves everything in it alone and names the folder; only the program
+itself and the client's `extractor-settings` folder go, if they are in it.
+Where you put a link
+in the place of a folder of Pseudolife's, the link and what it leads to stay
+and are named. A program at a place of your own choice
+(`PSEUDOLIFE_SHIM_RUNTIMES` and `PSEUDOLIFE_SHIM_LAUNCHER`, or behind a link)
+stays there, and the command names that place. A plugin marketplace that you
+set to a branch or a repository of your own stays, too, with every file that
+came from it. If the command stops in the middle, run it again. Do not set
+Pseudolife up again while it runs: that is not protected against. If the
+command itself is gone by then, only files without a use are left:
+
+- **Linux and macOS:** delete the folders `bin` and `runtimes` in
+  `~/.local/share/pseudolife-mcp`, and the link `~/.local/bin/pseudolife-mcp`
+  if it points there (`ls -l` shows it).
+- **Windows:** delete the same two folders in `%LOCALAPPDATA%\pseudolife-mcp`,
+  and remove `%LOCALAPPDATA%\pseudolife-mcp\bin` from your user `PATH`.
+
+Leave anything else in that folder: on a machine that once ran the retired
+lite tier it is that bank.
+
+It handles one Claude Code profile and one Codex home: the default ones, or
+those that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name when you run it. It
+names other profiles that it finds beside them in your home folder
+(`~/.claude-work`, for example). Disconnect those with step 3.
+
+On the machine that runs the bank, that command does not remove the bank's
+containers yet. `pseudolife-mcp uninstall --clients-only` does step 3 there,
+the extractors' autostarts, the daily backup and the scheduled update of
+step 2, the programs and the command of step 7, and the logins of step 8.
+The daily backup that Pseudolife set up ends with it; a task or a cron line
+that runs a backup script from `ops` goes on. Two things need the client, so
+do them before you run it: the backup of step 1, and `pseudolife-mcp expose
+off` of step 2. By hand remain after it:
+
+- in step 2, the Console's tailnet address, and the jobs that you registered
+  with the scripts in `ops`;
+- steps 4 to 6;
+- in step 7, the folder `compose`, and the rest of step 8.
+
+Do the steps in this order. An agent that still has a hook or a
+registration for a program that is gone reports an error in every session,
+and Codex can fail to start.
 
 Nothing here deletes your memory until step 9, and step 9 is optional.
 
@@ -1106,13 +1161,13 @@ Everything else is disk space or a setting.
 
 On Windows, `~` is `%USERPROFILE%`. Where Codex uses another folder
 (`CODEX_HOME`), read `~/.codex` as that folder. Where Claude Code uses
-another folder (`CLAUDE_CONFIG_DIR`), read `~/.claude` as that folder; if
-you connected several Claude Code profiles, do the Claude Code part of
-step 3 once for each, with `CLAUDE_CONFIG_DIR` set to it.
+another folder (`CLAUDE_CONFIG_DIR`), read `~/.claude` as that folder.
 
-On a machine that only connects to a bank elsewhere (a client-only
-install), do steps 2, 3, 7 and 8: it has no containers, images or volumes
-of Pseudolife.
+If you connected several Claude Code profiles or Codex homes, do that part
+of step 3 once for each. Run its commands with `CLAUDE_CONFIG_DIR` or
+`CODEX_HOME` set to the folder, in a window that you close afterwards:
+`uninstall` goes by the same variables. For the default profile
+(`~/.claude`, `~/.codex`) the variable must not be set.
 
 ### 1. Take a last backup and write down the volume names
 

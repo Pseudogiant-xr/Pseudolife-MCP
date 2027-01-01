@@ -37,6 +37,19 @@ struct Shim {
     retired_requests: Mutex<std::collections::BTreeSet<&'static str>>,
 }
 
+/// Stops the autostart registered as `name` and removes it. Unlike
+/// `extractor-shim uninstall-autostart` it never takes the task of an earlier
+/// name along, which can be one that the user changed.
+pub(crate) fn remove_autostart(kind: &str, name: &str) -> Result<(), String> {
+    match autostart::remove_alone(kind, name) {
+        Ok(()) => Ok(()),
+        Err(autostart::Failure::Locked) => Err(format!(
+            "the scheduled task '{name}' was not removed; see above"
+        )),
+        Err(autostart::Failure::Other(why)) => Err(why),
+    }
+}
+
 /// How long a signed-out `/health` answer is served before a read starts a
 /// new check: 30 seconds, or the shorter `--health-ttl` for Codex.
 fn login_ttl(kind: Kind, ttl: std::time::Duration) -> std::time::Duration {

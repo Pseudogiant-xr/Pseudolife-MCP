@@ -1205,7 +1205,8 @@ def _run_scenario(scn: Scenario, binary: Path, root: Path, mode: str,
         del dbs["python"]
     dsns = {k: pg.create(v, template=template) for k, v in dbs.items()}
     if scn.unreachable_database:
-        dsns = {k: f"postgresql://nobody:nothing@127.0.0.1:{daemons.free_port()}/{pg.PREFIX}down" for k in dsns}
+        # Port 1: a free port could be the daemon's own, chosen below.
+        dsns = {k: f"postgresql://nobody:nothing@127.0.0.1:1/{pg.PREFIX}down" for k in dsns}
     procs = {}
     holders = take_leases(list(dsns.values())) if scn.hold_lease else []
     try:

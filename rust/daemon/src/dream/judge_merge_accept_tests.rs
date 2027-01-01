@@ -556,6 +556,7 @@ async fn forgetting_a_note_keeps_independent_link_support() {
             episode_id: None,
             authority: None,
             distortion: None,
+            saved_at: None,
         };
         {
             let _ws = ready.write.lock().await;

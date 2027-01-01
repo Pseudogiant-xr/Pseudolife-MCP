@@ -526,19 +526,25 @@ def test_engine_stage_keeps_the_installed_engine_and_refuses_python(tmp_path, sc
 
 
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
-@pytest.mark.parametrize("keep", [False, True], ids=["builds-the-extractor", "keeps-the-extractor"])
-def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script, keep):
-    """The disk check's decision to keep a working extractor image (issue
-    #2732) is one overlay more, after the engine's."""
+@pytest.mark.parametrize("answer", [0, 10, 12, 1, None],
+                         ids=["model-in-its-volume", "extractor-stays-on-the-old-image", "on-the-users-image", "refused",
+                              "no-local-extractor"])
+def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script, answer):
+    """The local extractor's model is settled first (`installer
+    extractor-model`): one that stays on an older release's image is one
+    overlay more, after the engine's."""
+    keep = {10: "docker-compose.keep-extractor.yml", 12: "docker-compose.keep-extractor-build.yml"}.get(answer)
     if script.endswith(".ps1"):
         stage = _stage(script, "# -- 7. bring the stack up", "# -- 8b. Claude Code plugin")
         ps = _PowerShell(tmp_path)
         state = (f"function Invoke-InstallerState {{ Add-Content -LiteralPath '{ps.calls}' -Value ('state|' + (@($args) -join ' ')); "
                  "'{\"action\":\"start\"}' }\n")
         proc = ps.run("$ClientOnly=$false\n$composeEngine='rust'\n$envFile='fixture.env'\n$composeFile='fixture.yml'\n"
-                      f"$repo='/repo'\n$diskKeepExtractor=${str(keep).lower()}\n"
+                      f"$repo='/repo'\nfunction Test-ExtractorDisablesSidecar {{ ${str(answer is None).lower()} }}\n"
                       "$overrideFile='missing.yml'\n$engineFiles=@('C:\\fixture\\engine.yml')\n"
-                      + state + ps.stub_function("docker") + ps.stub_function("Invoke-NativeHelper") + stage)
+                      + state + ps.stub_function("docker")
+                      + f"function Invoke-NativeHelper {{ Add-Content -LiteralPath '{ps.calls}' -Value ('Invoke-NativeHelper|' + ($args -join ' ')); "
+                      f"$global:LASTEXITCODE = if ($args[0] -eq 'extractor-model') {{ {answer or 0} }} else {{ 0 }} }}\n" + stage)
         calls, output, overlay = ps.logged(), _output(proc), "C:\\fixture\\engine.yml"
     else:
         variants = _bash_variants()
@@ -548,12 +554,23 @@ def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script, keep):
         stage = _stage(script, "# ── 7. bring the stack up", "# ── 8b. Claude Code plugin")
         proc = shell.run("CLIENT_ONLY=''\nCOMPOSE_ENGINE=rust\nenv_file=fixture.env\ncompose_file=fixture.yml\n"
                          "override_file=missing.yml\nengine_files=(/fixture/engine.yml)\n"
-                         + ("repo=/repo\nDISK_KEEP_EXTRACTOR=1\n" if keep else "") +
-                         'installer_state() { printf "state|%s\\n" "$*" >>"$CALL_LOG"; echo \'{"action":"start"}\'; }\n'
+                         "repo=/repo\nset -euo pipefail\n"
+                         f"extractor_disables_sidecar() {{ {'true' if answer is None else 'false'}; }}\n"
+                         # It reads what it is given, or the writer fails on a closed pipe now and then.
+                         'installer_state() { case "$*" in *--expected-stdin*) cat >/dev/null ;; esac;'
+                         ' printf "state|%s\\n" "$*" >>"$CALL_LOG"; echo \'{"action":"start"}\'; }\n'
                          'native_helper() { if [ "$1" = json-field ]; then cat >/dev/null; echo start;'
-                         ' else printf "Invoke-NativeHelper|%s\\n" "$*" >>"$CALL_LOG"; fi; }\n'
+                         ' else printf "Invoke-NativeHelper|%s\\n" "$*" >>"$CALL_LOG"; fi;'
+                         f' if [ "$1" = extractor-model ]; then return {answer or 0}; fi; }}\n'
                          + stage)
         calls, output, overlay = shell.logged(), proc.stdout + proc.stderr, "/fixture/engine.yml"
+    settled = [call for call in calls if call.startswith("Invoke-NativeHelper|extractor-model ")]
+    assert len(settled) == (answer is not None), calls
+    if settled:
+        assert calls[0] == settled[0] and f"--overlay {overlay}" in settled[0], calls
+    if answer == 1:
+        assert proc.returncode == 1 and len(calls) == 1, (output, calls)
+        return
     assert proc.returncode == 0, output
     # The native step brings the stack up (issue #2363) with the same files.
     [up_call] = [call for call in calls if call.startswith("Invoke-NativeHelper|postgres ")]
@@ -562,8 +579,8 @@ def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script, keep):
     planner = [call for call in calls if call.startswith("state|")]
     assert len(planner) == 2 and all(f"--overlay {overlay}" in call for call in planner)
     for call in (up_call, *planner):
-        assert call.count("--overlay ") == 1 + keep, call
-        assert not keep or call.replace("\\", "/").endswith("--overlay /repo/ops/docker-compose.keep-extractor.yml"), call
+        assert call.count("--overlay ") == 1 + bool(keep), call
+        assert not keep or call.replace("\\", "/").endswith(f"--overlay /repo/ops/{keep}"), call
 
 
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
@@ -807,6 +824,133 @@ def test_an_unreleased_checkout_is_refused_before_anything_is_pulled(tmp_path):
     assert "check out a release tag" in proc.stderr and "Nothing was started" in proc.stderr, proc.stderr
     assert calls and all(call.startswith("docker|inspect") for call in calls), calls
     assert not (tmp_path / "data" / "update-engine" / "docker-compose.engine-installer.yml").exists()
+
+
+PG_RELEASE = "ghcr.io/pseudogiant-xr/pseudolife-pg"
+
+
+def _postgres_step(tmp_path, *, container=None, here=(), override=None, pull=0, silent="", env_file=False,
+                   accepted=None):
+    """`engine prepare` against a docker that has the images in ``here``. ``container`` is the image that
+    PostgreSQL's container was made from, ``override`` what the user's override file makes of the service,
+    ``silent`` a command that Docker does not answer and ``accepted`` the release that this host runs, where it is
+    not the checkout's. With ``env_file`` a service names an env file that is not there yet, which Compose only
+    passes over when it does not interpolate."""
+    from tests.test_installer_existing_upgrade_native import _fixture_env
+    binary = require_native_binary()
+    repo = _fixture_repo(tmp_path, "1.2.3")
+    (repo / "ops").mkdir()
+    (repo / "ops" / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    service = {"image": "pseudolife-pg:18", "build": {"context": str(repo / "ops"), "dockerfile": "Dockerfile.pg"},
+               "volumes": [{"type": "volume", "source": "bank", "target": "/var/lib/postgresql"}]}
+    config = {"services": {"pseudolife-pg": {**service, **(override or {})}}, "volumes": {"bank": {"name": "the-bank"}}}
+    calls = tmp_path / "docker-calls.txt"
+    env = _fixture_env(tmp_path / "env")
+    env.update(PSEUDOLIFE_DOCKER=_fake_docker(tmp_path, None, calls), PSEUDOLIFE_MCP_DATA_DIR=str(tmp_path / "data"))
+    if accepted:
+        record = tmp_path / "data" / "update-engine" / "docker-compose.release-accepted.json"
+        record.parent.mkdir(parents=True)
+        labels = {ENGINE_LABEL: "rust", RELEASE_LABEL: accepted, ACTIVATION_LABEL: "a"}
+        record.write_text(json.dumps({"services": {"pseudolife-daemon": {
+            "image": f"ghcr.io/pseudogiant-xr/pseudolife-mcp-rust:{accepted}", "labels": labels}}}), encoding="utf-8")
+    fake = tmp_path / "fake_docker.py"
+    head = fake.read_text(encoding="utf-8").split("if sys.argv[1:2] == ['inspect'] and labels is None")[0]
+    fake.write_text(head + f"""
+args, line = sys.argv[1:], ' '.join(sys.argv[1:])
+if {silent!r} and line.startswith({silent!r}):
+    sys.exit('Cannot connect to the Docker daemon')
+if args[0] == 'info':
+    print('x86_64')
+elif 'df' in args or args[0] == 'start':
+    print('/dev/x 99999999 1 99999998 1% /')
+elif args[0] == 'compose' and {env_file!r} and '--no-interpolate' not in args:
+    sys.exit('env file ops/.env not found')
+elif args[0] == 'compose':
+    print({json.dumps(config)!r})
+elif args[0] == 'inspect' and args[-1] == 'pseudolife-mcp-postgres' and {container!r}:
+    print({container!r})
+elif args[0] == 'inspect':
+    sys.exit('Error: No such object: ' + args[-1])
+elif args[:2] == ['image', 'inspect'] and args[-1] not in {list(here)!r}:
+    sys.exit('Error: No such image: ' + args[-1])
+elif args[0] == 'pull' and {PG_RELEASE!r} in line:
+    sys.exit({pull!r})
+""", encoding="utf-8")
+    proc = subprocess.run([str(binary), "installer", "engine", "prepare", "--engine", "rust", "--repo", str(repo)],
+                          capture_output=True, text=True, timeout=60, env=env, check=False)
+    overlays = [line for line in proc.stdout.splitlines() if "engine-postgres" in line]
+    pulled = [line for line in calls.read_text(encoding="utf-8").splitlines() if f"pull {PG_RELEASE}" in line]
+    return proc, overlays, pulled
+
+
+@pytest.mark.parametrize("state", [
+    {}, {"here": [f"{PG_RELEASE}:18-1.2.3"], "pull": 1},
+    # An override with `env_file: .env`, which the installer writes after this step.
+    {"env_file": True},
+], ids=["clean-machine", "image-here-and-no-network", "env-file-not-there-yet"])
+def test_a_first_install_names_the_releases_postgresql_image(tmp_path, state):
+    # Issue #2226: it built one from the checkout, on a base that moves with its publisher.
+    proc, overlays, pulled = _postgres_step(tmp_path, **state)
+    assert proc.returncode == 0, proc.stderr
+    [overlay] = overlays
+    # After the daemon's, under a name that update takes for an overlay of its own and drops.
+    assert proc.stdout.splitlines()[1] == overlay
+    assert overlay.endswith("docker-compose.engine-postgres-18-1.2.3.yml") and "update-engine" in overlay
+    with open(overlay, encoding="utf-8") as written:
+        text = written.read()
+    assert f'image: "{PG_RELEASE}:18-1.2.3"' in text and "build: !reset null" in text
+    assert len(pulled) == (0 if state.get("pull") else 1)
+
+
+@pytest.mark.parametrize("here", [True, False], ids=["its-image-here", "its-image-removed"])
+def test_a_removed_container_without_a_local_build_returns_on_the_accepted_release(tmp_path, here):
+    # After `docker compose down`, from a checkout of another release.
+    images = [f"{PG_RELEASE}:18-1.2.3", *([f"{PG_RELEASE}:18-1.1.0"] if here else [])]
+    proc, overlays, pulled = _postgres_step(tmp_path, accepted="1.1.0", here=images)
+    assert proc.returncode == 0, proc.stderr
+    with open(overlays[0], encoding="utf-8") as written:
+        assert f'image: "{PG_RELEASE}:18-1.1.0"' in written.read()
+    assert len(pulled) == (0 if here else 1)
+
+
+@pytest.mark.parametrize("tag", ["18", "18-1.2.3", "18-1.1.0", "18-1.1.0-pre-update-pl-" + "a" * 64 + "-20261231-101112"])
+def test_a_rerun_keeps_the_release_image_postgresql_runs(tmp_path, tag):
+    # The checkout's own file would take it back to a local build.
+    proc, overlays, pulled = _postgres_step(tmp_path, container=f"{PG_RELEASE}:{tag}", here=["pseudolife-pg:18"])
+    assert proc.returncode == 0, proc.stderr
+    with open(overlays[0], encoding="utf-8") as written:
+        assert f'image: "{PG_RELEASE}:{tag}"' in written.read()
+    assert pulled == []
+
+
+@pytest.mark.parametrize("state", [
+    {"container": "pseudolife-pg:18"},
+    # No container beside a local build: as before issue #2226, whatever else is here. Which image the bank ran
+    # last is not known (issue #2407).
+    {"here": ["pseudolife-pg:18"]},
+    {"accepted": "1.1.0", "here": ["pseudolife-pg:18", f"{PG_RELEASE}:18-1.1.0", f"{PG_RELEASE}:18-1.2.3"]},
+    {"override": {"image": "my-postgres:18"}},
+    {"override": {"build": {"context": "/elsewhere", "dockerfile": "Dockerfile.pg"}}},
+    {"container": f"{PG_RELEASE}:18-1.1.0", "override": {"image": f"{PG_RELEASE}:18-1.0.0"}},
+], ids=["built-by-an-older-installer", "its-container-removed", "updated-and-its-container-removed", "image-of-the-users",
+        "recipe-of-the-users", "image-pinned-by-the-user"])
+def test_a_postgresql_that_is_not_ours_to_choose_stays_with_its_files(tmp_path, state):
+    proc, overlays, pulled = _postgres_step(tmp_path, **state)
+    assert proc.returncode == 0, proc.stderr
+    assert overlays == [] and pulled == []
+    assert len(proc.stdout.splitlines()) == 1  # the daemon's overlay
+
+
+@pytest.mark.parametrize("state,said", [
+    ({"pull": 1}, f"Cannot pull {PG_RELEASE}:18-1.2.3"),
+    ({"silent": "inspect -f {{.Config.Image}}"}, "Docker did not say"),
+    ({"silent": "image inspect"}, "Cannot inspect"),
+    ({"silent": "compose"}, "Cannot render the stack's Compose configuration"),
+], ids=["no-network", "container", "image", "definition"])
+def test_an_install_that_cannot_settle_postgresqls_image_starts_nothing(tmp_path, state, said):
+    proc, _, _ = _postgres_step(tmp_path, **state)
+    assert proc.returncode == 1 and proc.stdout == "", proc.stdout
+    assert said in proc.stderr and "Nothing was started" in proc.stderr, proc.stderr
 
 
 # #1983 / #1950: a --no-token an earlier bash run recorded in ops/.env is

@@ -49,7 +49,11 @@ pub(in crate::cli) fn passed_on(config: &Value) -> [bool; 3] {
 /// the listed one, and those of the same repository. Where the user marks the
 /// top of a project in another way than with `.git`, it can be any folder below.
 /// `None` when `late` says so before all were looked at.
-fn folders(config: &Value, starts: &Starts, late: &dyn Fn() -> bool) -> Option<Vec<PathBuf>> {
+pub(in crate::cli) fn folders(
+    config: &Value,
+    starts: &Starts,
+    late: &dyn Fn() -> bool,
+) -> Option<Vec<PathBuf>> {
     let marks = &config["project_root_markers"];
     let own_marks = !marks.is_null() && *marks != json!([".git"]);
     let mut folders: Vec<PathBuf> = Vec::new();

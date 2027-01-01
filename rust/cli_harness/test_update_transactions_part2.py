@@ -1110,6 +1110,56 @@ def test_native_unattended_rechecks_board_after_backup_before_tagging(tmp_path):
         assert stages(json.loads(state_path.read_text())) == ["pull", "backup"]
 
 
+@pytest.mark.parametrize("run", ["attended", "already current", "unattended", "unattended after a cut",
+                                 "unattended, already current", "clients only"])
+def test_every_update_moves_an_old_extractors_model(tmp_path, run):
+    """The step itself has its own tests (cli/extractor_model_tests.rs): here
+    it stops at the copy, says why, and the update stands."""
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        state = json.loads(state_path.read_text())
+        _rust_host(state, env)
+        state["no_board_peer"] = True
+        state["old_extractor"] = "running"
+        state["config"]["services"]["pseudolife-extractor"] = {
+            "image": "ghcr.io/ggml-org/llama.cpp:fixture",
+            "volumes": [{"type": "volume", "source": "model", "target": "/extractor-model"}]}
+        # An installer run that had to leave the extractor on the old image
+        # started the daemon with this file, which would keep it there.
+        kept = repo / "ops/docker-compose.keep-extractor.yml"
+        kept.write_text("services: {}\n")
+        state["running"]["Config"]["Labels"]["com.docker.compose.project.config_files"] += f",{kept}"
+        if "current" in run or "cut" in run:
+            state["running_version"] = "0.21.1"
+        state_path.write_text(json.dumps(state))
+        under_way = Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "extractor-move"
+        if "cut" in run:
+            under_way.write_text("copying")
+        args = ["--unattended"] if "unattended" in run else ["--clients-only"] if "clients" in run else ["--daemon-only"]
+        result = run_arm(repo, env, binary, [*args, "--tag", "0.21.1", "--json", "--health-retries", "1"])
+        report = json.loads(result.stdout)
+        calls = json.loads(state_path.read_text())["calls"]
+        copies = [i for i, call in enumerate(calls) if call[-1] == "copy"]
+        if run in ("unattended, already current", "clients only"):
+            # Nothing new to install, and no move under way.
+            assert not copies, report
+            return
+        assert result.returncode == (3 if "cut" in run else 0), (report, result.stderr)
+        assert len(copies) == 1, (report, calls)
+        assert not [call for call in calls if str(kept) in call], calls
+        # It said why it stopped, so no later run has to finish it.
+        assert not under_way.exists()
+        assert not [call for call in calls if call[0] == "compose" and "up" in call and call[-1] == "pseudolife-extractor"]
+        if run in ("attended", "unattended"):
+            deployed = [i for i, call in enumerate(calls) if call[0] == "compose" and "up" in call and call[-1] == SERVICE]
+            assert deployed and deployed[0] < copies[0], calls
+        [said] = [step for step in report["steps"] if "stays in the old image" in step]
+        assert "fixture disk is small" in said and said.startswith("WARNING: "), said
+
+
 def test_release_retains_original_project_directory_for_relative_mounts(tmp_path):
     binary = _native_binary()
     if not binary:
@@ -3046,6 +3096,34 @@ def test_an_update_that_moved_postgres_retires_older_rollback_images_at_its_end(
         assert f"-pre-update-pl-{scope}-" in taken, taken
         removed = [a[-1] for a in calls if a[:1] == ["rmi"] and a[-1].startswith(repository + ":")]
         assert sorted(removed) == ([] if outcome == "daemon-fails" else own), calls
+        if removed:
+            last_up = max(i for i, a in enumerate(calls) if a[:1] == ["compose"] and "up" in a)
+            assert calls.index(["rmi", removed[0]]) > last_up
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["ok", "daemon-fails"])
+def test_an_update_retires_old_daemon_images_only_when_it_has_succeeded(tmp_path, fails):
+    # Issue #2887: an update that fails removes none of its ways back.
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        state = json.loads(state_path.read_text())
+        _rust_host(state, env)
+        scope = hashlib.sha256(json.dumps(
+            [state["config"]["name"], "fixture-state"], separators=(",", ":")).encode()).hexdigest()
+        repository = "ghcr.io/pseudogiant-xr/pseudolife-daemon-rust"
+        own = [f"{repository}:0.1{n}.0-pre-update-pl-{scope}-2000010{n}-000000" for n in (1, 2)]
+        state["list_images"] = True
+        state["images"].update({tag: f"sha256:daemon-{n}" for n, tag in enumerate(own)})
+        if fails:
+            state["failure"] = "up"
+        state_path.write_text(json.dumps(state))
+        result = run_arm(repo, env, binary, [*RELEASE, "--keep-rollbacks", "0"])
+        assert result.returncode == (1 if fails else 0), result.stdout + result.stderr
+        calls = json.loads(state_path.read_text())["calls"]
+        removed = [a[-1] for a in calls if a[:1] == ["rmi"] and a[-1].startswith(repository + ":")]
+        assert sorted(removed) == ([] if fails else own), calls
         if removed:
             last_up = max(i for i, a in enumerate(calls) if a[:1] == ["compose"] and "up" in a)
             assert calls.index(["rmi", removed[0]]) > last_up
