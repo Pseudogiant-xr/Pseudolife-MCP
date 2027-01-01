@@ -130,19 +130,23 @@ pub(super) fn row(slot: &str, kind: &str, value: &str) -> Row {
 struct Held {
     hand: bool,
     notes: BTreeSet<u32>,
+    /// The unread notes that are older than the last direct write.
+    over: BTreeSet<u32>,
 }
 
 impl Held {
-    fn hand() -> Held {
+    fn hand(over: &BTreeSet<u32>) -> Held {
         Held {
             hand: true,
             notes: BTreeSet::new(),
+            over: over.clone(),
         }
     }
     fn note(id: u32) -> Held {
         Held {
             hand: false,
             notes: BTreeSet::from([id]),
+            over: BTreeSet::new(),
         }
     }
 }
@@ -206,6 +210,8 @@ pub(super) struct Model {
     /// The replacement text still visible on each retired note.
     previews: BTreeMap<u32, u32>,
     slots: BTreeMap<Name, Slot>,
+    /// List entries taken out by hand, and the unread notes older than that.
+    taken: BTreeMap<(Name, Name), BTreeSet<u32>>,
     contender: bool,
     other: Option<Name>,
     world: Option<Name>,
@@ -304,9 +310,10 @@ impl Model {
             Some(Slot::Many(_)) => return,
             Some(Slot::One(v, held)) if *v == value => Held {
                 hand: true,
+                over: self.fresh.clone(),
                 ..held.clone()
             },
-            _ => Held::hand(),
+            _ => Held::hand(&self.fresh),
         };
         self.touch(slot, None, false);
         self.slots.insert(slot, Slot::One(value, held));
@@ -323,6 +330,7 @@ impl Model {
         let held = members.entry(value).or_default();
         held.hand |= by.hand;
         held.notes.extend(by.notes);
+        held.over.extend(by.over);
         self.slots.insert(slot, Slot::Many(members));
         self.wrote(slot, value);
     }
@@ -339,9 +347,12 @@ impl Model {
     }
 
     fn erase(&mut self, slot: Name) {
-        // Also when nothing is left at the slot: deleted later is deleted.
-        self.touch(slot, None, false);
+        // The run stays even if it has no changes left to undo.
+        for run in &mut self.runs {
+            run.changes.retain(|change| change.slot != slot);
+        }
         self.slots.remove(slot);
+        self.taken.retain(|(k, _), _| *k != slot);
         if slot == CHOICE {
             self.contender = false;
         }
@@ -407,11 +418,34 @@ impl Model {
         }
     }
 
+    /// The guide: a dream that reads a note older than somebody's correction
+    /// leaves the correction as it is.
+    fn outdated(&self, id: u32, slot: Name, value: Name, gone: bool) -> bool {
+        let taken = || {
+            !gone
+                && self
+                    .taken
+                    .get(&(slot, value))
+                    .is_some_and(|o| o.contains(&id))
+        };
+        match self.slots.get(slot) {
+            Some(Slot::One(v, held)) => *v != value && held.over.contains(&id),
+            Some(Slot::Many(m)) => match m.get(value) {
+                Some(held) => gone && held.over.contains(&id),
+                None => taken(),
+            },
+            None => taken(),
+        }
+    }
+
     fn claim(&mut self, id: u32, claim: Claim) -> Option<Change> {
         let (slot, value) = match claim {
             Claim::Value(v) => (ROLE, v),
             Claim::Entry(k, v) | Claim::Gone(k, v) => (k, v),
         };
+        if self.outdated(id, slot, value, matches!(claim, Claim::Gone(..))) {
+            return None;
+        }
         let before = self.slots.get(slot).cloned();
         let did = match (claim, &before) {
             // A single value for a list is dropped.
@@ -428,6 +462,15 @@ impl Model {
                 Did::Wrote(value)
             }
             (Claim::Entry(..), _) if !self.fits(slot, value) => return None,
+            // An older note that says the value too makes no list of it.
+            (Claim::Entry(..), Some(Slot::One(v, held)))
+                if *v == value && held.over.contains(&id) =>
+            {
+                let mut held = held.clone();
+                held.notes.insert(id);
+                self.slots.insert(slot, Slot::One(v, held));
+                Did::Confirmed
+            }
             (Claim::Entry(..), _) => {
                 let had = self.members(slot).contains(&value) || self.value(slot) == Some(value);
                 self.add(slot, value, Held::note(id));
@@ -610,12 +653,13 @@ impl Model {
             Add(k, v) if !m.fits(k, v) => {}
             Add(k, v) => {
                 m.touch(k, Some(v), false);
-                m.add(k, v, Held::hand());
+                m.add(k, v, Held::hand(&self.fresh));
             }
             Remove(k, v) => {
                 // valid(op) above checked that the member is present.
                 m.remove(k, v);
                 m.touch(k, Some(v), true);
+                m.taken.insert((k, v), m.fresh.clone());
             }
             Challenge => match self.value(CHOICE) {
                 Some("north") => {
@@ -667,6 +711,17 @@ impl Model {
             Save | Restart | Legacy => {}
         }
         vec![m]
+    }
+
+    /// After its note was forgotten beside a dream that had already read it:
+    /// the dream writes nothing and is on record as a finished, empty run.
+    pub fn overtaken(&self) -> Model {
+        let mut m = self.clone();
+        m.runs.push(Run {
+            failed: false,
+            changes: Vec::new(),
+        });
+        m
     }
 
     /// The states after a dream that was answered although a write of it was

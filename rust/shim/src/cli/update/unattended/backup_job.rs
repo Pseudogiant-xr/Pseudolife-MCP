@@ -7,7 +7,12 @@
 use super::*;
 
 const UNIT: &str = "pseudolife-backup";
-const TASK: &str = "Pseudolife Backup";
+/// How PowerShell's arguments hold a script, for the tests of `uninstall`.
+#[cfg(test)]
+pub(crate) fn encoded(script: &str) -> String {
+    wrapper_arguments(script)
+}
+pub(crate) const TASK: &str = "Pseudolife Backup";
 const AGENT: &str = "org.pseudolife.backup";
 /// Said by the timer and by the Windows task, and so by none that somebody
 /// else made under the same name.
@@ -18,13 +23,15 @@ const DUE: &str = "--due";
 /// What the job needs from the shell that sets it up, beside [`LAYOUT`]: a
 /// scheduler starts it with a bare environment, in which Docker can be on no
 /// PATH or behind another socket.
-const DOCKER: &[&str] = &[
+pub(super) const DOCKER: &[&str] = &[
     "DOCKER_HOST",
     "DOCKER_CONTEXT",
     "DOCKER_CONFIG",
     "DOCKER_CERT_PATH",
     "DOCKER_TLS_VERIFY",
 ];
+/// How the Windows task starts its program without a window.
+pub(super) const HEADLESS: &str = "--headless ";
 
 /// The job in the scheduler, as it is now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +89,7 @@ fn runs_the_job(launcher: &str) -> Result<()> {
     }))
 }
 
-fn job(launcher: &str) -> Vec<String> {
+pub(super) fn job(launcher: &str) -> Vec<String> {
     [launcher, "backup", DUE].map(str::to_owned).into()
 }
 
@@ -195,7 +202,7 @@ fn backup_action(argv: &[String], environment: &[(&str, String)]) -> Result<(Str
             wrapper_arguments(&windows_wrapper(environment, argv)?)
         )
     };
-    Ok((host, format!("--headless {inner}")))
+    Ok((host, format!("{HEADLESS}{inner}")))
 }
 
 fn backup_registration(executable: &str, arguments: &str) -> Result<String> {

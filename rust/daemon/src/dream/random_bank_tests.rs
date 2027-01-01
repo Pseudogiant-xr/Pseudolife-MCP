@@ -34,11 +34,13 @@ const OTHER: &str = "Sample alias";
 /// Steps of one random sequence.
 const LENGTH: usize = 24;
 /// The sequences of an ordinary run; `PL_BANK_SEEDS` names others. The first
-/// two fail when an undo puts the old value over a later one, the next two when
-/// a refused save is not made up for by the next. The last exercises direct
-/// removals between two dreams and their undos. After a change to
-/// `generate`, choose seeds that still do and meet no known fault.
-const SEEDS: [u64; 5] = [17, 201, 464, 796, 2_809_004];
+/// fails when a dream reads an older note over a correction, the second when an
+/// undo puts the old value over a later one, the third when it takes a value
+/// said again since, the next two when a refused save is not made up for by the
+/// next. The last exercises direct removals between two dreams and their undos.
+/// After a change to `generate` or to what the model expects, choose seeds that
+/// still do and meet no known fault.
+const SEEDS: [u64; 6] = [17, 201, 8007, 464, 796, 2_809_004];
 /// How long an ordinary run may take before it stops shortening a sequence.
 const SHRINK: Duration = Duration::from_secs(30);
 /// A step that takes longer waits for something that does not come.
@@ -408,9 +410,11 @@ async fn dream(f: &Fixture, id: u32, claims: Claims) -> Result<Value, Value> {
     };
     let mut done = Ok(());
     for c in &list {
-        done = pass
+        let wrote = pass
             .claim(c, src_id, Some(src), &HashSet::new(), &mut vec![])
             .await;
+        // Like the real pass: a value too long to store does not fail the dream.
+        done = pass.kept(wrote, src_id);
         if done.is_err() {
             break;
         }
@@ -454,6 +458,21 @@ async fn latest_run(f: &Fixture) -> Option<i64> {
         .await
         .unwrap()
         .map(|r| r.get(0))
+}
+
+/// The newest dream on record, and whether it finished without a change.
+async fn newest_run(f: &Fixture) -> (i64, bool) {
+    f.ready
+        .storage
+        .client()
+        .query_opt(
+            "SELECT id, status = 'committed' AND NOT EXISTS (SELECT 1 FROM dream_run_slots \
+             WHERE run_id = dream_runs.id) FROM dream_runs ORDER BY id DESC LIMIT 1",
+            &[],
+        )
+        .await
+        .unwrap()
+        .map_or((0, false), |r| (r.get(0), r.get(1)))
 }
 
 type Call<'a> = Pin<Box<dyn Future<Output = Result<Value, Value>> + 'a>>;
@@ -612,6 +631,7 @@ impl Bench {
         }
         let f = self.f();
         let first = prepare(f, at.op).await;
+        let (last_run, _) = newest_run(f).await;
         let mut ordered = false;
         let (one, two) = match at.beside {
             None => {
@@ -674,6 +694,8 @@ impl Bench {
         };
         f.ready.writes.drain().await;
         arm(f, Fault::None).await;
+        let (run, empty) = newest_run(f).await;
+        let empty_run = empty && run > last_run;
         let sure = |out: &Option<Result<Value, Value>>| matches!(out, Some(Ok(_)));
         // The second call waited behind the first, unless one of them does not
         // wait for that lock once.
@@ -702,6 +724,14 @@ impl Bench {
             settled &= ok2;
             let mut may = each(&self.may, next(op, ok2));
             if !in_line {
+                // Only where the bank shows that empty run and the note is gone.
+                if let (Dream(id, _), ForgetNote(gone), true) = (at.op, op, empty_run)
+                    && id == gone
+                {
+                    let mut without = each(&before, next(op, ok2));
+                    without.retain(|m| m.forgotten.contains(&gone));
+                    may.extend(each(&without, |m| vec![m.overtaken()]));
+                }
                 may.extend(each(&each(&before, next(op, ok2)), next(at.op, ok)));
             }
             self.may = distinct(may);
@@ -800,6 +830,22 @@ impl Bench {
                 let v = value(v["value"].as_str().unwrap());
                 if gone_from(slot, v) {
                     wrong.push(row(slot, "history", v));
+                }
+            }
+        }
+        if !m.erased.is_empty() {
+            let db = f.ready.storage.client();
+            let sql = "SELECT attribute, prev_value, new_value FROM dream_run_slots \
+                       WHERE entity=$1 AND kind <> 'event'";
+            for r in db.query(sql, &[&ENTITY]).await.unwrap() {
+                let attr: &str = r.get(0);
+                for v in [r.get::<_, Option<&str>>(1), r.get(2)]
+                    .into_iter()
+                    .flatten()
+                {
+                    if gone_from(attr, value(v)) {
+                        wrong.push(row(attr, "journal", value(v)));
+                    }
                 }
             }
         }
@@ -1296,6 +1342,22 @@ async fn check(runner: &mut Runner, seed: u64, steps: Vec<Step>, found: &mut Vec
     eprintln!("seed={seed} done");
 }
 
+/// Seed 3002: the second dream's only claim is too long for a list. The real
+/// pass counts that and finishes, so the undo takes that empty run and not the
+/// dream before it. [`dream`] has to end its run the same way.
+fn refused_entry() -> Vec<Step> {
+    [
+        Set(ROLE, "violin"),
+        Store(11),
+        Dream(11, Claims::Both("harbor", "harbor")),
+        Store(31),
+        Dream(31, Claims::Entry(LIST, SCROLL)),
+        Undo,
+    ]
+    .map(plain)
+    .into()
+}
+
 #[tokio::test]
 #[ignore = "startup_ci.py supplies a disposable bank and the offline embedder"]
 async fn bank_operations() {
@@ -1324,6 +1386,9 @@ async fn bank_operations() {
             Some((_, d)) => found.push(format!("known #{issue} changed: {d:#?}")),
         }
     }
+    if let Some((_, d)) = Box::pin(runner.play(&refused_entry())).await {
+        found.push(format!("an undo after a refused entry: {d:#?}"));
+    }
     for seed in seeds {
         if Instant::now() > last {
             eprintln!("time is up before seed={seed}");
@@ -1334,6 +1399,27 @@ async fn bank_operations() {
         Box::pin(check(&mut runner, seed, steps, &mut found)).await;
     }
     assert!(found.is_empty(), "{}", found.join("\n\n"));
+}
+
+/// Seed 930233: the second dream had read its note when the note was
+/// forgotten. It wrote nothing, and an undo takes back that empty run.
+#[test]
+fn an_undo_takes_the_empty_run_of_an_overtaken_dream_first() {
+    let mut m = Model::default();
+    for op in [
+        Set(ROLE, "spruce"),
+        Store(3),
+        Dream(3, Claims::Value("violin")),
+        Store(25),
+        ForgetNote(25),
+    ] {
+        m = m.after(op).remove(0);
+    }
+    m = m.overtaken();
+    for want in ["violin", "spruce"] {
+        m = m.after(Undo).remove(0);
+        assert_eq!(m.value(ROLE), Some(want));
+    }
 }
 
 #[test]

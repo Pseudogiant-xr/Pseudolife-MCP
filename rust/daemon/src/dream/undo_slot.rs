@@ -21,7 +21,7 @@ use std::sync::Arc;
 use crate::labels::Resolved;
 use crate::stores::cortex::{CortexRecord, CortexStore, SlotKey, slot_key};
 use crate::stores::cortex_members::MemberWrite;
-use crate::stores::cortex_write::{FactWrite, norm_support, norm_value};
+use crate::stores::cortex_write::{FactWrite, by_hand, norm_support, norm_value, said_by_hand};
 use crate::stores::sources::{self, EntryState, Settled, Source};
 
 /// `_DIRECT_TIERS` (`cortex.py:210`).
@@ -154,22 +154,20 @@ fn confirmed_since(r: &CortexRecord, at: f64) -> bool {
 }
 
 /// When the user, an agent or a promoted note last said the record's value,
-/// as far as it tells: its last confirm may have been theirs. None where only
-/// dreams wrote it.
+/// as far as it tells: the last confirm of a value from a promoted note may
+/// have been theirs. None where only dreams wrote it.
 fn said(r: &CortexRecord) -> Option<f64> {
     let since = since(r);
-    (by_hand(r) || !names(r).is_empty()).then(|| {
-        if confirmed_since(r, since) {
-            r.last_confirmed
-        } else {
-            since
-        }
-    })
-}
-
-/// A tool, REST or Console write is on the record.
-fn by_hand(r: &CortexRecord) -> bool {
-    r.provenance.iter().any(|t| t == sources::HAND)
+    let promoted = || {
+        (!names(r).is_empty()).then(|| {
+            if confirmed_since(r, since) {
+                r.last_confirmed
+            } else {
+                since
+            }
+        })
+    };
+    said_by_hand(r).or_else(promoted)
 }
 
 /// The names of the notes promoted onto the record.
@@ -295,8 +293,10 @@ impl<'a> SlotUndo<'a> {
             return true;
         }
         let promoted = row.action == "quarantine_promoted";
+        // A write that parks its value settles no contender.
+        let took_over = row.action != "contested" && self.took_over_a_hand_write(row);
         let confirmed_later = confirmed_since(r, row.at);
-        (by_hand(r) && (confirmed_later || !(promoted || self.took_over_a_hand_write(row))))
+        (by_hand(r) && (confirmed_later || !(promoted || took_over)))
             || (!names(r).is_empty() && (confirmed_later || !promoted))
     }
 
@@ -487,11 +487,13 @@ impl<'a> SlotUndo<'a> {
 
     fn vector(&self, row: &Slot) -> Arc<[f32]> {
         let want = norm_value(row.prev());
-        self.store
-            .records
-            .iter()
-            .filter(|r| norm_value(&r.value) == want)
-            .find_map(|r| r.embedding.clone())
+        let of = |same: &dyn Fn(&str) -> bool| {
+            let mut found = self.store.records.iter().filter(|r| same(&r.value));
+            found.find_map(|r| r.embedding.clone())
+        };
+        // Two spellings of a value have their own vectors.
+        of(&|v| v == row.prev())
+            .or_else(|| of(&|v| norm_value(v) == want))
             .or_else(|| self.vectors.get(&want).cloned())
             .unwrap_or_else(|| Arc::from(Vec::new()))
     }
@@ -534,12 +536,17 @@ impl<'a> SlotUndo<'a> {
             .records
             .iter()
             .find_map(|r| r.slot_embedding.clone());
+        // An entry somebody respelled keeps their spelling. One that only
+        // stood beside the value in other capitals gives way to the value.
+        let respelled = member.filter(|m| self.respelled(m));
         let w = FactWrite {
             entity: &row.entity,
             attribute: &row.attribute,
-            value: row.prev(),
+            value: respelled.map_or(row.prev(), |m| m.value.as_str()),
             raw: Default::default(),
-            embedding: self.vector(row),
+            embedding: respelled
+                .and_then(|m| m.embedding.clone())
+                .unwrap_or_else(|| self.vector(row)),
             slot_embedding,
             confidence: row.prev_confidence_or(),
             support: norm_support(Some(&support)),
@@ -555,12 +562,21 @@ impl<'a> SlotUndo<'a> {
             stance,
             force_contend: false,
             dream: false,
+            said_at: None,
+            deliberate: false,
         };
         let cur = self.store.write_back(&w);
         self.stand(cur, standing);
         let keep = self.direct_backing(row, cur, &support);
         self.restore_tiers(cur, tiers.as_ref(), &keep);
         REVERTED.into()
+    }
+
+    /// Somebody gave the list entry `m` its spelling. The row of the old one
+    /// says so also after an undo has written the entry again.
+    fn respelled(&self, m: &CortexRecord) -> bool {
+        let given = |r: &CortexRecord| r.respelled_to() == Some(m.value.as_str());
+        m.respelled_from().is_some() || self.store.records.iter().any(given)
     }
 
     /// What the value the row displaced keeps, joined by `member` and by a
@@ -600,7 +616,8 @@ impl<'a> SlotUndo<'a> {
     /// The previous value is back already, by somebody's later write at
     /// `cur`: that record stays as they wrote it, and only the tiers and
     /// sources the value had before the dream join it. The undo confirms it,
-    /// as it does what it puts back itself ([`Standing`]).
+    /// as it does what it puts back itself ([`Standing`]): stamped anew, and
+    /// when somebody last said it stays in `valid_time`.
     fn join_prev(&mut self, row: &Slot, cur: usize) -> String {
         let tiers = self.prev_tiers(row);
         let source = match self.carried(row, &[]) {
@@ -608,9 +625,16 @@ impl<'a> SlotUndo<'a> {
             Settled::Forgotten(_) => return SOURCE_FORGOTTEN.into(),
         };
         let keep = self.direct_backing(row, cur, "");
+        let before = self.displaced(row).and_then(said_by_hand);
         let r = &mut self.store.records[cur];
-        r.last_confirmed = self.stamp.now;
+        let words = [said(r), before].into_iter().flatten();
+        let word = words.reduce(f64::max).unwrap_or(since(r));
         sources::merge(&mut r.provenance, &source);
+        if by_hand(r) {
+            r.valid_time = Some(word);
+            r.asserted_at = self.stamp.now;
+        }
+        r.last_confirmed = self.stamp.now;
         self.restore_tiers(cur, tiers.as_ref(), &keep);
         self.store.dirty_slots.insert(row.key());
         REVERTED.into()
@@ -788,6 +812,17 @@ impl<'a> SlotUndo<'a> {
     /// (a hand confirm) keeps it (#2377).
     fn remove_added(&mut self, row: &Slot) -> String {
         let (e, a, now) = (&row.entity, &row.attribute, self.stamp.now);
+        let converted = row.prev_kind.as_deref() == Some("scalar") && !row.prev().is_empty();
+        // The list took the single value in. One set or confirmed since stays,
+        // also when it has the same text (#2784). An older one only came back
+        // under its old name and makes way for the value the dream took.
+        let later = |i| {
+            let r = self.rec(i);
+            since(r) > row.at || confirmed_since(r, row.at)
+        };
+        if converted && self.scalar(row).is_some_and(later) {
+            return CHANGED_LATER.into();
+        }
         let mut outcome = REVERTED;
         match self.member(row, row.written()) {
             Some(i) if self.somebody_elses(i, row) => return WRITTEN_ELSEWHERE.into(),
@@ -798,7 +833,7 @@ impl<'a> SlotUndo<'a> {
             None if self.scalar(row).is_some() => return CHANGED_LATER.into(),
             None => outcome = ALREADY_GONE,
         }
-        if row.prev_kind.as_deref() != Some("scalar") || row.prev().is_empty() {
+        if !converted {
             return outcome.into();
         }
         let members = self.store.members(e, a);
@@ -846,6 +881,8 @@ impl<'a> SlotUndo<'a> {
             provenance: Vec::new(),
             source,
             dream: false,
+            said_at: None,
+            deliberate: false,
             confirm_only: false,
         });
         // An assistant-origin member added back to a set that has since

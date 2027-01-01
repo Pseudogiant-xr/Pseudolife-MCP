@@ -39,7 +39,7 @@ use crate::mcp::dispatch::ToolError;
 use crate::service::{Ready, Service};
 use crate::storage::py_strip;
 use crate::stores::cortex::{CortexRecord, CortexStore, dot_f32, norm_key, unit_f32};
-use crate::stores::cortex_write::{direct_backed, is_compression_echo, norm_value};
+use crate::stores::cortex_write::{OLDER_NOTE, direct_backed, is_compression_echo, norm_value};
 
 /// `max_batch_failures` (`service_dream.py:1561`).
 const MAX_BATCH_FAILURES: u32 = 3;
@@ -48,12 +48,14 @@ const VOCAB_LIMIT: usize = 120;
 /// Actions that stored nothing: no journal row, not a carrier.
 /// `source_forgotten`: the claim's note left the bank while the pass ran
 /// (a forget, or the capacity limit), so the writer wrote nothing (#2377).
-const NOTHING_STORED: [&str; 5] = [
+/// [`OLDER_NOTE`]: somebody corrected what the note says after it was saved.
+const NOTHING_STORED: [&str; 6] = [
     "member_invalid",
     "member_capped",
     "member_not_found",
     "member_remove_refused",
     "source_forgotten",
+    OLDER_NOTE,
 ];
 
 pub(super) fn internal(e: impl std::fmt::Display) -> ToolError {
@@ -86,6 +88,9 @@ pub struct RunState {
     /// `_dream_run_guard`: one pass at a time, non-blocking, with the
     /// running pass's progress and how the last one ended.
     pub flight: super::flight::Flights,
+    /// Keep a fact deletion out until the claim, journal and trace are written.
+    /// Take this before the service write lock, never under it.
+    pub(crate) claim_journal: tokio::sync::Mutex<()>,
     /// `_dream_batch_failures`, keyed by the batch's entry ids.
     batch_failures: Mutex<HashMap<Vec<i64>, u32>>,
     /// Shared by all batches and both automatic triggers. Updated while
@@ -1266,15 +1271,26 @@ async fn add_chronicle_event(
     .map_err(internal)
 }
 
-/// `has_trace` (`storage/postgres.py:3150-3160`).
-async fn has_trace(ready: &Ready, en: &str, an: &str, entry: i64) -> Result<bool, ToolError> {
+/// One note may supply several list members. Only a hard delete
+/// suppresses the rest of that note's claims on the list.
+async fn has_trace(
+    ready: &Ready,
+    en: &str,
+    an: &str,
+    entry: i64,
+    scalar: bool,
+) -> Result<bool, ToolError> {
     encodable(&[en, an])?;
-    let _ws = ready.write.lock().await;
+    // The caller holds claim_journal against a fact forget. Lists must
+    // still embed before waiting for the writer, which checks the source
+    // and the current membership again.
     crate::txn::with_client(ready.storage.client(), |c| async move {
         c.query_opt(
             "SELECT 1 FROM memory_traces WHERE entity_norm=$1 AND attribute_norm=$2 \
-             AND entry_id=$3",
-            &[&en, &an, &entry],
+             AND entry_id=$3 AND $4 UNION ALL \
+             SELECT 1 FROM memory_trace_invalidations WHERE entity_norm=$1 AND attribute_norm=$2 \
+             AND source_entry_id=$3 AND cause='slot_forgotten' LIMIT 1",
+            &[&en, &an, &entry, &scalar],
         )
         .await
         .map(|r| r.is_some())
@@ -1390,6 +1406,8 @@ pub(super) struct PEntry {
     pub episode_id: Option<String>,
     pub authority: Option<String>,
     pub distortion: Option<String>,
+    /// When the note was saved.
+    pub saved_at: Option<f64>,
 }
 
 fn opt_str(v: &Value, k: &str) -> Option<String> {
@@ -1408,6 +1426,7 @@ fn parse_entries(pulled: &Value) -> Vec<PEntry> {
             episode_id: opt_str(e, "episode_id"),
             authority: opt_str(e, "authority"),
             distortion: opt_str(e, "distortion_tolerance"),
+            saved_at: e.get("timestamp").and_then(Value::as_f64),
         })
         .collect()
 }
@@ -1755,6 +1774,15 @@ impl Pass<'_> {
         }
     }
 
+    /// When what a claim says was said: its note's time, or for a claim tied
+    /// to no note the time of the newest one this pass reads.
+    fn said_at(&self, src: Option<usize>) -> Option<f64> {
+        match src {
+            Some(i) => self.entries[i].saved_at,
+            None => (self.entries.iter().filter_map(|e| e.saved_at)).reduce(f64::max),
+        }
+    }
+
     /// `_mark_carried`.
     fn mark_carried(&mut self, claim: &Claim, src: Option<usize>) {
         let Some(i) = src else { return };
@@ -1787,7 +1815,7 @@ impl Pass<'_> {
         value: &str,
         tier_entry: Option<usize>,
         claim_tier: &str,
-    ) -> (Option<&'static str>, String, bool) {
+    ) -> (Option<&'static str>, String, bool, Option<f64>) {
         let trust = self.trust(tier_entry);
         let low = gates::quarantine_low_trust(trust.as_ref(), &self.cfg.trusted_sources);
         let witness = gates::quarantine_witness(trust.as_ref());
@@ -1804,12 +1832,12 @@ impl Pass<'_> {
         let marked =
             found.is_some_and(|r| r.provenance.iter().any(|p| p == "quarantine:low_trust"));
         let witnesses: Vec<String> = found.map(|r| r.provenance.clone()).unwrap_or_default();
-        let matched = found.is_some();
+        let parked_at = found.map(|r| r.asserted_at);
         drop(snap);
         if let Some(cv) = &cur_value
             && (norm_value(cv) == want || is_compression_echo(value, cv))
         {
-            return (None, witness, false);
+            return (None, witness, false, parked_at);
         }
         if marked {
             let independent = !low || !witnesses.contains(&witness);
@@ -1821,15 +1849,15 @@ impl Pass<'_> {
             } else {
                 "hold"
             };
-            return (Some(route), witness, low);
+            return (Some(route), witness, low, parked_at);
         }
-        if matched {
-            return (low.then_some("hold_ordinary"), witness, low);
+        if parked_at.is_some() {
+            return (low.then_some("hold_ordinary"), witness, low, parked_at);
         }
         if low {
-            return (Some("park"), witness, low);
+            return (Some("park"), witness, low, parked_at);
         }
-        (None, witness, low)
+        (None, witness, low, parked_at)
     }
 
     /// The claim-derived arguments every scalar write shares
@@ -1855,6 +1883,7 @@ impl Pass<'_> {
         };
         a.distortion_tolerance = self.source_class(&claim.value, src);
         a.dream = true;
+        a.said_at = self.said_at(src);
         a
     }
 
@@ -2067,10 +2096,10 @@ impl Pass<'_> {
             }
         }
         let attr_norm = norm_key(&attr);
-        if op.is_none()
-            && self.svc.config.memory.traces_enabled
+        let _journal = self.ready.dream_run.claim_journal.lock().await;
+        if self.svc.config.memory.traces_enabled
             && let Some(sid) = src_id
-            && has_trace(self.ready, &ent_norm, &attr_norm, sid).await?
+            && has_trace(self.ready, &ent_norm, &attr_norm, sid, op.is_none()).await?
         {
             self.mark_carried(claim, src);
             return Ok(());
@@ -2120,6 +2149,7 @@ impl Pass<'_> {
                 a.confidence = claim.confidence;
                 a.origin = Some(origin.clone());
                 a.dream = true;
+                a.said_at = self.said_at(src);
                 a.confirm_only = confirm_only;
                 a.journal = journal.clone();
                 a.source = source.clone();
@@ -2136,15 +2166,16 @@ impl Pass<'_> {
                 let mut a = crate::set_members::SetRemoveArgs::new(&ent, &attr, &claim.value);
                 a.origin = Some(origin.clone());
                 a.dream = true;
+                a.said_at = self.said_at(src);
                 a.journal = journal.clone();
                 a.source = source.clone();
                 crate::set_members::set_remove(self.svc, self.ready, a).await?
             }
             None => {
-                let (route, witness, low) = if cfg.quarantine_low_trust {
+                let (route, witness, low, parked_at) = if cfg.quarantine_low_trust {
                     self.quarantine_route(&ent, &attr, &claim.value, tier_entry, &origin)
                 } else {
-                    (None, String::new(), false)
+                    (None, String::new(), false, None)
                 };
                 let args = || {
                     let mut a = self.claim_args(&ent, &attr, claim, src, &origin);
@@ -2161,10 +2192,20 @@ impl Pass<'_> {
                 };
                 let written = match route {
                     Some("promote") => {
+                        #[cfg(test)]
+                        {
+                            let gate = self.svc.promote_gate.lock().unwrap().take();
+                            if let Some((reached, release)) = gate {
+                                let _ = reached.send(());
+                                let _ = release.await;
+                            }
+                        }
                         let mut r = crate::fact_resolve::ResolveArgs::new(&ent, &attr, true);
                         r.support = origin.clone();
                         r.dream = true;
                         r.expect_value = Some(claim.value.clone());
+                        r.expect_parked_at = parked_at;
+                        r.said_at = self.said_at(src);
                         r.journal = journal.clone();
                         r.source = source.clone();
                         let rr =
@@ -2172,7 +2213,7 @@ impl Pass<'_> {
                         if rr.get("resolved").and_then(Value::as_bool) == Some(true) {
                             self.c.qt_promoted += 1;
                             Ok(json!({"action": "quarantine_promoted",
-                                      "last_confirmed": rr["record"]["last_confirmed"]}))
+                                      "asserted_at": rr["record"]["tx_time"]}))
                         } else {
                             let mut a = args();
                             a.provenance = marked(low, &witness);
@@ -2266,12 +2307,12 @@ impl Pass<'_> {
         let skip = if crate::mutants::active("mcp-dream-run-trace-contested") {
             matches!(
                 action.as_str(),
-                "member_invalid" | "member_capped" | "source_forgotten"
+                "member_invalid" | "member_capped" | "source_forgotten" | OLDER_NOTE
             )
         } else {
             matches!(
                 action.as_str(),
-                "member_invalid" | "member_capped" | "contested" | "source_forgotten"
+                "member_invalid" | "member_capped" | "contested" | "source_forgotten" | OLDER_NOTE
             )
         };
         // An exempt confirm's note did not state the member, so it is no

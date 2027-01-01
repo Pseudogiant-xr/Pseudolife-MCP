@@ -12,6 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTRACTOR = ROOT / "ops" / "Dockerfile.extractor"
+GUIDE = ROOT / "docs/guide/dreaming.md"
 DAEMON_RUST = ROOT / "ops" / "Dockerfile.daemon-rust"
 
 # Each quantified class excludes the character that ends it (`:`, then `@`), so a
@@ -48,11 +49,14 @@ def assert_extractor_pinned(text):
     assert check.startswith('{ echo "${MODEL_SHA256} /models/extractor.gguf" | sha256sum -c - || {'), "sha256sum check"
     # A MODEL_URL override without its hash is refused with the fix named.
     assert "MODEL_SHA256=<its sha256>" in check and check.endswith("exit 1; }; }"), "mismatch message"
-    # The documented smaller model is pinned the same way, with its own hash.
-    alt_url = re.search(r"--build-arg MODEL_URL=(\S+)", text)
-    alt_sha = re.search(r"--build-arg MODEL_SHA256=(\S+)", text)
-    assert alt_url and HF_REVISION_URL.match(alt_url.group(1)), "alternative MODEL_URL"
-    assert alt_sha and SHA256.match(alt_sha.group(1)), "alternative MODEL_SHA256"
+
+
+def assert_lighter_model_pinned(text):
+    """The guide's smaller model is pinned the same way, with its own hash."""
+    url = re.search(r"^PSEUDOLIFE_EXTRACTOR_MODEL_URL=(\S+)$", text, re.MULTILINE)
+    sha = re.search(r"^PSEUDOLIFE_EXTRACTOR_MODEL_SHA256=(\S+)$", text, re.MULTILINE)
+    assert url and HF_REVISION_URL.match(url.group(1)), "alternative MODEL_URL"
+    assert sha and SHA256.match(sha.group(1)), "alternative MODEL_SHA256"
 
 
 def assert_daemon_rust_ort_pinned(text):
@@ -338,6 +342,28 @@ def test_extractor_image_inputs_are_pinned():
     assert_extractor_pinned(EXTRACTOR.read_text(encoding="utf-8"))
 
 
+def test_the_lighter_model_of_the_guide_is_pinned():
+    text = GUIDE.read_text(encoding="utf-8")
+    assert_lighter_model_pinned(text)
+    for mutated in (re.sub(r"/resolve/[0-9a-f]{40}/gemma", "/resolve/main/gemma", text),
+                    re.sub(r"(MODEL_SHA256=[0-9a-f]{8})[0-9a-f]{56}", r"\1", text)):
+        assert mutated != text
+        with pytest.raises(AssertionError):
+            assert_lighter_model_pinned(mutated)
+
+
+def test_the_extractor_service_runs_the_pinned_image_and_model():
+    import yaml
+
+    text = EXTRACTOR.read_text(encoding="utf-8")
+    service = yaml.safe_load((ROOT / "ops/docker-compose.yml").read_text(encoding="utf-8"))["services"]["pseudolife-extractor"]
+    assert "build" not in service
+    assert f"FROM {service['image']}\n" in text
+    for name in ("MODEL_URL", "MODEL_SHA256"):
+        variable = f"PSEUDOLIFE_EXTRACTOR_{name}"
+        assert service["environment"][variable] == f"${{{variable}:-{_arg(text, name)}}}", name
+
+
 def test_daemon_rust_onnx_runtime_is_hash_checked_without_python():
     assert_daemon_rust_ort_pinned(DAEMON_RUST.read_text(encoding="utf-8"))
 
@@ -357,7 +383,6 @@ EXTRACTOR_MUTATIONS = {
     "no-check": (r" \\\n    && \{ echo \"\$\{MODEL_SHA256\}[^\n]*\n[^\n]*", ""),
     "silent-mismatch": (r" \\\n         \|\| \{ echo [^\n]*", "; }"),
     "short-hash": (r"ARG MODEL_SHA256=[0-9a-f]{64}", "ARG MODEL_SHA256=3d5930dd"),
-    "branch-alternative": (r"/resolve/[0-9a-f]{40}/gemma", "/resolve/main/gemma"),
 }
 
 

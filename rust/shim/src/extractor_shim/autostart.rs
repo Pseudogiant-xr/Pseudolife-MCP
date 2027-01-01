@@ -259,6 +259,15 @@ fn registration_images(
 }
 
 pub(super) fn install(args: &[OsString], remove: bool) -> Result<(), Failure> {
+    install_or_remove(args, remove, false)
+}
+
+/// Removes the registration `name` and no other.
+pub(super) fn remove_alone(kind: &str, name: &str) -> Result<(), Failure> {
+    install_or_remove(&[kind.into(), "--name".into(), name.into()], true, true)
+}
+
+fn install_or_remove(args: &[OsString], remove: bool, alone: bool) -> Result<(), Failure> {
     // Anywhere, and before anything is read: removal does not check its other
     // words, so a help flag it passed over would cost a registered service.
     if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
@@ -484,7 +493,7 @@ pub(super) fn install(args: &[OsString], remove: bool) -> Result<(), Failure> {
     }
     let status = if cfg!(windows) {
         let script_bytes = include_bytes!("autostart.ps1");
-        let data_bytes = registration_data(json!({"Native":native,"OwnerExe":owner_exe,"Kind":kind,"EnvFile":env_file,"Name":name,"ReplaceSibling":replace,"Remove":remove,"Port":port,"Host":host,"Timeout":wait,"LogonType":logon,"LockExitCode":TASK_LOCKED_EXIT,"ConfigArgs":config_args,"ServeArgs":serve_args,"Rerun":rerun}))?;
+        let data_bytes = registration_data(json!({"Native":native,"OwnerExe":owner_exe,"Kind":kind,"EnvFile":env_file,"Name":name,"ReplaceSibling":replace,"Remove":remove,"Alone":alone,"Port":port,"Host":host,"Timeout":wait,"LogonType":logon,"LockExitCode":TASK_LOCKED_EXIT,"ConfigArgs":config_args,"ServeArgs":serve_args,"Rerun":rerun}))?;
         let script = scratch.write("register.ps1", script_bytes)?;
         let data = scratch.write("registration.json", &data_bytes)?;
         windows_registration_command(&script, &data, script_bytes, &data_bytes)?.status()

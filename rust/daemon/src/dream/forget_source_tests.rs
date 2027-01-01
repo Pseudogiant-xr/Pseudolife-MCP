@@ -1376,7 +1376,7 @@ async fn compact_long_after(svc: &Arc<Service>, ready: &Arc<Ready>) -> usize {
     let later = crate::episodes::now() + 31.0 * 86400.0;
     let purged = ready
         .cortex
-        .write(|s| s.compact(0, 30.0, later, &replayable));
+        .write(|s| s.compact(0, 30.0, later, &replayable, None));
     crate::fact_set::save_cortex(svc, ready).await.unwrap();
     purged
 }
@@ -2419,3 +2419,6 @@ async fn a_promotion_from_a_forgotten_note_resolves_nothing() {
 
 #[path = "forget_copy_tests.rs"]
 mod copies;
+
+#[path = "forget_fact_tests.rs"]
+mod fact_copies;

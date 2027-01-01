@@ -28,9 +28,9 @@ fn help_aliases_ignore_trailing_arguments_before_daemon_attachment() {
         // installed-release target, the native installer steps and the telemetry mode; no retired tunnel or tiers), with
         // Windows CRLF.
         let expected = if cfg!(windows) {
-            "7244546f9ae10fbe190612e1b95a061bbf25e00225510211a99e5d50f848ecce"
+            "d7ba449b8b8f8a802020e2fa20c42c3491f8f9cdb1ee550dfb232d4df0384fb4"
         } else {
-            "75e0ddfb306b456d1533d8f2a302cc5be3dec111d9f460571e433723beb33442"
+            "9dfadeb293dc467df4c8faea4f7ea51f71c4c8fe9f70f37638e967550c49efb2"
         };
         assert_eq!(format!("{:x}", Sha256::digest(&output.stdout)), expected);
         assert!(output.stderr.is_empty());

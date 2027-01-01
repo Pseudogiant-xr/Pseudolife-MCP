@@ -261,15 +261,14 @@ What each part keeps on disk once it is installed:
 | The daemon's image | about 0.3 GB (measured 2026-11-10) |
 | The daemon's pinned models, downloaded once into their own volume | about 2.5 GB |
 | The PostgreSQL image, built at install | about 0.6 GB (measured 2026-08-20) |
-| The extractor sidecar's image, built once, with its model inside | ~11.8 GB (measured 2026-08-20) |
+| The extractor sidecar's image | 1.2 GB (measured 2027-01-01) |
+| The extractor sidecar's model, downloaded once into its own volume | 5.3 GB |
 | The `pseudolife-mcp` client | about 18 MB as a download (release 0.33.0, Linux) |
 
-`claude-only`, `openai-only` and `endpoint` run no sidecar, so its image is
-never built or pulled: such an install is ~11.8 GB lighter. Your memory
-itself is in the two data volumes and grows with what the agents store.
+`claude-only`, `openai-only` and `endpoint` run no sidecar: such an
+install is ~6.5 GB lighter. Your memory itself is in the two data volumes and grows with what the agents store.
 
-Building the sidecar needs far more free disk than its finished image,
-and the installer needs free disk before it starts: the measured figures
+The installer needs free disk before it starts: the measured figures
 for a whole install are in the README, under
 [What it costs](../../README.md#what-it-costs). What the installer asks
 for, part by part, is in the disk table under
@@ -332,36 +331,23 @@ fit is refused, with both numbers and the modes that need less.
 | What is still to be installed | Free disk asked for | Peak use |
 |---|---|---|
 | The daemon and PostgreSQL (every mode) | 6 GB | 5.1 GB |
-| The local extractor (`sidecar` and the `-fallback` modes), in addition | 18 GB | 17 GB |
-| The same on Docker's older image store | 7 GB | 6.2 GB |
-| A switch to the local extractor on an installed host | 27 GB (older store: 9 GB) | 17 GB (6.2 GB) |
+| The local extractor (`sidecar` and the `-fallback` modes), in addition | 7 GB | 6.5 GB |
 
-- Measured on 28 December 2026 on Ubuntu 24.04 with Docker 29.1.3. The 17 GB
-  are calculated from a build with a smaller model (2.6 GB instead of 5.3 GB);
-  the same calculation for the older store gave what a build with the real
-  model used there.
-- Docker 29 keeps new images in containerd's store, which holds the model
-  three times: packed, unpacked and in the build cache. A host upgraded from
-  Docker 28 keeps the older store, which holds it once.
-- A switch asks for 9 GB more on the newer store: the installer then also
-  replaces PostgreSQL's container, and backs the bank up first.
-- Of the 17 GB, 5.3 GB are build cache. The installer leaves it, because
-  without it the next build downloads the model again.
+- The daemon's figures were measured on 28 December 2026 on Ubuntu 24.04 with
+  Docker 29.1.3, the local extractor's on 1 January 2027 with Docker 29.
 - Whatever the mode, have 9 GB free: later steps refuse below 8 GiB on the disk
   of your home folder, and a backup before an update needs the same.
 - What the host already has is not asked for again, so a rerun on an installed
   host is not refused for space it does not use.
-- An extractor image from an older release stays as it is, and the installer
-  says so. That holds with a `build:` of your own in
-  `docker-compose.override.yml` too. To have it built again, from this
-  release's recipe or your own, check the free space first: once the image is
-  gone, the installer asks for 27 GB (older store: 9 GB). Then remove it
-  (`docker rm -f pseudolife-mcp-extractor`, then `docker image rm
-  pseudolife-extractor:gemma4-e4b`) and run the installer again.
+- With an extractor image from an older release, which has the model inside, the
+  installer copies the model into its volume and then removes that image. It
+  needs 7.3 GB free for the second copy; with less, the extractor stays on the
+  old image and the installer says so
+  ([the sidecar's model](dreaming.md#the-sidecars-model)).
 - The installer says what it can need, and goes on, where it cannot tell
   exactly: after an install that broke off, with a
   `docker-compose.override.yml` of your own that changes the extractor (it may
-  build a smaller model), with Docker Desktop (its data is on a virtual disk of
+  use a smaller model), with Docker Desktop (its data is on a virtual disk of
   its own), a remote Docker, Docker's images and volumes on two disks, or a
   containerd that was started with options of its own.
 
@@ -933,15 +919,14 @@ Choose one path, then redeploy with the same env file:
   `PSEUDOLIFE_DREAM_MODEL` to the shim's model. The CLI must be signed in
   on that host. [Shim setup](dreaming.md) has the platform details, and
   [Linux and Docker Engine notes](#linux-and-docker-engine-notes) the host firewall.
-- **CPU sidecar (explicit local build):** the extractor image is not
-  published on GHCR. In a checkout, opt into
+- **CPU sidecar:** in a checkout, opt into
   [`ops/docker-compose.stack-extractor.yml`](../../ops/docker-compose.stack-extractor.yml)
   as a second file; set `PSEUDOLIFE_DREAM_BASE_URL` to
   `http://pseudolife-extractor:8081/v1` and `PSEUDOLIFE_DREAM_MODEL=extractor`.
   Run `docker compose --env-file "$HOME/pseudolife-stack/.env" -f
-  ops/docker-compose.stack.yml -f ops/docker-compose.stack-extractor.yml up -d
-  --build`. This path needs the checkout/build context and a manager that
-  supports local builds; keep the default two-image file for GHCR-only hosts.
+  ops/docker-compose.stack.yml -f ops/docker-compose.stack-extractor.yml up
+  -d`. Nothing is built: its first start downloads the model (5.3 GB) into a
+  Docker volume.
 
 Run directly, `pseudolife-mcp extractor-shim install-autostart claude|codex`
 registers the stable `pseudolife-mcp` launcher (a checkout build registers
@@ -1082,10 +1067,66 @@ Keep one daemon for one bank.
 
 ## Remove Pseudolife
 
-There is no command that removes an install, so removal is by hand. Do the
-steps in this order. An agent that still has a hook or a registration for a
-program that is gone reports an error in every session, and Codex can fail
-to start.
+On a machine that only connects to a bank elsewhere (a client-only
+install), one command removes everything:
+
+```bash
+pseudolife-mcp uninstall
+```
+
+It shows what it found, what goes and what stays, and asks once.
+`--dry-run` only shows it, and `--yes` does not ask. The bank and its
+machine are not touched. An entry that you changed yourself stays and is
+named with its file, and so do the copies that earlier runs kept of your
+settings. A service or a scheduled task that starts exactly what
+Pseudolife's setup wrote goes, also when you gave it another start time,
+because it could only fail without the program. One that starts anything
+else stays and is named, and so does a service that you built something on,
+such as a drop-in file, a link or another timer. If
+`PSEUDOLIFE_MCP_DATA_DIR` names a folder other than `~/.pseudolife-mcp`, the
+command leaves everything in it alone and names the folder; only the program
+itself and the client's `extractor-settings` folder go, if they are in it.
+Where you put a link
+in the place of a folder of Pseudolife's, the link and what it leads to stay
+and are named. A program at a place of your own choice
+(`PSEUDOLIFE_SHIM_RUNTIMES` and `PSEUDOLIFE_SHIM_LAUNCHER`, or behind a link)
+stays there, and the command names that place. A plugin marketplace that you
+set to a branch or a repository of your own stays, too, with every file that
+came from it. If the command stops in the middle, run it again. Do not set
+Pseudolife up again while it runs: that is not protected against. If the
+command itself is gone by then, only files without a use are left:
+
+- **Linux and macOS:** delete the folders `bin` and `runtimes` in
+  `~/.local/share/pseudolife-mcp`, and the link `~/.local/bin/pseudolife-mcp`
+  if it points there (`ls -l` shows it).
+- **Windows:** delete the same two folders in `%LOCALAPPDATA%\pseudolife-mcp`,
+  and remove `%LOCALAPPDATA%\pseudolife-mcp\bin` from your user `PATH`.
+
+Leave anything else in that folder: on a machine that once ran the retired
+lite tier it is that bank.
+
+It handles one Claude Code profile and one Codex home: the default ones, or
+those that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name when you run it. It
+names other profiles that it finds beside them in your home folder
+(`~/.claude-work`, for example). Disconnect those with step 3.
+
+On the machine that runs the bank, that command does not remove the bank's
+containers yet. `pseudolife-mcp uninstall --clients-only` does step 3 there,
+the extractors' autostarts, the daily backup and the scheduled update of
+step 2, the programs and the command of step 7, and the logins of step 8.
+The daily backup that Pseudolife set up ends with it; a task or a cron line
+that runs a backup script from `ops` goes on. Two things need the client, so
+do them before you run it: the backup of step 1, and `pseudolife-mcp expose
+off` of step 2. By hand remain after it:
+
+- in step 2, the Console's tailnet address, and the jobs that you registered
+  with the scripts in `ops`;
+- steps 4 to 6;
+- in step 7, the folder `compose`, and the rest of step 8.
+
+Do the steps in this order. An agent that still has a hook or a
+registration for a program that is gone reports an error in every session,
+and Codex can fail to start.
 
 Nothing here deletes your memory until step 9, and step 9 is optional.
 
@@ -1112,13 +1153,13 @@ Everything else is disk space or a setting.
 
 On Windows, `~` is `%USERPROFILE%`. Where Codex uses another folder
 (`CODEX_HOME`), read `~/.codex` as that folder. Where Claude Code uses
-another folder (`CLAUDE_CONFIG_DIR`), read `~/.claude` as that folder; if
-you connected several Claude Code profiles, do the Claude Code part of
-step 3 once for each, with `CLAUDE_CONFIG_DIR` set to it.
+another folder (`CLAUDE_CONFIG_DIR`), read `~/.claude` as that folder.
 
-On a machine that only connects to a bank elsewhere (a client-only
-install), do steps 2, 3, 7 and 8: it has no containers, images or volumes
-of Pseudolife.
+If you connected several Claude Code profiles or Codex homes, do that part
+of step 3 once for each. Run its commands with `CLAUDE_CONFIG_DIR` or
+`CODEX_HOME` set to the folder, in a window that you close afterwards:
+`uninstall` goes by the same variables. For the default profile
+(`~/.claude`, `~/.codex`) the variable must not be set.
 
 ### 1. Take a last backup and write down the volume names
 
@@ -1467,29 +1508,22 @@ which one you want. The two most common answers:
 |---|---|---|
 | What dreams | A local model, in Docker | A Claude model, through your signed-in `claude` CLI (a Max plan, or an API key) |
 | What leaves the computer | Nothing | Your stored notes go to Anthropic, which turns them into facts |
-| Free disk to have | 24 GB, of which it uses about 21 GB | 9 GB, of which it uses about 5 GB |
+| Free disk to have | 13 GB, of which it uses about 11 GB | 9 GB, of which it uses about 5 GB |
 | Memory to give Docker | 10 GiB | 4 GiB; the daemon uses about 2 GB at rest |
-| Time to install | More than 7 minutes | About 3 minutes |
+| Time to install | About 4 minutes | About 3 minutes |
 
-The times and the 5 GB of `claude-only` come from one test install of each
-mode, release 0.33.0 on Ubuntu 24.04 on 28 December 2026, and the time
-depends on your connection. Neither install was complete. The `claude-only`
-one set up the database, the daemon and the agents, but could not start the
-helper that reaches the
-`claude` CLI on the test machine, and the installer said so (exit 5); its
-numbers cover everything else. The `sidecar` one ran out of space on a
-disk with 24 GB free after about seven minutes, in its last step
-([#2732](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2732)),
-so its time is the least it needs. Since then the build needs 5.3 GB less.
-The 21 GB are calculated from an install with a smaller model, because no
-test machine had room for the real one.
+The `sidecar` figures come from a complete install of this version on a clean
+Ubuntu 24.04 on 1 January 2027. Its time depends on your connection, as it
+downloads more than 8 GB. The `claude-only` ones come from a test install of
+release 0.33.0 on 28 December 2026, which set up the database, the daemon and
+the agents but could not start the helper that reaches the `claude` CLI on the
+test machine, and the installer said so (exit 5); its numbers cover everything
+else.
 
 Before it pulls or builds an image, the installer compares what the mode
 needs with the free space where Docker keeps its data. If a first install
 does not fit, it stops with both numbers. Where it cannot measure that
-space, as with Docker Desktop, it says what it needs and goes on. The
-`sidecar` figures are for Docker 29; a host that was upgraded from an older
-Docker stores images in another way and needs less
+space, as with Docker Desktop, it says what it needs and goes on
 ([what the installer asks for, part by part](docs/guide/install-and-move.md#daemon-engine)).
 
 The memory sizes are the ones that were tested and held, in November 2026;
@@ -1630,8 +1664,10 @@ If a step fails: [Troubleshooting](docs/guide/troubleshooting.md).
 
 ## Uninstall
 
-Removal is by hand, and nothing in it deletes your memory unless you say so.
-What an install leaves on a machine:
+On a computer that uses a bank elsewhere, `pseudolife-mcp uninstall` removes
+everything: it shows what goes and what stays, and asks once. On the
+computer that runs the bank, removal is by hand, and nothing in it deletes
+your memory unless you say so. What an install leaves there:
 
 - **Your memory:** two Docker volumes (`pseudolife-mcp-bank` and
   `pseudolife-mcp-state`), your backups in `~/.pseudolife-mcp/backups`, and
@@ -1872,7 +1908,7 @@ tool. Defaults, the mapping per client, and deployments with a weak model:
 | `memory_search(query, top_k?, filters..., rerank?, bm25?, explain?, verbose?)` | Associative retrieval; canonical `cortex` facts surface ahead of recall hits, each dated (`asserted_at` / `last_confirmed` / human `age`, plus `stale` when it has rotted); `explain=True` attaches a ranking trace |
 | `memory_recent(n?, sources?, episodes?, tags?, verbose?)` | Newest stores, timestamp-ordered (debug + session catch-up) |
 | `memory_supersede(old_text?, new_text, entry_id?)` | Correct the selected entry by ID, or one unique exact-text match; ambiguous/missing targets fail closed. Keep the old entry as history; `derived_flagged` names canonical facts built on it (flagged, never rewritten) |
-| `memory_reinstate(entry_id, operation_id, expected_..., evidence_packet_sha256, reviewer_ids, reason)` | Reinstate one independently reviewed retired entry under its durable ID; Postgres-only, named-principal, exact-preimage, append-only and idempotent. Refuses any trace invalidation and never confirms derived cortex facts |
+| `memory_reinstate(entry_id, operation_id, expected_..., evidence_packet_sha256, reviewer_ids, reason)` | Reinstate one independently reviewed retired entry under its durable ID; Postgres-only, named-principal, exact-preimage, append-only and idempotent. Refuses outstanding source corrections and never confirms derived cortex facts |
 | `memory_forget(scope, ...)` | Forget from one store: `memory` and `fact` hard-delete; `world` and `lesson` retire the slot with an audit row, reversibly (filters and the bulk-delete confirmation: details below the table) |
 | `memory_stats()` | Store occupancy, hit rates, totals |
 | `memory_agents(action?, project?, task?, status?, lease?, worktree?, repository_id?, path?, expect?, children?, park_reason?, park_needs?, park_clear_by?, park_resume?, park_expires?, name?)` | Experimental peer awareness or update of the caller's registered context, on by default for authenticated installs ([coordination](configuration.md#experimental-agent-coordination)): `list` peers, `update` your own row, `claim`/`release` an advisory lease or file claim (details below the table) |
@@ -2123,6 +2159,22 @@ when it hides any.
     `memory_set_remove` for a list member, `memory_fact_set` for a value
     (check that the answer's `action` is `superseded`, not `confirmed`), or
     `memory_forget(scope="fact", entity, attribute)` for the slot.
+- **Forgetting a personal fact** removes the requested slot's history,
+  dream undo rows, source links, correction warnings and supersession
+  log entries. Omitting the attribute covers that entity's slots.
+  - With tracing on, the bank keeps the note numbers from the slot's
+    saved traces. If a retry attributes a claim for that slot to one of
+    those notes, the dream skips the claim. These numbers alone neither
+    warn on a new value nor prevent reinstating the note.
+  - A correction signal is deleted when the slot and the complete change
+    match the saved facts or the log. Identical signals, even those
+    entered by hand, go too. A signal can outlive both records of the
+    change and then cannot be matched. Earlier lessons, prompts already
+    selected for a dream and backups can still contain the values.
+  - The result reports positive counts in `log_entries_deleted_count`,
+    `signals_deleted_count`, `traces_deleted_count` and
+    `journal_entries_deleted_count`. These changes apply to new deletions.
+    An older daemon may refuse to reinstate the note or process it again.
 - **`lesson` and `world` scopes retire the slot** with an audit row and are
   reversible with
   `memory_graph_review(action="restore_slot", store=..., src="entity|attribute")`.
@@ -2239,6 +2291,14 @@ slots](#set-valued-slots-schema-v26)), retrievable out of the context window.
   value at an existing slot supersedes the old (kept as audit history) when
   the write's tier is equal to or stronger than the standing value's. A
   weaker write parks as a contender instead (see "Provenance contenders").
+  Whoever names the slot and the value means that text: a value that differs
+  only in capitals ("docs/MANUAL.md" for "docs/manual.md") or repeats the old
+  one in fewer words is a new value too, and only the same text, outer spaces
+  aside, confirms. This holds for `memory_fact_set`, `memory_set_add` and
+  `POST /api/facts/set` (the Console's form), and so also for an agent that
+  works through a `/dream` session with these tools. What a dream or the
+  auto-promote reads out of a note by itself is not such a write: there a
+  different spelling or a shorter form only confirms what is stored.
 
 ### How current is this fact?
 
@@ -2527,8 +2587,14 @@ current instead of one.
 `memory_set_add(entity, attribute, member)` adds a member or, if the same
 value is already current, *confirms* it — bumping `last_confirmed` and, if
 higher, confidence, rather than inserting a duplicate. The same value means
-the same text, ignoring case and leading or trailing whitespace: the store
-does not judge whether two wordings mean the same thing, so "Visits his
+the same text, ignoring case and leading or trailing whitespace. An add in
+other capitals gives the member the new spelling: the answer is
+`member_respelled` with the old spelling as `replaced`, and the number of
+members stays the same. `memory_history` shows the old spelling as removed and
+the new one as added at that moment, each naming the other (`respelled_to`,
+`respelled_from`). The member keeps who backed it, also when an agent respells
+one the user stated. A dream's add in other capitals only confirms the member.
+The store does not judge whether two wordings mean the same thing, so "Visits his
 parents" beside "Visits parents", or "5 km" beside "five kilometres", are
 two members. An add lists, as `contained_members`, up to three current
 members whose words all appear in the new one, or that hold all of its
@@ -2765,9 +2831,37 @@ The same holds on the set paths:
   is dropped (`member_remove_refused`); a retraction aimed at a scalar slot
   finds no member and changes nothing.
 
+**A dream that reads an older note never undoes a later correction.** Between
+a dream and a value somebody wrote or confirmed deliberately, the time the note
+was saved decides, not the time of the dream. When the note is the older one,
+the claim changes nothing and parks nothing: the change log gets a line
+(`older_note`) and the dream's tally counts it. The same holds for a list: such
+a claim does not put back an entry that somebody took out, take out one that
+somebody added, or make a list of a value that somebody set. A newer note goes
+by the rules above.
+
+- The time is when the note was saved, not what it tells about: a summary saved
+  today about last month is new.
+- When a dream confirms or promotes a value somebody wrote, `last_confirmed`
+  moves to the time of its note, not of the dream, so it shuts out no newer
+  note.
+- An agent that works through a `/dream` session with the tools writes
+  deliberately. What it copies out of an old note counts as a correction,
+  because the tool cannot see the note.
+- A claim for which the dream names no note counts as said by the newest note of
+  its batch.
+- Once a newer note has replaced a correction, the value is the dream's own. An
+  older note whose claim the same dream writes after that can replace it.
+- Rejecting an open question (`memory_fact_resolve` with `accept=false`) is no
+  correction: a later dream can bring the same value again out of another note.
+- What was written before 0.30.0, or taken out of a list before 0.35.0, carries
+  no mark that somebody did it, so an older note can still replace it or put it
+  back, until somebody says it again.
+
 One exception: members added by `memory_set_add`, which passes no origin,
 carry no tier (empty support, empty origin) and are not guarded against a
-dream retraction; an assistant-origin retraction of one is still refused.
+dream retraction from a newer note; an assistant-origin retraction of one is
+still refused.
 
 A quarantine promotion checks again when it promotes, so a direct write
 that lands in between is not replaced. A value the dream itself
@@ -2794,17 +2888,34 @@ compression echo) confirms it without raising its tier; only an exact
 restatement can. With `protect_provenance` off, these rules are off as
 well.
 
-A shorter value, from the dream or from `memory_fact_set`, that repeats
-most of the current value's words counts as such an echo and keeps the
-current value. It does not count when it adds or drops a number (in digits
-or in words, such as "six months" to "nine months"), a date, a time unit, a
-frequency or a measurement unit, says these in another order (2026-12-11 for
-2026-11-12, "2-1" for "1-2"), adds a quantifier, comparative, state,
-tense or modal word or a new name, or carries a negation: then it is a correction and supersedes or parks like any
+A shorter value the dream reads that repeats most of the current value's
+words counts as such an echo and keeps the current value. It does not count
+when it adds or drops a number (in digits or in words, such as "six months"
+to "nine months"), a date, a time unit, a frequency or a measurement unit,
+says these in another order (2026-12-11 for 2026-11-12, "2-1" for "1-2"),
+adds a quantifier, comparative, state, tense or modal word or a new name, or
+carries a negation: then it is a correction and supersedes or parks like any
 other new value. A number the current value says twice and the new one once
 counts as dropped. The order of any other words is not compared, so a
 correction that only reorders those ("from Sydney to Melbourne") is still an
 echo.
+
+From `memory_fact_set` or the Console a shorter value is always a correction
+(see "Deliberate write / correction" above). It supersedes. When it shares
+most of its words with the longer value, the answer's `note` says how to put
+that one back if you only meant to confirm it. Like every new value it parks
+against a stronger tier's value.
+
+**A correction wins over any number of confirmations.** Between people and
+agents only the tier decides, not how often the old value was repeated: a
+correction at the default confidence of 0.8 replaces a value of an equal or
+weaker tier. Only a writer who says that they are unsure parks: a `confidence`
+more than 0.15 (`supersede_confidence_margin`) below the current value's, or
+below 0.8 where the current value's is higher, so 0.65 is always enough. A
+dream's reading is measured against the full confidence, so it parks against a
+well-confirmed value. A slot holds one parked value, so a parked correction
+takes the place of the one parked before: the answer names that one in
+`supersedes_value`, and the history keeps it.
 
 A write may only *supersede* a slot whose current value is backed by an
 equal-or-weaker tier, so a `memory_fact_set` with no `origin` (recorded as
@@ -3648,6 +3759,23 @@ is detected; that detection alone does not mark or downrank them as
 superseded. Whole-note replacement remains available through
 `memory_supersede` and `memory_consolidate`.
 
+When a live note has exactly the same text as a superseded one (a value
+corrected there and back, or saved again), a search that finds the text by
+meaning, by its words or by the timeline serves the live note. The
+superseded one can still be served, and marked, in three cases:
+
+- a filter (`sources`, `tags`, `episodes` or `bands`) leaves the live note out;
+- the question matches the entity slots stored with the superseded note, and
+  the search by meaning did not find the text ("I sold it", saved in a session
+  about a car, is found by the car's name). It is then served beside the live
+  note or instead of it, also when the words of the text match;
+- it stands next to a hit as one of the neighbours that
+  `memory.search.contiguity_neighbors` adds (off by default).
+
+With that setting on, the neighbours around such a live note are the lines
+saved beside it, in the session of the correction, and not those around the
+superseded note.
+
 ```yaml
 memory:
   hide_superseded: true   # restore the pre-v0.7.3 hard filter
@@ -4254,11 +4382,11 @@ artifact).
 
 ## The CPU extractor sidecar (batteries-included default)
 
-The stack ships a llama.cpp sidecar with a model baked in (the bespoke
-Gemma 4 E4B extractor fine-tune, ~5.3 GB — multi-task since the v3 bake:
+The stack runs a llama.cpp sidecar with a model of its own (the bespoke
+Gemma 4 E4B extractor fine-tune, ~5.3 GB — multi-task since v3:
 one adapter serves both the claims pass and the chronicle events pass —
-see "Upgrading the extractor"
-below for the lighter E2B bake), and `ops/docker-compose.yml` starts it by
+see [the sidecar's model](#the-sidecars-model) for the lighter E2B), and
+`ops/docker-compose.yml` starts it by
 default and routes dream consolidation to it. It's internal-only (never
 published to the host). Single-writer cortex relies on it: with no
 extractor configured, the cortex is populated only by `memory_fact_set` and
@@ -4378,18 +4506,63 @@ Per-runtime defaults (all serve the same `/v1/chat/completions` shape):
 
 The unused sidecar can be stopped (`docker compose -f ops/docker-compose.yml
 stop pseudolife-extractor`) or left running as a fallback to switch back to.
-The default bake is the bespoke
-[Pseudolife extractor fine-tune](https://huggingface.co/Pseudogiant-xr/pseudolife-extractor-gemma-4-e4b)
-(Gemma 4 E4B QLoRA — the v3 bake is multi-task, claims + dated events;
-the v2 claims-only GGUF stays published on the same repo for rollback);
-constrained machines can bake the lighter **Gemma 4 E2B QAT** instead (also
-ladder-verified) — see the `MODEL_URL` and `MODEL_SHA256` build-args in
-`ops/Dockerfile.extractor` (the build checks the GGUF against that hash, so
-a different model needs both), or mount any GGUF over
-`/models/extractor.gguf` via a machine-local
-`ops/docker-compose.override.yml` (gitignored; example in the compose
-file). A local or LAN model keeps all memory text on your network; the same
+A local or LAN model keeps all memory text on your network; the same
 env triple pointed at a hosted endpoint does not.
+
+## The sidecar's model
+
+The default is the bespoke
+[Pseudolife extractor fine-tune](https://huggingface.co/Pseudogiant-xr/pseudolife-extractor-gemma-4-e4b)
+(Gemma 4 E4B QLoRA — v3 is multi-task, claims + dated events;
+the v2 claims-only GGUF stays published on the same repo for rollback).
+The sidecar downloads it once, checks its SHA-256 and keeps it in the Docker
+volume `pseudolife-mcp_pseudolife_extractor_model`. A download that stops goes
+on where it was. If the volume is gone, the next start downloads the model
+again and the container's log says so (`docker logs pseudolife-mcp-extractor`);
+notes are kept meanwhile, and dreams wait.
+
+**Another model.** Put both lines into `ops/.env` and rerun the installer (or
+recreate the `pseudolife-extractor` service). This is the lighter
+**Gemma 4 E2B QAT** (2.4 GB, also ladder-verified), for constrained machines:
+
+```
+PSEUDOLIFE_EXTRACTOR_MODEL_URL=https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/66a399f68ddd113b06dff02fca9523e55465d11d/gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf
+PSEUDOLIFE_EXTRACTOR_MODEL_SHA256=e531007218dfab990486a5de7676a6932d6ea8dea233d1f698d7c21cf8a16889
+```
+
+The earlier model's file stays in the volume, which makes switching back quick.
+Or mount a GGUF file of your own over `/models/extractor.gguf` in a
+machine-local `ops/docker-compose.override.yml` (gitignored; example in the
+compose file): it is used as it is, and nothing is downloaded.
+
+**From a release up to 0.35.0**, whose image was built on your computer with
+the model inside: `pseudolife-mcp update` and the installer move the model into
+the volume. They copy it out of the old image instead of downloading it again,
+start the sidecar on the new image, ask it for one real extraction, and only
+then remove the old image. The old sidecar works on until the new one starts.
+Docker's build cache may still hold 10 GB or more from building the old image,
+so the disk space comes back only when you clear it with
+`docker builder prune -a`. Pseudolife leaves that to you, because Docker does
+not say whose a cache entry is, and the command clears this computer's whole
+unused build cache, also what other projects left there.
+
+An image from a release up to 0.12.0 holds an earlier model; there the current
+one is downloaded. Nothing moves, and the run says why, when the disk has no
+room for a second copy (7.3 GB free), when the new sidecar does not answer (the
+old one is started again), or when the image holds any other model, such as one
+of your own. A `build:` for `pseudolife-extractor` in your override file keeps
+working while the image it built is there.
+
+**An image of your own.** For another model alone use the two lines above. To
+run a recipe of your own, give the image a name beside the `build:`
+(`image: my-extractor:1`), or name a finished one with `image:`. The Compose
+file sets an `entrypoint:` for this service that starts `/app/llama-server`, as
+the llama.cpp image has it. An image that starts in another way needs its own
+`entrypoint:` in your override file too, or it does not start.
+
+If another model cannot be downloaded while a sidecar works, that sidecar
+stays as it is and the run says so. Once it runs on the new image, the installer
+also stops there, before it starts or replaces anything.
 
 ## Extractor modes and dreamer models
 
@@ -4400,25 +4573,25 @@ re-running with another mode switches it.
 <!-- >>> extractor catalogue: mode table >>> -->
 | Mode | Primary extractor | Bundled sidecar |
 |---|---|---|
-| `sidecar` | the bundled CPU sidecar | built and run |
-| `claude-only` | a Claude model through the Claude CLI shim (Max plan) | never built |
+| `sidecar` | the bundled CPU sidecar | downloaded and run |
+| `claude-only` | a Claude model through the Claude CLI shim (Max plan) | not installed |
 | `claude-fallback` | a Claude model through the Claude CLI shim (Max plan) | automatic fallback |
-| `openai-only` | a GPT model through the Codex CLI shim (ChatGPT plan) | never built |
+| `openai-only` | a GPT model through the Codex CLI shim (ChatGPT plan) | not installed |
 | `openai-fallback` | a GPT model through the Codex CLI shim (ChatGPT plan) | automatic fallback |
-| `endpoint` | any OpenAI-compatible server you name | never built |
+| `endpoint` | any OpenAI-compatible server you name | not installed |
 | `endpoint-fallback` | any OpenAI-compatible server you name | automatic fallback |
 <!-- <<< extractor catalogue: mode table <<< -->
 
 What each choice costs:
 
-- **The sidecar** is a local CPU model: its image is ~11.8 GB
+- **The sidecar** is a local CPU model: it takes 6.5 GB of disk
   ([What it takes on disk](install-and-move.md#what-it-takes-on-disk)), and
   it needs the memory for a local model
   ([memory](install-and-move.md#daemon-engine)). It keeps every note on the
   machine and needs no plan.
-- **An `-only` mode** never builds or pulls the sidecar. Its dreams pause
+- **An `-only` mode** downloads no sidecar. Its dreams pause
   while the CLI shim or the endpoint is down.
-- **A `-fallback` mode** builds the sidecar too and falls back to it.
+- **A `-fallback` mode** installs the sidecar too and falls back to it.
 
 The earlier mode names `sonnet-*` and `codex-*` still work as deprecated
 spellings.
@@ -5321,7 +5494,8 @@ does not go through. An outage before extraction can leave no run row.
 - `memory_dream(action="runs")` lists recent passes: id, cursor movement,
   tallies (including the literal-gate counters and, since 0.30.0,
   `source_forgotten` for a claim whose note was forgotten while the pass
-  ran, which writes nothing), and lifecycle status
+  ran, and `older_note` for one whose note is older than somebody's correction;
+  both write nothing), and lifecycle status
   (`running | committed | failed | rolled_back`). A `failed` run means a
   claim write or acknowledgement failed — partial claim writes are
   journaled. A lost acknowledgement response may require a retry to discover
@@ -5383,6 +5557,9 @@ does not go through. An outage before extraction can leave no run row.
   `as_of` may return an incomplete chain. Since 0.30.0 it also keeps
   every version a rollback could still restore (one replaced during a run
   that is running, committed or failed), because only that version records which notes supplied it.
+  While a note waits for a dream, it also keeps the last removal by hand of
+  each list entry since that note was saved, so the note cannot put the
+  entry back.
 
 Retention: the newest `memory.dream.runs_keep` (default 50) runs survive;
 the sweep prunes older rows and their journals beside superseded-row
@@ -13052,7 +13229,7 @@ the hook approval question.
 | `pseudolife-mcp update` | On a Docker host, the native updater discovers the latest ready GitHub release and the Python updater discovers the latest release on PyPI. Update backs up the bank, tags the previous image `…-pre-update-<stamp>` for rollback, recreates the daemon, checks `/health`, and then updates clients. Before the daemon it brings the managed PostgreSQL container in line with the release's definition when it differs, as [Docker runtime account](#docker-runtime-account) describes. See [Daemon engine](install-and-move.md#daemon-engine) for engine selection and [The native client](#the-native-client) for the client it selects. A pip or pipx install finds nothing newer than 0.27.0, the last wheel: rerun the installer to move it to the native client, and move a lite bank to Docker ([Move a lite bank to Docker](#move-a-lite-bank-to-docker)). |
 | `pseudolife-mcp update --tag <version>` | Use the specified published release and bypass latest-release discovery. |
 | `pseudolife-mcp update --check` | Report only. Exit 0 when a newer release exists, 3 when there is no newer eligible release, or 2 when the check fails. |
-| `--clients-only` / `--daemon-only` | one half: the shim runtime + plugin cache + Codex step, or the daemon; the steps after a newly installed shim runtime run in that runtime ([below](#the-client-steps-after-a-new-shim-runtime)). On a client-only machine (run from a shim runtime, no daemon container here) plain `update` and `--clients-only` both move the clients to the daemon's release; a silent or unversioned endpoint is refused, and `--daemon-only` is refused naming the daemon's host |
+| `--clients-only` / `--daemon-only` | one half: the shim runtime + plugin cache + Codex step, or the daemon (with the one move of the local extractor's model, [how](dreaming.md)); the steps after a newly installed shim runtime run in that runtime ([below](#the-client-steps-after-a-new-shim-runtime)). On a client-only machine (run from a shim runtime, no daemon container here) plain `update` and `--clients-only` both move the clients to the daemon's release; a silent or unversioned endpoint is refused, and `--daemon-only` is refused naming the daemon's host |
 | `--engine rust` / `--engine python` | Docker tier: select the daemon engine on the same bank, `/data` volume, port and bearer settings. In release mode only `--engine rust` is taken: the Python daemon is retired, so a release update keeps or moves a host to Rust and refuses `--engine python`. `--engine rust` needs a release that publishes the Rust image and refuses, before the backup, a configuration the Rust daemon does not support. A checkout deploy (`--checkout <repo>`) records the choice, but `--engine python` needs a checkout that can still build the Python daemon (one from before 30 November 2026, when `ops/Dockerfile.daemon` was deleted); a current checkout refuses it before the backup, naming `--engine rust --checkout <repo>` ([below](#checkout-deploys-on-a-python-daemon-host)). An explicit engine change moves only the daemon, never the clients: run `pseudolife-mcp update --clients-only` afterwards if the clients are behind. Details: [Daemon engine](install-and-move.md) |
 | `--reinstall` | recreate the daemon at the version it already runs, and install the shim runtime again when the current one is already that release (without it the shim step reports `current`); with `--clients-only`, install the release even over a checkout-built shim runtime of the same version |
 | `--allow-downgrade` | with `--tag`, allow a release older than the one the daemon runs (refused otherwise: the bank's schema may be newer than that release knows) |
@@ -13250,8 +13427,10 @@ there.
 ### Update from a checkout
 
 After a `git pull` on a branch, or a local code change, redeploy the
-**daemon only**, without touching PostgreSQL or the extractor. (A checkout
-of a release tag updates with `pseudolife-mcp update`.)
+**daemon only**, without touching PostgreSQL. The local extractor is left alone
+too, except once: an update moves the model out of an image that a release up
+to 0.35.0 built ([how](dreaming.md)). (A checkout of a release tag updates with
+`pseudolife-mcp update`.)
 
 ```powershell
 .\ops\update.ps1        # Windows
@@ -13761,9 +13940,11 @@ One update runs at a time on a host. Every daemon-recreating run
 (`pseudolife-mcp update` in release or checkout mode, so also
 `ops/update.ps1` and `ops/update.sh`), every `--clients-only` run and the
 unattended run hold an exclusive OS lock on `~/.pseudolife-mcp/update.lock`
-(under `PSEUDOLIFE_MCP_DATA_DIR` when that is set) until they exit; the OS
-drops it if the process dies, and the holder's pid sits beside it in
-`update.lock.pid`. An attended run that finds it held exits 2 with
+(under `PSEUDOLIFE_MCP_DATA_DIR` when that is set) until they exit. After a
+kill, a Docker command that was cut off, or a passkey setup that failed or was
+refused while a newer updater ran the update, the lock stays held on Linux and
+macOS until the programs that the update left running have ended. The holder's pid sits
+beside it in `update.lock.pid`. An attended run that finds it held exits 2 with
 "another pseudolife-mcp update, restore, backup or move is running (pid N)"
 and changes nothing (all of these, the daily backup too, hold that lock); the
 unattended run treats it as a hold-off (exit 4, with a notice), never a
@@ -15852,11 +16033,10 @@ An installer that stops names what it found and the fix:
   rerun in about a minute.
 - **The first install is slow or large.** The daemon downloads about
   2.5 GB of models once, before its first start, into a Docker volume of
-  their own. The `sidecar` extractor adds a model of about 5.3 GB, which
-  is built into its image. During the daemon's download the installer shows
-  the size of each large file and how far it is. Later starts download nothing.
-  If a rebuild downloads the sidecar's model again, Docker's build cache was
-  pruned; the daemon's models are in their volume and are not affected.
+  their own. The `sidecar` extractor adds a model of about 5.3 GB in another
+  volume. The installer shows how far each download is. Later starts download
+  nothing. If the sidecar downloads its model again, its volume was removed,
+  for example by `docker volume prune -a`.
 - **The daemon is unreachable after `wsl --shutdown`** (Windows). The
   forward of the host port is gone: `docker restart pseudolife-mcp-daemon`
   sets it up again.
@@ -16795,14 +16975,14 @@ judging behavior. The Rust regression gate's first measured baseline,
   with the two abstention rates. The Rust gate refuses `-Replicates 1` and
   records the source digests of its acquisition, rendering, and scoring
   code. The default projected gate fixture is an ignored local file.
-- **Gate fixture replay.** The daemon keeps its standing value in two cases.
-  One is a shorter rewrite that repeats most of its words (its
-  compression-echo rule, issue #1924). The other is a value equal to it after
-  case and space normalisation. The gate accepts a fixture write that does
-  not become a version only when `memory_fact_set` answers `confirmed` on
-  the same entity and attribute and returns the slot's previous value
-  unchanged. The response does not name
-  the rule, so both cases are listed the same way: in `contexts.json` and the
+- **Gate fixture replay.** `memory_fact_set` keeps its standing value only
+  over the same text, outer spaces aside. Until a deliberate write counted by
+  its exact text, it also kept the value over other capitals and over a
+  shorter rewrite (its compression-echo rule, issue #1924), and a baseline
+  recorded before then lists such writes. The gate accepts a fixture write
+  that does not become a version only when `memory_fact_set` answers
+  `confirmed` on the same entity and attribute and returns the slot's
+  previous value unchanged. It lists it in `contexts.json` and the
   candidate under `echo_confirmed`, with the question, slot, written value
   and kept value. Any other difference from the fixture's history still
   makes the run incomplete. A changed list is reported as a warning against
@@ -18886,7 +19066,7 @@ The daemon host does not have to be your workstation. Plan for:
   `ops/restore.*` also remain available
   ([confirmation, safety backups and disk checks](configuration.md#backups)).
 - **Images:** pull the GHCR images or build from the checkout; the
-  extractor sidecar always builds locally
+  extractor sidecar runs the llama.cpp project's own image
   ([Install and move](install-and-move.md)).
 
 ---

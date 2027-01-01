@@ -4,7 +4,7 @@
 //! Nothing here starts an interpreter, pip or pipx.
 mod claude_desktop;
 mod codex_config;
-mod codex_hooks;
+pub(in crate::cli) mod codex_hooks;
 mod codex_token_copy;
 pub(in crate::cli) mod credentials;
 mod engine;
@@ -29,7 +29,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const USAGE: &str = "usage: pseudolife-mcp installer migrate-registrations [--client claude-code|claude-desktop|codex|gemini]... [--json]\n       pseudolife-mcp installer expose [--json]\n       pseudolife-mcp installer --capability\n       pseudolife-mcp installer credentials STEP ... (installer credentials --help)\n       pseudolife-mcp installer state ACTION ... | volume-names --repo R --env-file F | engine detect|prepare|accept|choose|foreign|arm-images ...\n       pseudolife-mcp installer postgres --plan start|build --repo R --env-file F --override O [--overlay X]...\n       pseudolife-mcp installer json-field FIELD | json-string | connect-report valid|error|plan|manual|handled|current|codex-only (JSON on stdin)\n       pseudolife-mcp installer is-loopback URL | pairing-code-valid (code on stdin) | codex-fields credentials|hooks|runtime-defaults (JSON on stdin)\n       pseudolife-mcp installer plugin-marketplace | preflight-check --repo R --env-file F | hook-settings install|remove-legacy\n       pseudolife-mcp installer codex-credentials [--installer-daemon-url URL] [--installer-token-stdin]\n       pseudolife-mcp installer codex-runtime-defaults [--approve-memory-message]\n       pseudolife-mcp installer codex-token-copy --daemon-url URL --token-file PATH\n       pseudolife-mcp installer app-logins | published-address\n       pseudolife-mcp installer backup-job new-bank|ensure\n       pseudolife-mcp installer codex-hooks --checkout DIR [--source S] [--trust T] [--instructions I] [--non-interactive]\n       pseudolife-mcp installer claude-desktop --command ABSOLUTE_PATH [options; see --help]\n       pseudolife-mcp installer keep-volumes ensure|on|off";
+const USAGE: &str = "usage: pseudolife-mcp installer migrate-registrations [--client claude-code|claude-desktop|codex|gemini]... [--json]\n       pseudolife-mcp installer expose [--json]\n       pseudolife-mcp installer --capability\n       pseudolife-mcp installer credentials STEP ... (installer credentials --help)\n       pseudolife-mcp installer state ACTION ... | volume-names --repo R --env-file F | engine detect|prepare|accept|choose|foreign|arm-images ...\n       pseudolife-mcp installer postgres --plan start|build --repo R --env-file F --override O [--overlay X]...\n       pseudolife-mcp installer extractor-model --repo R --env-file F --override O [--overlay X]...\n       pseudolife-mcp installer json-field FIELD | json-string | connect-report valid|error|plan|manual|handled|current|codex-only (JSON on stdin)\n       pseudolife-mcp installer is-loopback URL | pairing-code-valid (code on stdin) | codex-fields credentials|hooks|runtime-defaults (JSON on stdin)\n       pseudolife-mcp installer plugin-marketplace | preflight-check --repo R --env-file F | hook-settings install|remove-legacy\n       pseudolife-mcp installer codex-credentials [--installer-daemon-url URL] [--installer-token-stdin]\n       pseudolife-mcp installer codex-runtime-defaults [--approve-memory-message]\n       pseudolife-mcp installer codex-token-copy --daemon-url URL --token-file PATH\n       pseudolife-mcp installer app-logins | published-address\n       pseudolife-mcp installer backup-job new-bank|ensure\n       pseudolife-mcp installer codex-hooks --checkout DIR [--source S] [--trust T] [--instructions I] [--non-interactive]\n       pseudolife-mcp installer claude-desktop --command ABSOLUTE_PATH [options; see --help]\n       pseudolife-mcp installer keep-volumes ensure|on|off";
 /// The installer steps this binary carries, as a level the installers probe
 /// before running any of them (`installer --capability`;
 /// ops/install-native.sh `NATIVE_INSTALLER_PROTOCOL`). Raise it when a step the
@@ -50,11 +50,12 @@ const USAGE: &str = "usage: pseudolife-mcp installer migrate-registrations [--cl
 /// entry whose own launcher is gone.
 /// Level 11 adds `backup-job` and `keep-volumes`, whose failure never stops an
 /// installer.
+/// Level 12 adds `extractor-model`.
 /// `published-address` has no level of its own: an installer that gets no
 /// answer from it looks at 127.0.0.1:8765 as before.
 /// Likewise, a usage error for `engine arm-images` keeps the amd64-only
 /// refusal for that release. Other hosts do not need this step.
-pub const INSTALLER_PROTOCOL: u32 = 11;
+pub const INSTALLER_PROTOCOL: u32 = 12;
 const CLIENTS: [&str; 4] = ["claude-code", "claude-desktop", "codex", "gemini"];
 
 /// Arguments follow `installer`. Exit 0 when every selected registration
@@ -110,6 +111,7 @@ pub fn run(arguments: Vec<OsString>) -> u8 {
         Some("volume-names") => volumes::run(&arguments[1..]),
         Some("engine") => engine::run(&arguments[1..]),
         Some("postgres") => postgres::run(&arguments[1..]),
+        Some("extractor-model") => postgres::extractor_model(&arguments[1..]),
         Some("json-field") => match &arguments[1..] {
             [field] => helpers::json_field(field),
             _ => usage("json-field takes one field name"),
@@ -163,7 +165,7 @@ pub fn run(arguments: Vec<OsString>) -> u8 {
         },
         Some("--help" | "-h") => emit(USAGE),
         _ => usage(
-            "expected an installer step: migrate-registrations, expose, credentials, state, volume-names, engine, postgres, json-field, json-string, connect-report, is-loopback, pairing-code-valid, codex-fields, preflight-check, hook-settings, plugin-marketplace, codex-credentials, codex-runtime-defaults, codex-hooks, codex-token-copy or claude-desktop",
+            "expected an installer step: migrate-registrations, expose, credentials, state, volume-names, engine, postgres, extractor-model, json-field, json-string, connect-report, is-loopback, pairing-code-valid, codex-fields, preflight-check, hook-settings, plugin-marketplace, codex-credentials, codex-runtime-defaults, codex-hooks, codex-token-copy or claude-desktop",
         ),
     }
 }

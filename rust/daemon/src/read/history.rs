@@ -109,9 +109,10 @@ pub(crate) async fn chain(
         if !keys.contains(&r.key.0) {
             continue;
         }
+        let at = written_at(r);
         events.push((
-            r.asserted_at,
-            json!({"t": r.asserted_at, "kind": "fact_set",
+            at,
+            json!({"t": at, "kind": "fact_set",
                    "summary": format!("{} = {}", r.attribute, r.value),
                    "refs": {"attribute": r.attribute}}),
         ));
@@ -245,6 +246,12 @@ fn tx_or_asserted(r: &CortexRecord) -> f64 {
     r.tx_time.filter(|t| *t != 0.0).unwrap_or(r.asserted_at)
 }
 
+/// When the value was written. A dream's undo that finds it there again stamps
+/// `asserted_at` anew and leaves `tx_time`.
+pub(crate) fn written_at(r: &CortexRecord) -> f64 {
+    r.asserted_at.min(tx_or_asserted(r))
+}
+
 /// `service.history`: a set slot's member events, or the slot's versions,
 /// oldest first, filtered to `cutoff` when given (echoed as `as_of`).
 pub(crate) fn history(
@@ -257,24 +264,29 @@ pub(crate) fn history(
 ) -> Value {
     let mut out = Map::new();
     if store.slot_kind(entity, attribute) == Some("set") {
-        // Each member adds an "added" event and, once removed, a "removed"
-        // one; ties break adds before removes, then by member row order.
+        // Each member row adds an "added" event and, once removed, a
+        // "removed" one; ties break adds before removes, then by member row
+        // order. A new spelling ends the row of the old one and starts its
+        // own, and each names the other.
         let mut versions: Vec<(f64, (u8, usize), Value)> = Vec::new();
         for (idx, r) in store.member_rows(entity, attribute).into_iter().enumerate() {
-            versions.push((
-                r.asserted_at,
-                (0, idx),
-                json!({"value": r.value, "event": "added", "at": r.asserted_at}),
-            ));
-            if r.status == "removed"
+            let from = r.respelled_from();
+            let at = from.and(r.tx_time).unwrap_or_else(|| written_at(r));
+            let mut added = json!({"value": r.value, "event": "added", "at": at});
+            if let Some(from) = from {
+                added["respelled_from"] = json!(from);
+            }
+            versions.push((at, (0, idx), added));
+            let to = r.respelled_to();
+            if (r.status == "removed" || to.is_some())
                 && let Some(at) = r.superseded_at
                 && !crate::mutants::active("mcp-history-set-no-removed")
             {
-                versions.push((
-                    at,
-                    (1, idx),
-                    json!({"value": r.value, "event": "removed", "at": at}),
-                ));
+                let mut removed = json!({"value": r.value, "event": "removed", "at": at});
+                if let Some(to) = to {
+                    removed["respelled_to"] = json!(to);
+                }
+                versions.push((at, (1, idx), removed));
             }
         }
         if let Some(c) = cutoff {

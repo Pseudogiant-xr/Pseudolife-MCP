@@ -138,6 +138,8 @@ pub(super) async fn promote(
             stance: None,
             force_contend: false,
             dream: false,
+            said_at: None,
+            deliberate: false,
         };
         if ready.cortex.write(|store| store.write_fact(&w)).is_err() {
             eprintln!(

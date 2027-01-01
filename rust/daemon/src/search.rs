@@ -5,7 +5,7 @@
 use crate::bank::DIM;
 use crate::bank::{Bank, Entry};
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 pub const ROUTE_TOP_K: i64 = 12; // web/routes.py:358
@@ -126,6 +126,26 @@ fn not_superseded_digest(e: &Entry) -> bool {
     !(e.source == "digest" && e.superseded_at.is_some())
 }
 
+/// Each retired note of `pool` whose exact text a live note of `pool` also
+/// has, with that live note. Every reader here serves a text once, and the
+/// retired copy is usually the older row, so the live one takes its place.
+fn live_copies(bank: &Bank, pool: &[usize]) -> HashMap<usize, usize> {
+    // By length first, so few texts are compared whole.
+    let key = |i: usize| (bank.entries[i].text.len(), bank.entries[i].text.as_str());
+    let (retired, live): (Vec<usize>, Vec<usize>) =
+        (pool.iter()).partition(|&&i| bank.entries[i].superseded_at.is_some());
+    let mut waiting: BTreeMap<(usize, &str), Vec<usize>> = BTreeMap::new();
+    for i in retired {
+        waiting.entry(key(i)).or_default().push(i);
+    }
+    let mut out = HashMap::new();
+    for i in live {
+        let copies = waiting.remove(&key(i)).unwrap_or_default();
+        out.extend(copies.into_iter().map(|copy| (copy, i)));
+    }
+    out
+}
+
 /// `_recency_weight` (cms.py:2878).
 fn recency_weight(now: f64, ts: f64, half_life: f64) -> f64 {
     let age = (now - ts).max(0.0);
@@ -237,6 +257,21 @@ pub fn rank_traced(
         }
     }
 
+    // Where the dense, BM25 or timeline channel finds a retired copy it serves
+    // the live note, if the caller's filters admit that one. The candidates
+    // stay the same, so no other note's score changes before a rerank. A slot
+    // names the subject of its own row only, so the slot channel serves the
+    // row it finds; it runs before BM25 and the timeline, which then pass over
+    // the text as already served.
+    let admitted: Vec<usize> = (by_band.iter().zip(&p.band_order))
+        .filter(|(_, name)| band_ok(name))
+        .flat_map(|(members, _)| members)
+        .copied()
+        .filter(|&i| meta_ok(&bank.entries[i]))
+        .collect();
+    let live = live_copies(bank, &admitted);
+    let served_as = |i: usize| live.get(&i).copied().unwrap_or(i);
+
     // (idx, score, surprise) in insertion order, as `neural`.
     let mut neural: Vec<(usize, f64)> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
@@ -307,6 +342,7 @@ pub fn rank_traced(
             tier = Some(Vec::new());
         }
         for (idx, cos) in got {
+            let idx = served_as(idx);
             let e = &bank.entries[idx];
             let mut cand = tier.as_ref().map(|_| {
                 obj(json!({
@@ -404,7 +440,7 @@ pub fn rank_traced(
                         // `a_served_components_surprise_is_the_entry_value_not_its_f32`
                         // is this line's guard.
                         "surprise": e.surprise_value,
-                        "band": name, "band_depth": depth,
+                        "band": e.band, "band_depth": depth,
                     })),
                 );
             }
@@ -526,6 +562,7 @@ pub fn rank_traced(
             }
         }
         for (i, s) in norm {
+            let i = served_as(i);
             let e = &bank.entries[i];
             if seen.contains(e.text.as_str()) || s < knobs.min_norm {
                 continue;
@@ -592,6 +629,7 @@ pub fn rank_traced(
             TIMELINE_TOP_N,
         ));
         for (i, s) in norm {
+            let i = served_as(i);
             let e = &bank.entries[i];
             if seen.contains(e.text.as_str()) || s <= 0.0 {
                 continue;
@@ -1336,6 +1374,8 @@ pub(crate) fn fixture_params(query: &str, k: usize) -> Params {
     }
 }
 
+#[cfg(test)]
+mod live_copy_tests;
 #[cfg(test)]
 mod word_count_tests;
 

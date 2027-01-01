@@ -1320,7 +1320,7 @@ async fn reinstate_entry(
         }
         let invalidations: i64 = c
             .query_one(
-                "SELECT count(*) FROM memory_trace_invalidations WHERE source_entry_id = $1",
+                "SELECT count(*) FROM memory_trace_invalidations WHERE source_entry_id = $1 AND cause <> 'slot_forgotten'",
                 &[&id],
             )
             .await?

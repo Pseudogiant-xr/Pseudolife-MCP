@@ -14,6 +14,7 @@ use crate::labels::py_repr;
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::read::cortex_search::record_to_dict;
 use crate::service::{Ready, Service};
+use crate::stores::cortex_write::{OLDER_NOTE, confirmed_at};
 
 /// The tier `cortex_resolve` stamps on an accepted contender: its
 /// `support="user"` default, which the MCP tool never overrides.
@@ -34,6 +35,13 @@ pub(crate) struct ResolveArgs {
     pub support: String,
     pub dream: bool,
     pub expect_value: Option<String>,
+    /// `asserted_at` of the parked record the caller looked at. Another one
+    /// in its place, also of the same value in other capitals, is not
+    /// accepted.
+    pub expect_parked_at: Option<f64>,
+    /// When the note a dream's promotion comes from was saved: one older than
+    /// somebody's word on the current value promotes nothing.
+    pub said_at: Option<f64>,
     pub journal: Option<Journal>,
     /// Whose accept this is (#2377): `Hand` only from the MCP, REST and
     /// Console bindings, the claim's entry for the quarantine's promotion,
@@ -52,6 +60,8 @@ impl ResolveArgs {
             support: RESOLVE_SUPPORT.into(),
             dream: false,
             expect_value: None,
+            expect_parked_at: None,
+            said_at: None,
             journal: None,
             source: Default::default(),
         }
@@ -169,6 +179,25 @@ pub(crate) async fn cortex_resolve(
     if let Some(j) = &mut journal {
         j.capture(&copy.store)?;
     }
+    let parked = copy.store.contenders_for(&a.entity, &a.attribute);
+    let another = |at: f64| parked.first().is_some_and(|c| c.asserted_at != at);
+    if a.accept && a.expect_parked_at.is_some_and(another) {
+        return Ok(a.unresolved("contender_changed"));
+    }
+    if a.accept
+        && a.dream
+        && let Some(parked) = parked.first()
+        && copy
+            .store
+            .outdated_by(&key, &parked.value, a.said_at, false)
+            .is_some()
+    {
+        return Ok(a.unresolved(OLDER_NOTE));
+    }
+    // A dream's promotion says a value somebody had parked again as of its
+    // note, like a dream's confirm.
+    let as_of = (parked.first().filter(|_| a.accept && a.dream))
+        .map(|parked| confirmed_at(parked, now, true, a.said_at));
     let res = copy.store.resolve(
         &a.entity,
         &a.attribute,
@@ -191,6 +220,11 @@ pub(crate) async fn cortex_resolve(
         "refused_direct" => return Ok(a.unresolved("direct_write")),
         "refused_changed" => return Ok(a.unresolved("contender_changed")),
         _ => {}
+    }
+    if let Some(as_of) = as_of
+        && res.action == "superseded"
+    {
+        copy.store.records[res.record].last_confirmed = as_of;
     }
     // The audit log is saved whole, so what other calls left waiting goes
     // first: alone, the log would name a change whose value a stop loses.

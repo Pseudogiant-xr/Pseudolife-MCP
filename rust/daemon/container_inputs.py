@@ -11,7 +11,7 @@ EXACT_INPUTS = {
     "evals/prompts/assistant_facts_provenance.txt",
     "evals/prompts/sonnet_extractor_v5.md",
     "rust/Cargo.toml", "rust/Cargo.lock", "ops/Dockerfile.daemon-rust",
-    "ops/provision-daemon-models.sh",
+    "ops/provision-daemon-models.sh", "ops/install-hook.sh",
     "ops/docker-compose.rust.yml", ".github/workflows/rust.yml",
 }
 

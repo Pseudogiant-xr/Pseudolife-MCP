@@ -220,10 +220,16 @@ SHIM_COMMANDS = {
     # move_native answers the move row through the cli.rs dispatcher, which
     # the import scan skips.
     "restore_cli": UPDATE_CYCLE,
+    # update's step for the local extractor's model, which the installer runs
+    # too; it uses update's Docker calls.
+    "extractor_model.rs": UPDATE_CYCLE, "extractor_model_tests.rs": UPDATE_CYCLE,
     # No harness row runs `pseudolife-mcp installer` (its goldens and contract
     # binaries test it), and nothing outside it imports it; it imports connect
     # and update, so its rows must stay among theirs.
     "installer": (),
+    # The same holds for `pseudolife-mcp uninstall`: its own cargo tests run it
+    # whole, and nothing outside it imports it; it imports the installer.
+    "uninstall": (),
     "episode.rs": ("episode",), "episode_input.rs": ("episode",),
     "briefing_hook.rs": ("hook",), "briefing_help.txt": ("hook",),
 }

@@ -1235,7 +1235,23 @@ fn powershell_text(script: &str) -> Option<(String, &str)> {
 /// are the ones of the shell that wrote it, so they are not compared with this
 /// one's.
 fn own_action(xml: &str) -> Option<(String, Option<String>)> {
-    if actions(xml) != (1, 0) || xml.contains("<WorkingDirectory>") {
+    own_task(xml).map(|(_, url, file)| (url, file))
+}
+
+/// The launcher that a task starts, when `--schedule` writes exactly this
+/// action.
+pub(crate) fn own_launcher(xml: &str) -> Option<PathBuf> {
+    own_task(xml).map(|(launcher, _, _)| PathBuf::from(launcher))
+}
+
+/// Whether a task does one thing, in no folder of its own, as every task that
+/// we write.
+pub(crate) fn one_action(xml: &str) -> bool {
+    actions(xml) == (1, 0) && !xml.contains("<WorkingDirectory>")
+}
+
+fn own_task(xml: &str) -> Option<(String, String, Option<String>)> {
+    if !one_action(xml) {
         return None;
     }
     let program = xml_unescape(between(xml, "<Command>", "</Command>")?);
@@ -1245,19 +1261,10 @@ fn own_action(xml: &str) -> Option<(String, Option<String>)> {
     let ours = |launcher: &str| launcher.ends_with("\\pseudolife-mcp.exe");
     let Some(script) = windows_script(&arguments) else {
         let same = windows_arguments(&scheduled(&program, &url)).ok()? == arguments;
-        return (ours(&program) && same).then_some((url, None));
+        return (ours(&program) && same).then_some((program, url, None));
     };
-    let mut rest = script.as_str();
-    let mut set = Vec::new();
-    for key in LAYOUT.iter().chain(&["PSEUDOLIFE_MCP_TOKEN_FILE"]) {
-        let value = rest.strip_prefix("$env:").and_then(|r| r.strip_prefix(key));
-        if let Some(value) = value.and_then(|value| value.strip_prefix('=')) {
-            let (value, behind) = powershell_text(value)?;
-            rest = behind.strip_prefix(';')?;
-            set.push((*key, value));
-        }
-    }
-    let (launcher, _) = powershell_text(rest.strip_prefix("& ")?)?;
+    let keys = LAYOUT.iter().chain(&["PSEUDOLIFE_MCP_TOKEN_FILE"]);
+    let (mut set, launcher) = wrapped(&script, keys)?;
     let chosen =
         |(key, value): &(&str, String)| *key == "PSEUDOLIFE_SHIM_LAUNCHER" && *value == launcher;
     let same = !set.is_empty()
@@ -1266,7 +1273,59 @@ fn own_action(xml: &str) -> Option<(String, Option<String>)> {
         && windows_wrapper(&set, &scheduled(&launcher, &url)).ok()? == script
         && wrapper_arguments(&script) == arguments;
     let file = set.pop().filter(|(key, _)| !LAYOUT.contains(key));
-    same.then_some((url, file.map(|(_, file)| file)))
+    same.then_some((launcher, url, file.map(|(_, file)| file)))
+}
+
+/// The variables that a wrapper's script sets, of `keys` in their order, and
+/// the program that it starts.
+fn wrapped<'k>(
+    script: &str,
+    keys: impl Iterator<Item = &'k &'static str>,
+) -> Option<(Vec<(&'static str, String)>, String)> {
+    let mut rest = script;
+    let mut set = Vec::new();
+    for key in keys {
+        let value = rest.strip_prefix("$env:").and_then(|r| r.strip_prefix(key));
+        if let Some(value) = value.and_then(|value| value.strip_prefix('=')) {
+            let (value, behind) = powershell_text(value)?;
+            rest = behind.strip_prefix(';')?;
+            set.push((*key, value));
+        }
+    }
+    let (launcher, _) = powershell_text(rest.strip_prefix("& ")?)?;
+    Some((set, launcher))
+}
+
+/// The launcher that a task starts, when `backup --schedule` writes exactly
+/// this action, looked at as [`own_action`] does.
+pub(crate) fn own_backup(xml: &str) -> Option<PathBuf> {
+    use backup_job::{DOCKER, HEADLESS, job};
+    if !one_action(xml) {
+        return None;
+    }
+    let host = xml_unescape(between(xml, "<Command>", "</Command>")?);
+    let arguments = xml_unescape(between(xml, "<Arguments>", "</Arguments>")?);
+    let (program, rest) = arguments
+        .strip_prefix(HEADLESS)?
+        .strip_prefix('"')?
+        .split_once("\" ")?;
+    let (launcher, written) = match windows_script(rest) {
+        None => (
+            program.to_owned(),
+            windows_arguments(&job(program)).ok()? == rest,
+        ),
+        Some(script) => {
+            let keys = LAYOUT.iter().chain(DOCKER).chain(&["PSEUDOLIFE_DOCKER"]);
+            let (set, launcher) = wrapped(&script, keys)?;
+            let same = !set.is_empty()
+                && program.ends_with(crate::windows_powershell::PROGRAM)
+                && windows_wrapper(&set, &job(&launcher)).ok()? == script
+                && wrapper_arguments(&script) == rest;
+            (launcher, same)
+        }
+    };
+    let host = host.to_lowercase().ends_with(r"\system32\conhost.exe");
+    (host && written).then(|| PathBuf::from(launcher))
 }
 
 /// How many programs a task starts, and how many other actions it has. Every
@@ -1372,6 +1431,78 @@ fn windows_definition(host: &Host, task: &str) -> Option<String> {
     String::from_utf8(decode_base64(&text)?)
         .ok()
         .filter(|xml| code == 0 && !xml.is_empty())
+}
+
+/// What Task Scheduler says a task is.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Definition {
+    Xml(String),
+    /// It is there, and its definition could not be read.
+    Unreadable,
+    /// It is there, and Windows does not let this account see it.
+    Hidden,
+}
+
+/// The name and definition of every task in the root folder of Task Scheduler
+/// that this user can see, as [`windows_definition`] reads one. The list
+/// leaves a hidden task out, so each of `names` that is not in it is asked
+/// for by itself. An empty folder is not an error, though PowerShell reports
+/// it as one.
+pub(crate) type WindowsTasks = Vec<(String, Definition)>;
+pub(crate) fn windows_tasks(names: &[&str]) -> std::result::Result<WindowsTasks, String> {
+    // 0x80070002 and 0x80070003 say that there is no such task, 0x80070005
+    // that this account may not see it.
+    const SCRIPT: &str = "$ErrorActionPreference='Stop';$e={param($s)[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s))};try{$all=@(Get-ScheduledTask -TaskPath '\\')}catch{if($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*'){$all=@()}else{throw}};foreach($t in $all){try{$x=Export-ScheduledTask -TaskPath '\\' -TaskName $t.TaskName}catch{$x=''};[Console]::Out.WriteLine((& $e $t.TaskName)+' '+(& $e $x))};$seen=@($all|ForEach-Object{$_.TaskName});$s=New-Object -ComObject Schedule.Service;$s.Connect();$f=$s.GetFolder('\\');foreach($n in @(NAMES)){if($seen -contains $n){continue};try{$null=$f.GetTask($n);$k='?'}catch{$c=$_.Exception.HResult;for($i=$_.Exception;$i;$i=$i.InnerException){if($i -is [Runtime.InteropServices.COMException]){$c=$i.HResult;break}};if($c -eq -2147024894 -or $c -eq -2147024893){continue};$k=if($c -eq -2147024891){'!'}else{'?'}};[Console]::Out.WriteLine((& $e $n)+' '+$k)}";
+    let names = names
+        .iter()
+        .map(|name| powershell_literal(name))
+        .collect::<Result<Vec<_>>>()
+        .map_err(|why| why.to_string())?;
+    let (code, said) = seams::run_cli(
+        &crate::windows_powershell::encoded(&SCRIPT.replace("NAMES", &names.join(",")))?,
+        None,
+        60,
+        false,
+    );
+    if code != 0 {
+        let why = said.lines().next().unwrap_or_default();
+        return Err(format!("Task Scheduler did not list its tasks ({why})"));
+    }
+    listed_tasks(&said).ok_or_else(|| "the list of scheduled tasks could not be read".to_owned())
+}
+
+/// The lines that [`windows_tasks`] has PowerShell write.
+fn listed_tasks(said: &str) -> Option<WindowsTasks> {
+    let text = |encoded: &str| String::from_utf8(decode_base64(encoded)?).ok();
+    said.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| match line.split_once(' ') {
+            Some((name, "!")) => Some((text(name)?, Definition::Hidden)),
+            Some((name, "?")) => Some((text(name)?, Definition::Unreadable)),
+            Some((name, xml)) => Some((text(name)?, Definition::Xml(text(xml)?))),
+            None => Some((text(line)?, Definition::Unreadable)),
+        })
+        .collect()
+}
+
+/// What a task runs, in clear text: all of its actions, with every script
+/// that they hold in an encoded form.
+pub(crate) fn task_text(xml: &str) -> String {
+    let actions = between(xml, "<Actions", "</Actions>").unwrap_or(xml);
+    let mut text = xml_unescape(actions);
+    let scripts: Vec<String> = text
+        .split("-EncodedCommand ")
+        .skip(1)
+        // Also when the user added something behind it.
+        .filter_map(|rest| rest.split(|c: char| c.is_whitespace() || c == '<').next())
+        .filter_map(|encoded| windows_script(&format!("-EncodedCommand {encoded}")))
+        .collect();
+    for script in scripts {
+        text.push('\n');
+        text.push_str(&script);
+    }
+    text
 }
 
 /// Whether a daily task that starts at `start` misses a run that one of
@@ -1951,6 +2082,30 @@ mod tests {
             .collect::<Result<Vec<_>>>()?
             .join(" ");
         Ok((argv[0].clone(), arguments))
+    }
+
+    /// A task whose definition cannot be read is one that is there.
+    #[test]
+    fn a_task_that_cannot_be_read_is_listed_without_its_definition() {
+        let listed = listed_tasks("YQ== PHgvPg==\r\nYg== \r\n").unwrap();
+        let task = |name: &str, definition| (name.to_owned(), definition);
+        assert_eq!(
+            listed,
+            [
+                task("a", Definition::Xml("<x/>".into())),
+                task("b", Definition::Unreadable)
+            ]
+        );
+        // One that only an answer to its own name shows.
+        assert_eq!(
+            listed_tasks("YQ== !\nYg== ?\n").unwrap(),
+            [
+                task("a", Definition::Hidden),
+                task("b", Definition::Unreadable)
+            ]
+        );
+        assert_eq!(listed_tasks(""), Some(Vec::new()));
+        assert_eq!(listed_tasks("not base64"), None);
     }
 
     #[test]

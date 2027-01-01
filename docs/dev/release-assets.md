@@ -78,14 +78,11 @@ the release's `ops/` directory without rewriting their contents:
 - `docker-compose.rust-ghcr.yml`
 - `Dockerfile.extractor`
 
-The Rust GHCR overlay resolves the extractor build context to this bundle
-directory and its `Dockerfile.extractor`. That Dockerfile has no local
-`COPY` inputs; it downloads its GGUF in a build stage and copies it into
-the llama.cpp server image. A fresh native install builds this sidecar
-locally, just as the existing installer does; it needs network access for
-the first build but no Python. The sidecar has no published GHCR image
-contract. Daemon-only updates keep it unchanged. Future local extractor
-build inputs must be added to this bundle before release.
+Nothing in the bundle builds the extractor: its service runs the llama.cpp
+project's image, pinned by digest, and downloads its GGUF into a volume.
+`Dockerfile.extractor` stays in the bundle because clients up to 0.35.0 refuse
+a bundle without it. `update` recreates the extractor only to move a model out
+of an image that such a release built (`rust/shim/src/cli/extractor_model.rs`).
 
 The disposable development stack `docker-compose.rust.yml` is excluded.
 Release-mode consumers no longer need a Python wheel to obtain compose
