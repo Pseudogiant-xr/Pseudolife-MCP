@@ -2764,3 +2764,74 @@ async fn a_dream_waits_for_an_earlier_hand_edit_before_reading_notes() {
     )
     .await;
 }
+
+/// A change lands in the bank, but the call goes away before the COMMIT's
+/// answer: memory still holds the older state. A hand edit behind it is
+/// refused once and waits. A dream that starts now must not save that edit
+/// and the history from memory over the change, or a stop makes it lasting.
+async fn dream_after_an_unanswered_commit(edited: &str) {
+    use crate::dream::flight::Trigger;
+    use crate::fact_resolve::{ResolveArgs, cortex_resolve};
+    use crate::fact_set::{CortexWriteArgs, cortex_write};
+    use crate::store::gate_tests::open;
+
+    let f = open(
+        "unanswered",
+        "memory:\n  cortex:\n    dream_slot_match_threshold: 0.0\n",
+    )
+    .await;
+    fact(&f.app, "Dana", "desk", "one", Some("user")).await;
+    fact(&f.app, "Dana", "desk", "two", None).await;
+    fact(&f.app, "Dana", "office", "south", Some("user")).await;
+    let (reached, _go) = gap::install("commit-reply");
+    let accept = ResolveArgs::new("Dana", "desk", true);
+    let mut call = Box::pin(cortex_resolve(&f.svc, &f.ready, accept));
+    tokio::select! {
+        _ = reached.notified() => {}
+        out = &mut call => panic!("missed the COMMIT: {out:?}"),
+    }
+    drop(call);
+    let accepted = [("two".to_string(), "current".to_string())];
+    assert_eq!(saved(&f.ready, "Dana", "desk").await, accepted);
+    assert_ne!(values(&f.ready, "Dana", "desk"), accepted);
+
+    fail_slot(&f.ready, edited).await;
+    let mut edit = CortexWriteArgs::new("Dana", edited, "three");
+    edit.support = Some("user".into());
+    let edit = cortex_write(&f.svc, &f.ready, &caller(), "hand".into(), edit).await;
+    assert!(edit.is_err(), "{edit:?}");
+    mend_slot(&f.ready).await;
+
+    let who = caller();
+    let config = f.svc.runtime_config();
+    let flight = f.ready.dream_run.flight.begin(Trigger::Sweep, 1.0).unwrap();
+    let extractor = Extractor::NoOp;
+    let dream = Box::pin(dream_run(
+        &f.svc, &config, &f.ready, &who, "fixture", &extractor, None, flight,
+    ))
+    .await;
+    // The reopened daemon starts without the doubt, as a new process does.
+    crate::txn::set_commit_outcome_unknown_for_test(false);
+    let f = Box::pin(f.reopen()).await;
+    let snap = f.ready.cortex.snapshot();
+    let lines = snap.supersession_log.iter();
+    let lines = lines.filter(|e| e["attribute"] == "desk" && e["new_value"] == "two");
+    assert_eq!(
+        (values(&f.ready, "Dana", "desk"), lines.count()),
+        (accepted.to_vec(), 2),
+        "the accepted value, and its history: the dispute and the accept"
+    );
+    assert!(dream.is_err(), "{dream:?}");
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_dream_never_saves_an_older_history_over_an_unanswered_commit() {
+    Box::pin(dream_after_an_unanswered_commit("office")).await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_dream_never_saves_an_older_slot_over_an_unanswered_commit() {
+    Box::pin(dream_after_an_unanswered_commit("desk")).await;
+}

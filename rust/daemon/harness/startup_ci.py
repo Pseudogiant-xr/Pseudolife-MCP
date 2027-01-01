@@ -226,6 +226,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::rollback_recorded::later::a_dream_stops_if_a_pending_hand_edit_still_cannot_be_saved_at_restart",
     "dream::run::preimage_tests::rollback_recorded::later::a_dream_waits_for_an_earlier_hand_edit_before_reading_notes",
     "dream::run::preimage_tests::rollback_recorded::later::an_undo_waits_for_an_earlier_hand_edit_at_restart",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_never_saves_an_older_history_over_an_unanswered_commit",
+    "dream::run::preimage_tests::rollback_recorded::later::a_dream_never_saves_an_older_slot_over_an_unanswered_commit",
     "dream::run::preimage_tests::rollback_recorded::later::a_named_empty_failure_is_the_only_run_undone",
     "dream::run::preimage_tests::rollback_recorded::later::an_event_only_pass_never_undoes_the_previous_dream",
     "dream::run::preimage_tests::rollback_recorded::later::an_orphan_with_work_is_undoable_past_atomic_empty_runs",
