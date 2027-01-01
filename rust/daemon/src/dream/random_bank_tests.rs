@@ -1342,6 +1342,22 @@ async fn check(runner: &mut Runner, seed: u64, steps: Vec<Step>, found: &mut Vec
     eprintln!("seed={seed} done");
 }
 
+/// Seed 3002: the second dream's only claim is too long for a list. The real
+/// pass counts that and finishes, so the undo takes that empty run and not the
+/// dream before it. [`dream`] has to end its run the same way.
+fn refused_entry() -> Vec<Step> {
+    [
+        Set(ROLE, "violin"),
+        Store(11),
+        Dream(11, Claims::Both("harbor", "harbor")),
+        Store(31),
+        Dream(31, Claims::Entry(LIST, SCROLL)),
+        Undo,
+    ]
+    .map(plain)
+    .into()
+}
+
 #[tokio::test]
 #[ignore = "startup_ci.py supplies a disposable bank and the offline embedder"]
 async fn bank_operations() {
@@ -1369,6 +1385,9 @@ async fn bank_operations() {
             Some((_, d)) if known(&steps, &d) == Some(issue) => {}
             Some((_, d)) => found.push(format!("known #{issue} changed: {d:#?}")),
         }
+    }
+    if let Some((_, d)) = Box::pin(runner.play(&refused_entry())).await {
+        found.push(format!("an undo after a refused entry: {d:#?}"));
     }
     for seed in seeds {
         if Instant::now() > last {
