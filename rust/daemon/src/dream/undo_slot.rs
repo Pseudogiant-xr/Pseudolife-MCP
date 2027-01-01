@@ -789,9 +789,11 @@ impl<'a> SlotUndo<'a> {
     fn remove_added(&mut self, row: &Slot) -> String {
         let (e, a, now) = (&row.entity, &row.attribute, self.stamp.now);
         let converted = row.prev_kind.as_deref() == Some("scalar") && !row.prev().is_empty();
-        // The list took the single value in. One beside it now was set since,
-        // also when it has the same text (#2784).
-        if converted && self.scalar(row).is_some() {
+        // The list took the single value in. One set since stays, also when it
+        // has the same text (#2784). An older one only came back under its old
+        // name, and the value the dream took gives it no place.
+        let later = |i| since(self.rec(i)) > row.at;
+        if converted && self.scalar(row).is_some_and(later) {
             return CHANGED_LATER.into();
         }
         let mut outcome = REVERTED;
