@@ -35,7 +35,7 @@ Pseudolife 会在后台把智能体保存的笔记整理成当前的事实。它
 
 ## 快速开始
 
-你需要 Docker、git,以及至少一个支持 MCP 的编码智能体。运行记忆库的机器必须使用 64 位的 Intel 或 AMD 处理器:[所需条件](../../README.md#what-it-needs)。在 Linux 或 macOS 上:
+你需要 Docker、git,以及至少一个支持 MCP 的编码智能体。运行记忆库的机器必须使用 64 位的 Intel、AMD 或 ARM 处理器:[所需条件](../../README.md#what-it-needs)。在 Linux 或 macOS 上:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git

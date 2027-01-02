@@ -60,7 +60,7 @@ Docker. Read the numbers for disk, memory and time before you install:
 ## Quickstart
 
 You need Docker, git and at least one coding agent that speaks MCP. The
-machine that runs the memory bank must have a 64-bit Intel or AMD
+machine that runs the memory bank must have a 64-bit Intel, AMD or ARM
 processor: [what it needs](../../README.md#what-it-needs). On Linux or
 macOS:
 

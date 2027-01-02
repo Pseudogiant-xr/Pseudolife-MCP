@@ -5665,8 +5665,8 @@ again, the message names it instead of saying nothing was written.
   itself);
 - a missing database;
 - a lite bank, which needs the Docker install;
-- a run while another update, restore or backup holds the update lock (the
-  refusal names that process's pid).
+- a run while another update, restore, backup or move holds the update lock
+  (the refusal names that process's pid).
 
 **Rotation.** Rotation looks only at files with this command's exact names
 (`pseudolife_memory-<date>-<time>-<8 hex>.sql.gz` and
@@ -7257,9 +7257,9 @@ release number (`N.N.N`) is installed, never a pre-release or anything else
 an unauthenticated `/health` might carry. It reads no knob and no
 board, and needs no bearer: running sessions keep their runtime and new
 sessions start on the new one, so nothing is recreated under anyone.
-Exit codes: 0 updated, 3 current, 4 another update holds the update lock,
-2 the daemon did not answer (or reported no version), 5 a client step
-failed. `--tag` is refused with `--unattended` here, since the run follows
+Exit codes: 0 updated, 3 current, 4 another update, restore, backup or move
+holds the update lock, 2 the daemon did not answer (or reported no version),
+5 a client step failed. `--tag` is refused with `--unattended` here, since the run follows
 the daemon. Every run appends to `~/.pseudolife-mcp/unattended-update.log`.
 
 `--schedule` refuses on a client machine whose daemon does not answer

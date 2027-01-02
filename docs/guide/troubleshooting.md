@@ -47,9 +47,10 @@ An installer that stops names what it found and the fix:
   Where a Compose override publishes the daemon on another port, the
   installer waits for it at the address that Docker reports. If the
   installer says that a port belongs to another service, stop or
-  reconfigure that service and rerun. If it says that no service answers
-  on the port, a service that stopped a moment ago most likely held it:
-  rerun in about a minute.
+  reconfigure that service and rerun. If a port is taken but no service
+  answers on it, the installer waits up to 70 seconds for it to become
+  free. If the installer then stops, a service that stopped a moment ago
+  most likely held the port: rerun in about a minute.
 - **The first install is slow or large.** The daemon downloads about
   2.5 GB of models once, before its first start, into a Docker volume of
   their own. The `sidecar` extractor adds a model of about 5.3 GB in another

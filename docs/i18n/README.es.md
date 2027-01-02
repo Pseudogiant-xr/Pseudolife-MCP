@@ -56,7 +56,7 @@ instalar: [What it costs](../../README.md#what-it-costs).
 
 Necesitas Docker, git y al menos un agente de programación compatible con
 MCP. La máquina que ejecuta el banco de memoria debe tener un procesador
-Intel o AMD de 64 bits: [lo que necesita](../../README.md#what-it-needs).
+Intel, AMD o ARM de 64 bits: [lo que necesita](../../README.md#what-it-needs).
 En Linux o macOS:
 
 ```bash
