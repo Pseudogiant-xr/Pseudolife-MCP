@@ -356,15 +356,20 @@ fn plain_version(data: &Value) -> Option<&str> {
     if data["draft"] != false || data["prerelease"] != false {
         return None;
     }
-    let version = data["tag_name"].as_str()?.strip_prefix('v')?;
+    let version = data["tag_name"]
+        .as_str()
+        .and_then(|s| s.strip_prefix('v'))?;
     // Mirror update::plain_release and update::version_key's integer range.
     let parts: Vec<_> = version.split('.').collect();
-    (version_shape(version)
-        && (2..=4).contains(&parts.len())
-        && parts.iter().all(|s| {
-            !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u64>().is_ok()
-        }))
-    .then_some(version)
+    if !version_shape(version)
+        || !(2..=4).contains(&parts.len())
+        || parts.iter().any(|s| {
+            s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) || s.parse::<u64>().is_err()
+        })
+    {
+        return None;
+    }
+    Some(version)
 }
 
 fn release_metadata(data: &Value) -> FetchResult {
