@@ -526,7 +526,7 @@ volumes:
                     return
                 body = json.dumps({"tag_name": self.path.rsplit("/", 1)[-1], "draft": False}).encode()
             elif self.path == "/health":
-                if current.get("archived_python") and current.get("bridge_health_offline"):
+                if current.get("health_offline") or current.get("archived_python") and current.get("bridge_health_offline"):
                     self.send_response(503)
                     self.end_headers()
                     return

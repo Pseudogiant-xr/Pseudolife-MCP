@@ -259,8 +259,7 @@ impl Update {
     }
 
     /// This Docker engine in the record's name. The record asks long before
-    /// the note does, so a Docker that did not answer then says nothing about
-    /// the note: that one asks again.
+    /// the note does; the note asks for itself and never uses this answer.
     pub(super) fn record_engine(&self, seconds: u64) -> Option<&str> {
         self.record_engine
             .get_or_init(|| match self.docker_engine.get() {
@@ -274,10 +273,7 @@ impl Update {
     /// it is (a socket proxy may refuse `docker info`): then a note could be
     /// another engine's, so none is written and none is read.
     fn note_path(&self) -> Option<PathBuf> {
-        let engine = self.docker_engine.get_or_init(|| {
-            let known = self.record_engine.get().cloned().flatten();
-            known.or_else(|| self.ask_engine(60))
-        });
+        let engine = self.docker_engine.get_or_init(|| self.ask_engine(60));
         engine
             .as_ref()
             .map(|engine| self.engine_dir().join(format!("{PREFIX}{engine}.json")))

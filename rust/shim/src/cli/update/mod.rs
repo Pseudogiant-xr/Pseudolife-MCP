@@ -415,9 +415,6 @@ pub(crate) struct Update {
     interrupted_said: bool,
     /// What this run writes down about itself (`record`).
     record: Option<record::Recorder>,
-    /// What a program printed that the error of this run repeats: the record
-    /// keeps it only in plain words.
-    quoted: std::cell::RefCell<Option<String>>,
     /// A hash of the Docker engine's ID, asked once.
     docker_engine: std::cell::OnceCell<Option<String>>,
     /// The same as the record asked for it.
@@ -759,7 +756,6 @@ impl Update {
             interrupted: None,
             interrupted_said: false,
             record: None,
-            quoted: std::cell::RefCell::new(None),
             docker_engine: std::cell::OnceCell::new(),
             record_engine: std::cell::OnceCell::new(),
             discovered: None,

@@ -1469,11 +1469,8 @@ async fn diagnose(
     );
     put(&mut report, "path_resolution", resolution);
     // Where the last update's way back is written, while it still applies.
-    let running = report
-        .get("daemon_version")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    if let Some(line) = super::update::record::way_back(running.as_deref()) {
+    let running = health.as_ref().and_then(|health| health.get("version"));
+    if let Some(line) = super::update::record::way_back(running.and_then(Value::as_str)) {
         put(&mut report, "way_back", json!(line));
     }
     // A store the retired tunnel command left: one informational pointer

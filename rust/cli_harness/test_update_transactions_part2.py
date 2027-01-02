@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -260,6 +261,85 @@ def test_an_update_writes_down_what_it_did_and_the_way_back(tmp_path):
         _edit(state_path, lambda state: state.update(target_version="0.21.0"))
         checked = run_arm(repo, env, binary, ["--check", "--tag", "0.21.1", "--json"])
         assert "the commands are in" not in checked.stdout, checked.stdout
+        # Nor does a doctor that has no login for the server.
+        env.pop("PSEUDOLIFE_MCP_TOKEN")
+        doctor = subprocess.run([binary, "doctor"], env=env, cwd=repo, capture_output=True, text=True, timeout=60)
+        assert "BearerMissing" in doctor.stdout, doctor.stdout + doctor.stderr
+        assert "the commands are in" not in doctor.stdout, doctor.stdout
+
+
+def test_the_way_back_works_from_any_folder(tmp_path):
+    # The terminal's own folder is gone with the terminal.
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        _edit(state_path, lambda state: _rust_host(state, env))
+        given = Path("ops/.env")
+        assert (repo / given).is_file()
+        result = run_arm(repo, env, binary, ["--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "1",
+                                             "--env-file", str(given)])
+        assert result.returncode == 0, result.stdout + result.stderr
+        named = re.findall(r"--env-file' '([^']+)'", "\n".join(_commands(way_back_text(env))))
+        assert named and all(Path(name).is_absolute() and Path(name).is_file() for name in named), way_back_text(env)
+
+
+def test_a_nightly_run_that_finds_the_server_down_is_written_down(tmp_path):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        _edit(state_path, lambda state: _rust_host(state, env))
+        idle = run_arm(repo, env, binary, ["--tag", "0.21.0", "--daemon-only", "--json"])
+        assert idle.returncode in (0, 3), idle.stdout + idle.stderr
+        before = update_record(env)
+        assert before["run"]["outcome"] == "current", before
+        _edit(state_path, lambda state: state.update(health_offline=True))
+        args = ["--unattended", "--tag", "0.21.1", "--json"]
+        # Another run's record is left alone.
+        with _held_update_lock(env):
+            assert run_arm(repo, env, binary, args).returncode == 2
+        assert update_record(env) == before
+        nightly = run_arm(repo, env, binary, args)
+        assert nightly.returncode == 2, nightly.stdout + nightly.stderr
+        run = update_record(env)["run"]
+        assert run["id"] != before["run"]["id"], run
+        assert (run["started_by"], run["outcome"], run["exit_code"], run["server"]) == (
+            "schedule", "refused", 2, "unchanged"), run
+        assert run["ended_at"] is not None and run["message"], run
+
+
+def test_the_note_of_a_cut_update_is_the_same_without_a_record(tmp_path):
+    # The next run repairs a cut update from its note alone.
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    notes = []
+    for name in ("record", "no-record"):
+        root = tmp_path / name
+        root.mkdir()
+        with host(root) as (repo, env, state_path):
+            env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+            _edit(state_path, lambda state: (_rust_host(state, env), state.update(wait_for_rust=True)))
+            folder = Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update-engine"
+            in_the_way = []
+            if notes:
+                engine = notes[0][0].removeprefix("update-in-progress-").removesuffix(".json")
+                in_the_way = [folder / f"update-run-{engine}.json", folder / f"way-back-{engine}.txt"]
+                for path in in_the_way:
+                    path.mkdir()
+            _kill_at(binary, ["--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "50"], repo, env,
+                     state_path.with_name("rust-health-requested"))
+            for path in in_the_way:
+                path.rmdir()
+            assert (update_record(env) is None) == bool(in_the_way)
+            note, = _update_notes(env)
+            body = json.loads(note.read_text(encoding="utf-8"))
+            assert body.pop("updater")
+            text = json.dumps(body, sort_keys=True).replace(json.dumps(str(root))[1:-1], "ROOT")
+            notes.append((note.name, re.sub(r"[0-9a-f]{32}|\d{8}-\d{6}", "#", text)))
+    assert notes[0] == notes[1]
 
 
 @pytest.mark.parametrize("known", [True, False], ids=["named", "unnamed"])
@@ -363,7 +443,7 @@ def test_a_server_that_fails_its_check_is_written_down_as_replaced(tmp_path):
         assert result.returncode == 1, result.stdout + result.stderr
         record = update_record(env)
         assert (record["run"]["outcome"], record["run"]["server"]) == ("failed", "replacing"), record
-        assert record["run"]["message"].startswith("the daemon failed its expected version"), record
+        assert record["run"]["message"].startswith("the update failed at the check of the new server; "), record
         assert _commands(way_back_text(env)), record
 
 

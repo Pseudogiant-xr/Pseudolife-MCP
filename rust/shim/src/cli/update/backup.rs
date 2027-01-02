@@ -1247,8 +1247,6 @@ impl Update {
         );
         if code != 0 {
             self.docker_call(&["exec", pg, "rm", "-f", remote]);
-            self.quoted
-                .replace(Some(output_tail(output.trim(), secrets)));
             return Err(UpdateError::new(dump_failure(pg, code, &output, secrets)));
         }
         Ok(())

@@ -1314,26 +1314,54 @@ fn an_update_without_a_record_leaves_no_way_back_to_offer() {
 }
 
 #[test]
-fn a_docker_that_did_not_answer_the_record_is_asked_again_for_the_note() {
-    let host = Host::new(vec![(DAEMON_CONTAINER.into(), daemon(OLD, "running"))]);
-    let mut update = host.update();
-    let engine = host.engine.clone();
-    let asked = std::sync::atomic::AtomicUsize::new(0);
-    update.command_script = Some(Box::new(move |args| {
-        if args[0] == "info" && asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-            return (1, "the daemon is starting".into());
+fn the_note_is_the_same_whatever_became_of_the_record() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // The record asks first, and gets `answer`. The update runs on ENGINE:A.
+    let run = |answer: (i32, &'static str), in_the_way: &[String]| {
+        let host = Host::new(vec![(DAEMON_CONTAINER.into(), daemon(OLD, "running"))]);
+        let folder = host.data.join("update-engine");
+        for name in in_the_way {
+            fs::create_dir(folder.join(name)).unwrap();
         }
-        engine.lock().unwrap().answer(args)
-    }));
-    update.lock = Some(update.own_lock().unwrap());
-    update.record_begin();
-    update.interrupted = Some(note());
-    assert!(update.interrupted_save(Phase::Daemon).unwrap());
-    assert_eq!(host.notes().len(), 1);
-    // The record does without for this run: it read none at its begin.
-    update.record_replacing(None);
-    let folder = host.data.join("update-engine");
-    assert!(files(&folder, "update-run-").is_empty());
+        let mut update = host.update();
+        let (engine, asked) = (host.engine.clone(), AtomicUsize::new(0));
+        update.command_script = Some(Box::new(move |args| {
+            if args[0] == "info" && asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                return (answer.0, answer.1.into());
+            }
+            engine.lock().unwrap().answer(args)
+        }));
+        update.lock = Some(update.own_lock().unwrap());
+        update.record_begin();
+        update.interrupted = Some(note());
+        assert!(update.interrupted_save(Phase::Daemon).unwrap());
+        update.record_replacing(None);
+        let path = host.notes().remove(0);
+        let records = files(&folder, "update-run-").into_iter();
+        let servers: Vec<_> = records
+            .filter_map(|path| fs::read(path).ok())
+            .map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap())
+            .map(|record| record["run"]["server"].as_str().unwrap().to_owned())
+            .collect();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        (name, fs::read(&path).unwrap(), servers)
+    };
+    let (name, body, servers) = run((0, "ENGINE:A"), &[]);
+    assert_eq!(servers, ["replacing"]);
+    let own = name.strip_prefix(PREFIX).unwrap();
+    let in_the_way = [format!("update-run-{own}")];
+    for (case, answer, in_the_way, servers) in [
+        ("no answer", (1, "the daemon is starting"), &[][..], &[][..]),
+        // Docker was switched to another engine meanwhile. What runs there
+        // is not for this record to say.
+        ("another Docker", (0, "ENGINE:B"), &[], &["unchanged"]),
+        ("cannot be written", (0, "ENGINE:A"), &in_the_way, &[]),
+    ] {
+        let found = run(answer, in_the_way);
+        assert_eq!(found.0, name, "{case}");
+        assert_eq!(found.1, body, "{case}");
+        assert_eq!(found.2, servers, "{case}");
+    }
 }
 
 #[test]

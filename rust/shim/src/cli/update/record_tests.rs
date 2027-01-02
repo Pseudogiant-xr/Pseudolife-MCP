@@ -161,7 +161,10 @@ fn the_way_back_outlives_the_runs_that_replace_nothing() {
     drop(refused);
     let after = host.record();
     assert_eq!(after["run"]["outcome"], "refused");
-    assert_eq!(after["run"]["message"], "no. Nothing was changed");
+    assert_eq!(
+        after["run"]["message"],
+        "the update stopped before it changed anything; the terminal that ran it said why"
+    );
     assert_eq!(after["way_back"], before["way_back"]);
     assert_eq!(host.text(), text);
 }
@@ -379,12 +382,14 @@ fn a_scheduled_run_that_holds_off_leaves_the_record_as_it_is() {
     let record = host.record();
     assert_eq!(record["run"]["started_by"], "schedule");
     assert_eq!(names(&record), ["prepare", "backup"]);
-    assert_eq!(record["run"]["message"], "the backup failed");
+    assert_eq!(
+        record["run"]["message"],
+        "the update failed at the backup; unattended-update.log says why"
+    );
     assert_eq!(record["way_back"]["to"], "9.9.9");
     drop(update);
 
     // Once a container is replaced it is no longer a run that did nothing.
-    // Its message names no session.
     let mut update = scheduled();
     update.record_replacing(Some("docker compose PG"));
     assert_eq!(host.record()["run"]["server"], "replacing");
@@ -392,11 +397,7 @@ fn a_scheduled_run_that_holds_off_leaves_the_record_as_it_is() {
     let record = host.record();
     assert_eq!(record["run"]["outcome"], "needs_person");
     let message = record["run"]["message"].as_str().unwrap();
-    assert!(message.starts_with("held off: "), "{message}");
-    assert!(
-        !message.contains("W1") && !message.contains("box"),
-        "{message}"
-    );
+    assert!(message.contains("needs a person"), "{message}");
 }
 
 #[test]
@@ -665,73 +666,32 @@ fn a_run_without_the_lock_leaves_another_runs_record_alone() {
 }
 
 #[test]
-fn what_is_shown_to_people_holds_no_folder_address_or_secret() {
-    let (home, data, other) = if cfg!(windows) {
-        (r"C:\Home\A B", r"C:\Home\A B\data", r"D:\x\y.json")
-    } else {
-        ("/home/a b", "/home/a b/data", "/srv/x/y.json")
-    };
-    let places = [PathBuf::from(data), PathBuf::from(home)];
-    for (said, shown) in [
-        (
-            "cannot read {data}/f.json; retry",
-            "cannot read f.json; retry",
-        ),
-        ("see ({other}).", "see (y.json)."),
-        ("run with --env-file={other}", "run with y.json"),
-        ("postgres://u:p@h:5432/db refused", "(address) refused"),
-        ("asked http://192.0.2.1:8765/health", "asked (address)"),
-        ("no answer from 192.0.2.1.", "no answer from (address)."),
-        ("no answer from 192.0.2.1:8765", "no answer from (address)"),
-        (
-            "no answer from [2001:db8::1]:8765",
-            "no answer from (address)",
-        ),
-        ("no answer from 2001:db8::1", "no answer from (address)"),
-        (
-            "no answer from db.example.com:5432",
-            "no answer from (address)",
-        ),
-        (
-            "release 9.9.9 at 12:30 exit: 4",
-            "release 9.9.9 at 12:30 exit: 4",
-        ),
-        (
-            "see https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues",
-            "see https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues",
-        ),
-        ("PGPASSWORD=abc was set", "(hidden) was set"),
-        (
-            "the schema is 60/61 and/or newer",
-            "the schema is 60/61 and/or newer",
-        ),
-        (
-            "run pseudolife-mcp update again",
-            "run pseudolife-mcp update again",
-        ),
-    ] {
-        let said = said.replace("{data}", data).replace("{other}", other);
-        assert_eq!(public(&said, &places, MESSAGE_LIMIT), shown, "{said}");
-    }
-    assert_eq!(
-        public(&"ä".repeat(600), &[], MESSAGE_LIMIT).chars().count(),
-        500
-    );
-}
-
-#[test]
-fn what_a_program_said_is_written_down_in_plain_words_only() {
+fn what_is_shown_to_people_repeats_nothing_of_an_error() {
     let host = Host::new();
-    let mut update = host.run();
-    let said = "connection refused by db.example.com with key abc123";
-    update.quoted.replace(Some(said.into()));
-    let error = UpdateError::new(format!("the check failed: {said}; nothing was deployed"));
-    update.record_failed(&error);
-    let message = host.record()["run"]["message"].as_str().unwrap().to_owned();
-    assert_eq!(
-        message,
-        "the check failed: connection refused by ...; nothing was deployed"
-    );
+    for scheduled in [false, true] {
+        let mut update = host.run();
+        let run = &mut update.record.as_mut().unwrap().record.run;
+        run.started_by = if scheduled { "schedule" } else { "command" }.into();
+        update.record_step(step::BACKUP);
+        update.report.codex_reapproval = "approve /client-files/My Plugin".into();
+        update.record_failed(&UpdateError::new("cannot read /client-files/My Plugin"));
+        let record = host.record();
+        let why = if scheduled {
+            "unattended-update.log says why"
+        } else {
+            "the terminal that ran it said why"
+        };
+        assert_eq!(
+            record["run"]["message"],
+            format!("the update failed at the backup; {why}")
+        );
+        assert_eq!(record["run"]["todo"][0]["code"], "codex_hooks");
+        let shown = record["run"].to_string();
+        assert!(
+            !shown.contains("client-files") && !shown.contains("My Plugin"),
+            "{shown}"
+        );
+    }
 }
 
 #[test]

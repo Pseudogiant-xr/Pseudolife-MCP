@@ -836,7 +836,8 @@ impl Update {
             .as_str()
             .map(PathBuf::from);
         let env_files = if let Some(file) = &self.o.env_file {
-            vec![file.clone()]
+            // The way back is also run from another folder.
+            vec![std::path::absolute(file).unwrap_or_else(|_| file.clone())]
         } else if !labelled.is_empty() {
             labelled.clone()
         } else {
@@ -3199,7 +3200,6 @@ impl Update {
             return Ok(());
         }
         let detail = out.trim().lines().last().unwrap_or("").trim().to_owned();
-        self.quoted.replace(Some(detail.clone()));
         if code == CHECK_UNSUPPORTED {
             return Err(UpdateError::usage(format!(
                 "the Rust daemon does not support this bank's configuration: {detail}; nothing was deployed"
@@ -3218,7 +3218,6 @@ impl Update {
         self.warn(format!(
             "could not check this bank's configuration against {image} (exit {code}); the health gate checks the new daemon instead"
         ));
-        self.quoted.take();
         Ok(())
     }
     /// Install the pinned models into the daemon's model volume before backup.

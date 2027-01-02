@@ -36,8 +36,6 @@ const TEXT_PREFIX: &str = "way-back-";
 const FORMAT: u64 = 1;
 /// More than any record; what is larger is not ours.
 const LIMIT: usize = 256 * 1024;
-const MESSAGE_LIMIT: usize = 500;
-const TODO_LIMIT: usize = 2000;
 
 pub(super) mod step {
     pub const PREPARE: &str = "prepare";
@@ -410,80 +408,6 @@ fn bank_options(postgres: &Value, daemon: &Value) -> Option<String> {
     Some(options)
 }
 
-/// `text` for the `run` part: without folders, addresses and secrets, and not
-/// longer than `limit`. `places` are the folders that may hold a space.
-fn public(text: &str, places: &[PathBuf], limit: usize) -> String {
-    let mut text = text.to_owned();
-    for place in places.iter().filter(|place| place.file_name().is_some()) {
-        let place = place.to_string_lossy();
-        text = text.replace(&*place, "~");
-        if cfg!(windows) {
-            text = text.replace(&place.replace('\\', "/"), "~");
-        }
-    }
-    let word = |word: &str| -> String {
-        let core = word
-            .trim_start_matches(['(', '\'', '"', '`'])
-            .trim_end_matches([')', '\'', '"', '`', ',', ';', ':', '.', '?']);
-        let lower = core.to_ascii_lowercase();
-        let absolute = |path: &str| {
-            path.starts_with('~')
-                || path.contains('\\')
-                || path.strip_prefix('/').is_some_and(|p| p.contains('/'))
-                || path.get(1..3) == Some(":/")
-        };
-        let host = core.rsplit_once(':').filter(|(host, port)| {
-            (2..=5).contains(&port.len())
-                && port.bytes().all(|b| b.is_ascii_digit())
-                && host.contains(|c: char| c.is_ascii_alphabetic() || c == '.')
-                && host
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
-        });
-        let address = core
-            .trim_matches(['[', ']'])
-            .parse::<std::net::IpAddr>()
-            .is_ok()
-            || core.parse::<std::net::SocketAddr>().is_ok()
-            || host.is_some();
-        let shown = if address {
-            "(address)"
-        } else if core.contains("://") {
-            if core.starts_with("https://github.com/Pseudogiant-xr/") {
-                return word.to_owned();
-            }
-            "(address)"
-        } else if ["password=", "token=", "tokens=", "secret="]
-            .iter()
-            .any(|key| lower.contains(key))
-        {
-            "(hidden)"
-        } else if absolute(core) || core.split('=').skip(1).any(absolute) {
-            core.rsplit(['/', '\\', '\'', '"'])
-                .find(|part| !part.is_empty())
-                .unwrap_or("")
-        } else {
-            return word.to_owned();
-        };
-        word.replacen(core, shown, 1)
-    };
-    let text = text
-        .lines()
-        .map(|line| {
-            line.split_whitespace()
-                .map(word)
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    match text.char_indices().nth(limit) {
-        Some((end, _)) => text[..end].to_owned(),
-        None => text,
-    }
-}
-
 fn outcome_of(code: i32, attended_required: bool, run: &Run) -> &'static str {
     let unchanged = run.server == server::UNCHANGED;
     match code {
@@ -500,6 +424,31 @@ fn outcome_of(code: i32, attended_required: bool, run: &Run) -> &'static str {
         }
         _ => outcome::FAILED,
     }
+}
+
+/// What a page can say about an end that was no success. Only fixed words: an
+/// error can name folders, addresses and sessions, and the reason itself is
+/// where the run was watched.
+fn sentence(run: &Run) -> Option<String> {
+    let what = match run.outcome.as_deref()? {
+        outcome::UPDATED | outcome::CURRENT => return None,
+        outcome::APPS_FAILED => "a step for the apps on this computer failed",
+        outcome::REFUSED => "the update stopped before it changed anything",
+        outcome::NEEDS_PERSON => "the update needs a person: run pseudolife-mcp update yourself",
+        _ => match run.step.as_str() {
+            step::PREPARE => "the update failed while it prepared",
+            step::BACKUP => "the update failed at the backup",
+            step::POSTGRES => "the update failed while it replaced PostgreSQL's container",
+            step::SERVER => "the update failed while it replaced the server's container",
+            _ => "the update failed at the check of the new server",
+        },
+    };
+    let why = if run.started_by == "schedule" {
+        format!("{} says why", unattended::LOG_NAME)
+    } else {
+        "the terminal that ran it said why".into()
+    };
+    Some(format!("{what}; {why}"))
 }
 
 /// A run's hold on its record.
@@ -539,6 +488,12 @@ impl Update {
     /// own warning names that.
     fn record_paths(&self) -> Option<(PathBuf, PathBuf)> {
         let engine = self.record_engine(60)?;
+        // Docker was switched to another engine since this run began there:
+        // what it does now is not this record's.
+        let now = self.docker_engine.get().and_then(Option::as_deref);
+        if now.is_some_and(|now| now != engine) {
+            return None;
+        }
         let folder = self.engine_dir();
         Some((
             folder.join(format!("{PREFIX}{engine}.json")),
@@ -553,10 +508,7 @@ impl Update {
         let (path, text) = self.record_paths()?;
         let way = load(&path)?.way_back?;
         let to = way.to.as_deref();
-        if running.is_some_and(|running| to != Some(running))
-            || way.is_empty()
-            || !replaceable(&text)
-        {
+        if running.is_some_and(|running| to != Some(running)) || !replaceable(&text) {
             return None;
         }
         let written = crate::board::state::read(&text, LIMIT).ok()?;
@@ -888,56 +840,27 @@ impl Update {
             .as_ref()
             .is_some_and(|r| r.record.run.ended_at.is_none())
         {
-            let message = (!matches!(code, 0 | 3)).then(|| {
-                format!(
-                    "a step for the apps on this computer failed; run pseudolife-mcp update{} here again",
-                    if self.o.clients_only {
-                        " --clients-only"
-                    } else {
-                        ""
-                    }
-                )
-            });
-            self.record_end(code, false, message);
+            self.record_end(code, false);
         }
     }
 
-    /// The run ended with an error. Its first line says why.
+    /// The run ended with an error.
     pub(super) fn record_failed(&mut self, error: &UpdateError) {
         // A run that settled an earlier one has ended with no code of its own.
         if self
             .record
             .as_ref()
-            .is_none_or(|r| r.record.run.exit_code.is_some())
+            .is_some_and(|r| r.record.run.exit_code.is_none())
         {
-            return;
+            self.record_end(error.exit_code, error.attended_required);
         }
-        let mut said = error.message.clone();
-        if let Some(quoted) = self.quoted.take().filter(|quoted| !quoted.is_empty()) {
-            let plain = crate::pg::resolution::plain_words(&quoted);
-            said = said.replace(&quoted, plain.as_deref().unwrap_or("..."));
-        }
-        let first = if self.held_off(error.exit_code, error.attended_required) {
-            // Its reason names the sessions that work here.
-            "held off: a session works here, or the board could not be read; it tries again at the next scheduled run"
-        } else {
-            said.lines()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or_default()
-        };
-        let message = public(first, &self.record_places(), MESSAGE_LIMIT);
-        self.record_end(error.exit_code, error.attended_required, Some(message));
     }
 
     fn held_off(&self, code: u8, attended_required: bool) -> bool {
         self.o.unattended && code == unattended::HELD_OFF && !attended_required
     }
 
-    fn record_places(&self) -> [PathBuf; 2] {
-        [self.data(), home()]
-    }
-
-    fn record_end(&mut self, code: u8, attended_required: bool, message: Option<String>) {
+    fn record_end(&mut self, code: u8, attended_required: bool) {
         let idle = self.held_off(code, attended_required) || code == 3;
         let (Some(recorder), Some((path, _))) = (&self.record, self.record_paths()) else {
             return;
@@ -974,11 +897,7 @@ impl Update {
             .as_ref()
             .and_then(|report| report["state"].as_str())
             .map(str::to_owned);
-        let todo = public(
-            &self.report.codex_reapproval,
-            &self.record_places(),
-            TODO_LIMIT,
-        );
+        let codex = !self.report.codex_reapproval.is_empty();
         let Some(recorder) = self.record.as_mut() else {
             return;
         };
@@ -1007,9 +926,12 @@ impl Update {
         run.outcome = Some(outcome_of(code.into(), attended_required, run).into());
         run.exit_code = Some(code.into());
         run.ended_at = Some(now());
-        run.message = message;
-        if !todo.is_empty() {
-            run.todo = vec![json!({"code": "codex_hooks", "text": todo})];
+        run.message = sentence(run);
+        if codex {
+            run.todo = vec![json!({
+                "code": "codex_hooks",
+                "text": "Codex runs Pseudolife's hooks only after you approve them again; pseudolife-mcp doctor says how",
+            })];
         }
         self.record_save();
     }

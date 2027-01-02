@@ -442,7 +442,18 @@ pub(crate) fn run_unattended(update: &mut Update) -> Result<u8> {
     let result = run_inner(update, board_activity);
     match &result {
         Ok(code) => update.record_done(*code),
-        Err(error) => update.record_failed(error),
+        Err(error) => {
+            // It ended before it took the lock or began its record.
+            if update.record.is_none() && update.report.tier == "docker" {
+                if update.lock.is_none() {
+                    update.lock = update.own_lock().ok();
+                }
+                if update.lock.is_some() {
+                    update.record_begin_quietly();
+                }
+            }
+            update.record_failed(error);
+        }
     }
     // Before the job: its first run may want the lock.
     update.lock = None;
