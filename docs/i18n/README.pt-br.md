@@ -1,8 +1,8 @@
-<!-- i18n-sync: v22 -->
+<!-- i18n-sync: v23 -->
 
 # Pseudolife-MCP
 
-[README original em inglês](../../README.md) — sincronizado: v22 (2026-12-31)
+[README original em inglês](../../README.md) — sincronizado: v23 (2027-01-02)
 
 **Uma única memória de longo prazo que todos os seus agentes de programação compartilham, no seu próprio computador.**
 
