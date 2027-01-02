@@ -20,6 +20,6 @@
 # file names; its model is downloaded into a volume.
 services:
   pseudolife-pg:
-    image: ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.35.0
+    image: ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.36.0
   pseudolife-daemon:
     image: ghcr.io/pseudogiant-xr/pseudolife-daemon:${PSEUDOLIFE_IMAGE_TAG:-latest}

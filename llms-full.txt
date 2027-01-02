@@ -13235,6 +13235,21 @@ PostgreSQL's image gets such a tag when the update recreates its container.
 Of both, the newest `--keep-rollbacks` (default 2) stay
 ([what is removed](../runbooks/docker-disk-retention.md)).
 
+When the release also raised the bank's schema, the older server refuses the
+bank. Going back then takes two steps, in this order:
+
+1. Run the commands that the update printed under `Rolled-back deploy if ever
+   needed:`. The update prints them once, so keep that text. The older server
+   starts and waits, because the bank is still at the newer schema.
+2. Run `pseudolife-mcp restore --backup-file <dump> --state-archive
+   <state.tgz>` with the two files of the update's own backup.
+
+The restore alone is not enough: it starts the newer server again, and that
+server raises the restored bank's schema once more.
+`pseudolife-mcp update --tag <version> --allow-downgrade` refuses such a bank
+and changes nothing. What was stored after the update is then only in the
+safety backup that the restore makes.
+
 **An interrupted update.** If a release update is cut short (Ctrl+C, a
 closed window, a power cut), or its new server fails the health check, run
 `pseudolife-mcp update` again. Before it replaces a container, the update
@@ -13251,6 +13266,11 @@ that note first:
 
 Once the update is finished, that run also sets up [the daily
 backup](#the-daily-backup).
+
+An update that 0.35.0 or an older release started has no such note. When the
+next `pseudolife-mcp update` refuses after such an update was cut short, move
+your checkout to the new release (`git fetch --tags`, then
+`git checkout v<version>`) and run its installer.
 
 This never touches the bank's volumes or the backup, and it leaves a server
 alone that you rolled back by hand or that the installer replaced meanwhile.
