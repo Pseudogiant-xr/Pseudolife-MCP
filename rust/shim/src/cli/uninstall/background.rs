@@ -65,14 +65,58 @@ fn uses_us(machine: &Machine, command: &str) -> bool {
             .any(|word| machine.runs_us(word))
 }
 
-pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
+/// Returns the scheduled tasks that work on the bank itself, for
+/// [`scripts`].
+pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) -> Vec<String> {
     if cfg!(windows) {
-        tasks(machine, plan);
-    } else if cfg!(target_os = "macos") {
+        return tasks(machine, plan);
+    }
+    if cfg!(target_os = "macos") {
         agents(machine, plan);
     } else {
         units(machine, plan);
     }
+    Vec::new()
+}
+
+/// The tasks `names` run a script of a checkout for the bank, one of them its
+/// backup. They go when this command removes the bank's programs, and
+/// otherwise go on.
+pub(super) fn scripts<'a>(
+    machine: &'a Machine,
+    plan: &mut Plan<'a>,
+    names: Vec<String>,
+    bank_goes: bool,
+) {
+    for name in names {
+        if bank_goes {
+            add_task(machine, plan, name, Task::Script);
+        } else {
+            plan.stays(
+                GROUP,
+                format!("the scheduled task '{name}' (it works on a memory bank, which this command does not remove here). To remove it: schtasks /Delete /TN \"{name}\""),
+            );
+        }
+    }
+}
+
+/// The daily backup can have switched on that the user's jobs run while they
+/// are logged out. Comes after the jobs, and before the record that says so.
+pub(super) fn linger(plan: &mut Plan<'_>) {
+    use crate::cli::{backup::job, update::schedules::backup_job};
+    if !job::switched_on_linger() || !backup_job::linger_is_on() {
+        return;
+    }
+    plan.step(
+        GROUP,
+        "that your background jobs run while you are logged out, which the daily backup switched on (it stays on if a job of Pseudolife's stays)",
+        || {
+            if backup_job::end_linger() {
+                return Ok(());
+            }
+            Err("loginctl could not switch off that your background jobs run while you are logged out. Run loginctl disable-linger yourself to see why".into())
+        },
+    );
 }
 
 /// Whose a job is.
@@ -491,12 +535,96 @@ fn agents<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     }
 }
 
+/// What the tasks run that the scripts in `ops/` set up: all of it, in parts
+/// that only some releases wrote where a part begins with `?`. In it `@` is
+/// text within quotes and `#` a number, which those scripts filled in.
+const SCRIPTS: [(&str, &[&str]); 4] = [
+    // `ops/install-backup-task.ps1`.
+    (
+        "Pseudolife-MCP daily backup",
+        &[
+            r#"$log = '@'
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null
+"==> $(Get-Date -Format s) scheduled backup" | Out-File -Append -FilePath $log
+"#,
+            r#"?$checkout = '@'
+$head = try { git -C $checkout rev-parse --short HEAD 2>$null } catch { $null }
+"backup.ps1 from $checkout, checkout HEAD $(if ($head) { $head } else { 'unknown' })" |
+    Out-File -Append -FilePath $log
+"#,
+            r#"?$deadline = (Get-Date).AddSeconds(#)
+$ready = $false
+while ((Get-Date) -lt $deadline) {
+    $global:LASTEXITCODE = 1
+    docker exec pseudolife-mcp-postgres pg_isready -q *> $null
+    if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+    $left = ($deadline - (Get-Date)).TotalMilliseconds
+    Start-Sleep -Milliseconds ([Math]::Max(100, [Math]::Min(10000, $left)))
+}
+if (-not $ready -and # -gt 0) {
+    "Docker/Postgres not ready after #s; trying the backup anyway" |
+        Out-File -Append -FilePath $log
+}
+"#,
+            r"try { & '@\ops\backup.ps1'",
+            "? -OutDir '@'",
+            r#" *>> $log }
+catch { "FAILED: $_" | Out-File -Append -FilePath $log; exit 1 }"#,
+        ],
+    ),
+    // `ops/install-cache-retention.ps1`, now and in two earlier forms.
+    (
+        "Pseudolife-MCP Docker cache retention",
+        &[
+            r"New-Item -ItemType Directory -Force '@' | Out-Null; if (-not (Test-Path -LiteralPath '@\ops\prune-build-cache.ps1' -PathType Leaf)) { ((Get-Date -Format o) + ' ' + 'FAILED: @') | Out-File -Encoding utf8 '@'; exit 2 }; $code = 0; try { & '@\ops\prune-build-cache.ps1' -MaxAgeHours # -MaxUsedSpaceGB # -PruneDanglingImages *>&1 | Out-File -Encoding utf8 '@' } catch { $code = 1; ((Get-Date -Format o) + ' FAILED: ' + $_) | Out-File -Append -Encoding utf8 '@' }; ((Get-Date -Format o) + ' exit ' + $code) | Out-File -Append -Encoding utf8 '@'; exit $code",
+        ],
+    ),
+    (
+        "Pseudolife-MCP Docker cache retention",
+        &[
+            r"New-Item -ItemType Directory -Force '@' | Out-Null; if (-not (Test-Path -LiteralPath '@\ops\prune-build-cache.ps1' -PathType Leaf)) { ((Get-Date -Format o) + ' ' + 'FAILED: @') | Out-File -Encoding utf8 '@'; exit 2 }; & '@\ops\prune-build-cache.ps1' -MaxAgeHours # -MaxUsedSpaceGB # -PruneDanglingImages *>&1 | Out-File -Encoding utf8 '@'; $code = $LASTEXITCODE; ((Get-Date -Format o) + ' exit ' + $code) | Out-File -Append -Encoding utf8 '@'; exit $code",
+        ],
+    ),
+    (
+        "Pseudolife-MCP Docker cache retention",
+        &[r"& '@\ops\prune-build-cache.ps1' -MaxAgeHours # -MaxUsedSpaceGB #"],
+    ),
+];
+
+/// Whether the whole of a task's script is what ours wrote under this name.
+fn our_script(name: &str, script: &str) -> bool {
+    let script = script.replace("\r\n", "\n");
+    SCRIPTS
+        .iter()
+        .filter(|(task, _)| *task == name)
+        .any(|(_, parts)| {
+            let mut all = String::from(r"(?i)\A");
+            for part in *parts {
+                let text = part.strip_prefix('?');
+                let words = regex::escape(text.unwrap_or(part))
+                    // A quote within the text is doubled, in each of the forms
+                    // that PowerShell takes for one.
+                    .replace('@', r"(?:[^'\u{2018}-\u{201B}\n]|['\u{2018}-\u{201B}]{2})*")
+                    .replace(r"\#", "[0-9]+");
+                all.push_str(&format!(
+                    "(?:{words}){}",
+                    if text.is_some() { "?" } else { "" }
+                ));
+            }
+            all.push_str(r"\n?\z");
+            regex::Regex::new(&all).is_ok_and(|all| all.is_match(&script))
+        })
+}
+
 /// How a scheduled task of ours is taken away.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Task {
     Extractor(&'static str),
     /// `update --schedule` or `backup --schedule` wrote it.
     Scheduled,
+    /// `ops/install-backup-task.ps1` or `ops/install-cache-retention.ps1`
+    /// set it up.
+    Script,
     /// It uses this program in another way.
     More,
     /// It has our name and does not start this program.
@@ -505,7 +633,9 @@ enum Task {
 }
 
 fn task(machine: &Machine, name: &str, xml: &str) -> Task {
-    use crate::cli::update::schedules::{one_action, own_backup, own_launcher, task_text};
+    use crate::cli::update::schedules::{
+        one_action, own_backup, own_launcher, powershell_alone, task_text,
+    };
     use crate::extractor_shim::restart::native_registration;
     let ours = |program: &Path| machine.runs_us(&program.to_string_lossy());
     for kind in ["claude", "codex"] {
@@ -521,7 +651,11 @@ fn task(machine: &Machine, name: &str, xml: &str) -> Task {
     {
         return Task::Scheduled;
     }
-    if uses_us(machine, &task_text(xml)) {
+    let runs = task_text(xml);
+    if powershell_alone(xml).is_some_and(|script| our_script(name, &script)) {
+        return Task::Script;
+    }
+    if uses_us(machine, &runs) {
         Task::More
     } else if named_like_us(name) {
         Task::Named
@@ -555,20 +689,22 @@ fn task_names() -> [&'static str; 6] {
     ]
 }
 
-fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
-    use crate::cli::update::schedules::{Definition, windows_removal_refused, windows_tasks};
+fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) -> Vec<String> {
+    use crate::cli::update::schedules::{Definition, windows_tasks};
     #[cfg(test)]
     if super::whole_tests::windows_is_not_asked() {
-        return;
+        return Vec::new();
     }
     let all = match windows_tasks(&task_names()) {
         Ok(all) => all,
         Err(why) => {
-            return plan.refuse(format!(
+            plan.refuse(format!(
                 "{why}, so nobody can tell what starts Pseudolife by itself here. Run Get-ScheduledTask in PowerShell to see why, then run this again"
             ));
+            return Vec::new();
         }
     };
+    let mut scripts = Vec::new();
     for (name, definition) in all {
         let remove = format!("remove it: schtasks /Delete /TN \"{name}\"");
         let xml = match definition {
@@ -603,6 +739,7 @@ fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
         };
         match task(machine, &name, &xml) {
             Task::Other => {}
+            Task::Script => scripts.push(name),
             Task::More => plan.stays(
                 GROUP,
                 format!(
@@ -615,18 +752,21 @@ fn tasks<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
                     "the scheduled task '{name}' (it does not start this program). If you do not need it, {remove}"
                 ),
             ),
-            found => {
-                // Before anything goes: a task set up from an elevated shell
-                // can only be removed from one.
-                if let Some(why) = windows_removal_refused(&name) {
-                    plan.refuse(why);
-                }
-                plan.step(GROUP, format!("the scheduled task '{name}'"), move || {
-                    remove_task(machine, &name, &found)
-                });
-            }
+            found => add_task(machine, plan, name, found),
         }
     }
+    scripts
+}
+
+fn add_task<'a>(machine: &'a Machine, plan: &mut Plan<'a>, name: String, found: Task) {
+    // Before anything goes: a task set up from an elevated shell can only be
+    // removed from one.
+    if let Some(why) = crate::cli::update::schedules::windows_removal_refused(&name) {
+        plan.refuse(why);
+    }
+    plan.step(GROUP, format!("the scheduled task '{name}'"), move || {
+        remove_task(machine, &name, &found)
+    });
 }
 
 fn remove_task(machine: &Machine, name: &str, planned: &Task) -> Result<(), String> {
@@ -663,4 +803,6 @@ fn remove_task(machine: &Machine, name: &str, planned: &Task) -> Result<(), Stri
 
 #[cfg(test)]
 #[path = "background_tests.rs"]
-pub(super) mod tests;
+mod tests;
+#[cfg(test)]
+pub(super) use tests::machine as test_machine;

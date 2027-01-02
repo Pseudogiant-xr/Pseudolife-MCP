@@ -1,7 +1,7 @@
 use super::*;
 
 fn entry(text: &str) -> Whose {
-    let machine = crate::cli::uninstall::background::tests::machine();
+    let machine = crate::cli::uninstall::background::test_machine();
     let program = serde_json::json!(machine.layout.launcher).to_string();
     let text = text.replace("\"/p/pseudolife-mcp\"", &program);
     whose(&machine, &cut::json(&text).unwrap())
@@ -10,7 +10,7 @@ fn entry(text: &str) -> Whose {
 /// The installers keep a state folder that the user chose.
 #[test]
 fn a_state_folder_of_the_users_own_keeps_the_entry() {
-    let machine = crate::cli::uninstall::background::tests::machine();
+    let machine = crate::cli::uninstall::background::test_machine();
     let with = |folder: &Path| {
         let folder = serde_json::json!(folder);
         entry(&format!(
@@ -96,7 +96,7 @@ fn hook(command: &str) -> String {
 
 #[test]
 fn only_the_hooks_that_an_installer_wrote_go() {
-    let machine = crate::cli::uninstall::background::tests::machine();
+    let machine = crate::cli::uninstall::background::test_machine();
     let shipped = Shipped::new(&machine, false);
     let ours = "pseudolife-mcp briefing --hook-json";
     assert!(
@@ -140,7 +140,7 @@ fn only_the_hooks_that_an_installer_wrote_go() {
 /// plugin gets it, and with one thing changed.
 #[test]
 fn a_hook_with_one_changed_setting_is_the_users() {
-    let machine = crate::cli::uninstall::background::tests::machine();
+    let machine = crate::cli::uninstall::background::test_machine();
     let mut shipped = Shipped::new(&machine, false);
     shipped.add("bash /c/run.sh session-start.sh".into(), &[Some(15)]);
     let path = machine.layout.launcher.with_extension("");

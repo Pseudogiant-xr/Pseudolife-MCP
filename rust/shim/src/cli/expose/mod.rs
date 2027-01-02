@@ -560,6 +560,38 @@ async fn forwarded(host: &impl Host, ip: std::net::IpAddr, port: u16) -> bool {
     config.is_ok_and(|config| tailscale::port_state(&config, port).0 == State::Ours)
 }
 
+/// How Tailscale passes the bank's `port` on to this computer: `Some(true)` as
+/// `expose` set it up, `Some(false)` with something of the user's own set on
+/// the port beside it, `None` when it does not.
+pub(super) fn forward(port: u16) -> Result<Option<bool>, String> {
+    let host = Real::default();
+    let Some(binary) = host.find() else {
+        return Ok(None);
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    let config = runtime.block_on(tailscale::serve_config(&host, &binary))?;
+    if !tailscale::still_forwards(&config, port) {
+        return Ok(None);
+    }
+    // While Tailscale is stopped nothing can be taken back.
+    runtime.block_on(tailscale::running(&host, &binary))?;
+    Ok(Some(tailscale::port_state(&config, port).0 == State::Ours))
+}
+
+/// `expose off --yes`, for `uninstall`: the error is the reason alone.
+pub(super) fn remove_forward(port: u16) -> Result<(), String> {
+    let words = ["off", "--yes", "--port", &port.to_string()].map(str::to_owned);
+    let out = decide(&words, &Real::default());
+    if out.code == EXIT_OK {
+        return Ok(());
+    }
+    let said = out.stderr.trim();
+    Err(said.strip_prefix("expose: ").unwrap_or(said).to_owned())
+}
+
 /// `_permission_fix()`: what lets this user change the serve config, worded
 /// once for `expose` and `maintainer setup`
 /// ([`crate::cli::maintainer::setup::tailscale_permission_fix`]).

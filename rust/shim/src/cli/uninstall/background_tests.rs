@@ -13,6 +13,7 @@ pub(in crate::cli::uninstall) fn machine() -> Machine {
             user_path: false,
         },
         data: base.join("data"),
+        backed_up: None.into(),
     }
 }
 
@@ -203,6 +204,72 @@ fn a_mac_job_is_known_by_what_it_starts() {
     assert_eq!(whose(&other), Job::Other);
 }
 
+/// What `ops/install-backup-task.ps1` registers, with its parameters filled in.
+fn backup_script() -> String {
+    let text = include_str!("../../../../../ops/install-backup-task.ps1").replace("\r\n", "\n");
+    let (_, rest) = text.split_once("$template = @'\n").unwrap();
+    let (template, _) = rest.split_once("\n'@").unwrap();
+    let script = template
+        .replace("@LOG@", r"C:\Users\<user>\.pseudolife-mcp\backup.log")
+        .replace("@CHECKOUT@", r"C:\it''s")
+        .replace("@SCRIPT@", r"C:\it''s\ops\backup.ps1")
+        .replace("@OUTDIR@", r"C:\it''s\data\backups")
+        .replace("@WAIT@", "600");
+    assert!(!script.contains('@'), "{script}");
+    script
+}
+
+/// The forms of it from earlier releases, which did not have every part.
+fn older_backup_scripts(now: &str) -> impl Iterator<Item = String> {
+    let without = |script: &str, from: &str, to: &str| {
+        let (before, rest) = script.split_once(from).unwrap();
+        let (_, after) = rest.split_once(to).unwrap();
+        format!("{before}{to}{after}")
+    };
+    let waits = without(now, "$checkout = ", "$deadline = ")
+        .replace(r" -OutDir 'C:\it''s\data\backups'", "");
+    let first = without(&waits, "$deadline = ", "try { &");
+    [waits, first].into_iter()
+}
+
+/// What `ops/install-cache-retention.ps1` registers, now and in its earlier
+/// forms. It puts the text together from strings, one on each line.
+fn cache_scripts() -> impl Iterator<Item = String> {
+    let text = include_str!("../../../../../ops/install-cache-retention.ps1");
+    let (_, rest) = text.split_once("$inner = ").unwrap();
+    let (lines, _) = rest.split_once("$encoded = ").unwrap();
+    let mut now: String = lines
+        .lines()
+        .map(|line| line.trim().trim_end_matches('+').trim())
+        .map(|line| line.strip_prefix('"').unwrap().strip_suffix('"').unwrap())
+        .collect();
+    for (from, to) in [
+        ("`$", "$"),
+        ("$(Quote $stateDir)", r"'C:\Users\<user>\.pseudolife-mcp'"),
+        ("$(Quote $script)", r"'C:\it''s\ops\prune-build-cache.ps1'"),
+        (
+            "$(Quote $missing)",
+            r"'FAILED: the retention script is missing: C:\it''s\ops\prune-build-cache.ps1. Re-run ops\install-cache-retention.ps1 from the permanent checkout.'",
+        ),
+        (
+            "$(Quote $runLog)",
+            r"'C:\Users\<user>\.pseudolife-mcp\cache-retention-last.log'",
+        ),
+        ("$MaxAgeHours", "168"),
+        ("$MaxUsedSpaceGB", "20"),
+    ] {
+        assert!(now.contains(from), "{from}: {now}");
+        now = now.replace(from, to);
+    }
+    let (start, _) = now.split_once("$code = 0;").unwrap();
+    let run = r"& 'C:\it''s\ops\prune-build-cache.ps1' -MaxAgeHours 168 -MaxUsedSpaceGB 20";
+    let log = r"'C:\Users\<user>\.pseudolife-mcp\cache-retention-last.log'";
+    let second = format!(
+        "{start}{run} -PruneDanglingImages *>&1 | Out-File -Encoding utf8 {log}; $code = $LASTEXITCODE; ((Get-Date -Format o) + ' exit ' + $code) | Out-File -Append -Encoding utf8 {log}; exit $code"
+    );
+    [now, second, run.to_owned()].into_iter()
+}
+
 #[test]
 fn a_task_that_no_installer_wrote_is_only_named() {
     let machine = machine();
@@ -236,6 +303,66 @@ fn a_task_that_no_installer_wrote_is_only_named() {
         task(&machine, "Defrag", &xml("defrag.exe", "")),
         Task::Other
     );
+    // The scripts of `ops/` write these; one that was changed is only named.
+    let encoded = crate::cli::update::schedules::backup_job::encoded;
+    let registered = |script: &str| {
+        let words = encoded(script);
+        let (_, script) = words.split_once("-EncodedCommand ").unwrap();
+        xml(
+            r"C:\Program Files\PowerShell\7\pwsh.exe",
+            &format!("-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {script}"),
+        )
+    };
+    let daily = "Pseudolife-MCP daily backup";
+    let weekly = "Pseudolife-MCP Docker cache retention";
+    let backup = &backup_script();
+    let mine = "& 'C:\\mine.ps1'";
+    for (name, script) in std::iter::once((daily, backup.clone()))
+        .chain(older_backup_scripts(backup).map(|script| (daily, script)))
+        .chain(cache_scripts().map(|script| (weekly, script)))
+    {
+        let whose = |script: &str| task(&machine, name, &registered(script));
+        assert_eq!(whose(&script), Task::Script, "{script}");
+        // A checkout of Windows has these line ends.
+        assert_eq!(whose(&script.replace('\n', "\r\n")), Task::Script);
+        // The user's own line before it, after it and in it.
+        let (most, last) = script.rsplit_once(['\n', ';']).unwrap_or((mine, &script));
+        for changed in [
+            format!("{mine}\n{script}"),
+            format!("{script}\n{mine}"),
+            format!("{script}; {mine}"),
+            format!("{most};{mine};{last}"),
+            script.replace(".ps1' -", ".ps1' -Mine -"),
+            script.replace("' -", "' + (mine) -"),
+        ] {
+            if changed != script {
+                assert_eq!(whose(&changed), Task::Named, "{changed}");
+            }
+        }
+    }
+    let written = registered(backup);
+    let second = written.replace("</Exec>", "</Exec><Exec><Command>mine.exe</Command></Exec>");
+    let longer = written.replace("</Arguments>", " -Mine</Arguments>");
+    let another = written.replace("pwsh.exe", "tool.exe");
+    for changed in [second, longer, another] {
+        assert_eq!(task(&machine, daily, &changed), Task::Named, "{changed}");
+    }
+    for (name, call, whose) in [
+        // Not encoded, so not as the script writes it.
+        (
+            "Pseudolife-MCP daily backup",
+            backup.replace('<', "&lt;").replace('>', "&gt;"),
+            Task::Named,
+        ),
+        ("Pseudolife-MCP daily backup", mine.into(), Task::Named),
+        ("My backup", mine.into(), Task::Other),
+    ] {
+        assert_eq!(
+            task(&machine, name, &xml("pwsh.exe", &call)),
+            whose,
+            "{name}"
+        );
+    }
 }
 
 /// By the conductor's ruling a task is ours by its action alone: another start

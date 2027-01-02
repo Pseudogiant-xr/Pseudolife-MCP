@@ -557,8 +557,9 @@ pub(super) fn nested_refusal(daemon: &str, mount: &str) -> String {
 /// The label on every helper restore creates for `daemon`'s volumes, so a
 /// later run can remove one a killed run left behind.
 pub(super) fn helper_label(daemon: &str) -> String {
-    format!("pseudolife.restore-helper={daemon}")
+    format!("{HELPER_LABEL}={daemon}")
 }
+pub(in crate::cli) const HELPER_LABEL: &str = "pseudolife.restore-helper";
 
 /// A POSIX shell word.
 pub(super) fn sh_quote(text: &str) -> String {

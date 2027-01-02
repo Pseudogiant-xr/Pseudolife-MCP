@@ -7,6 +7,7 @@ pub(crate) mod engine;
 mod full_handoff;
 pub(crate) mod images;
 pub(crate) mod interrupted;
+pub(in crate::cli) mod kept_bank;
 mod options;
 mod ownership;
 pub(crate) mod postgres;
@@ -21,6 +22,7 @@ mod unattended;
 mod windows_job;
 
 use super::lease::lock as os_lock;
+pub(crate) use backup::{automatic_rollback, connection_fields, rollback_scope};
 pub(crate) use clients::stale_hook_approval_notice;
 pub(crate) use options::Options;
 use seams::{Environment, compose_args, compose_environment, display, stamp, tree_state};
@@ -32,8 +34,9 @@ const UPGRADE_NOTICE: &str = "Releases published after 1 February 2027 may stop 
 pub(crate) mod schedules {
     pub(crate) use super::unattended::{
         Blocker, Definition, Installed, NAMES, Stop, TARGET, Task, backup_job, installed,
-        installed_kind, load_units, one_action, own_backup, own_launcher, preflight, reschedule,
-        retoken, task, task_again, task_text, windows_removal_refused, windows_tasks,
+        installed_kind, load_units, one_action, own_backup, own_launcher, powershell_alone,
+        preflight, reschedule, retoken, task, task_again, task_text, windows_removal_refused,
+        windows_tasks,
     };
 
     /// A command this process ran for them was cancelled by a signal.

@@ -409,6 +409,11 @@ pub(super) fn run_unschedule() -> u8 {
     }
 }
 
+/// Whether the job switched on that this user's jobs run after logout.
+pub(in crate::cli) fn switched_on_linger() -> bool {
+    load().is_some_and(|record| record.linger)
+}
+
 /// The bank has moved to another computer: this one has nothing to back up.
 pub(in crate::cli) fn retire() -> Result<(), String> {
     if !path().exists() {

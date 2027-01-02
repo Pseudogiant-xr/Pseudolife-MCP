@@ -1121,178 +1121,138 @@ Keep one daemon for one bank.
 
 ## Remove Pseudolife
 
-On a machine that only connects to a bank elsewhere (a client-only
-install), one command removes everything:
-
 ```bash
 pseudolife-mcp uninstall
 ```
 
-It shows what it found, what goes and what stays, and asks once.
-`--dry-run` only shows it, and `--yes` does not ask. The bank and its
-machine are not touched. An entry that you changed yourself stays and is
-named with its file, and so do the copies that earlier runs kept of your
-settings. A service or a scheduled task that starts exactly what
-Pseudolife's setup wrote goes, also when you gave it another start time,
-because it could only fail without the program. One that starts anything
-else stays and is named, and so does a service that you built something on,
-such as a drop-in file, a link or another timer. If
-`PSEUDOLIFE_MCP_DATA_DIR` names a folder other than `~/.pseudolife-mcp`, the
-command leaves everything in it alone and names the folder; only the program
-itself and the client's `extractor-settings` folder go, if they are in it.
-Where you put a link
-in the place of a folder of Pseudolife's, the link and what it leads to stay
-and are named. A program at a place of your own choice
-(`PSEUDOLIFE_SHIM_RUNTIMES` and `PSEUDOLIFE_SHIM_LAUNCHER`, or behind a link)
-stays there, and the command names that place. A plugin marketplace that you
-set to a branch or a repository of your own stays, too, with every file that
-came from it. If the command stops in the middle, run it again. Do not set
-Pseudolife up again while it runs: that is not protected against. If the
-command itself is gone by then, only files without a use are left:
+One command removes Pseudolife from a computer and keeps your memory. It
+shows what it found, what goes and what stays, and asks once. `--dry-run`
+only shows it, and `--yes` does not ask.
 
-- **Linux and macOS:** delete the folders `bin` and `runtimes` in
-  `~/.local/share/pseudolife-mcp`, and the link `~/.local/bin/pseudolife-mcp`
-  if it points there (`ls -l` shows it).
-- **Windows:** delete the same two folders in `%LOCALAPPDATA%\pseudolife-mcp`,
-  and remove `%LOCALAPPDATA%\pseudolife-mcp\bin` from your user `PATH`.
+If the command stops in the middle, run it again: it goes on from there. Do
+not set Pseudolife up again while it runs: that is not protected against. If
+the command itself is gone by then, only files without a use are left:
 
-Leave anything else in that folder: on a machine that once ran the retired
-lite tier it is that bank.
+- **Linux and macOS:** they are in `~/.local/share/pseudolife-mcp`. Delete
+  also the link `~/.local/bin/pseudolife-mcp` if it points there (`ls -l`
+  shows it).
+- **Windows:** they are in `%LOCALAPPDATA%\pseudolife-mcp`. Remove also
+  `%LOCALAPPDATA%\pseudolife-mcp\bin` from your user `PATH`.
+
+In that folder, delete only these:
+
+- in `runtimes`: each folder whose name is a number of six digits
+  (`000012`), also with `.removing-` and more behind it; each folder whose
+  name starts with `.removing-`; `.native-update.lock`; and each file like
+  `.in-use-000012.lock`;
+- in `bin`: `pseudolife-mcp` (on Windows `pseudolife-mcp.exe`), and each file
+  with that name and `.json` or `.old-native-` behind it, or whose name
+  starts with `.native-launcher-` or `.python-launcher-record.old-native-`.
+
+Leave anything else, there and beside those two folders: it can be a folder
+for backups that you chose, or the bank of the retired lite tier.
 
 It handles one Claude Code profile and one Codex home: the default ones, or
 those that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name when you run it. It
 names other profiles that it finds beside them in your home folder
-(`~/.claude-work`, for example). Disconnect those with step 3.
+(`~/.claude-work`, for example):
+[Another profile](#another-profile) says how to disconnect those.
 
-On the machine that runs the bank, that command does not remove the bank's
-containers yet. `pseudolife-mcp uninstall --clients-only` does step 3 there,
-the extractors' autostarts, the daily backup and the scheduled update of
-step 2, the programs and the command of step 7, and the logins of step 8.
-The daily backup that Pseudolife set up ends with it; a task or a cron line
-that runs a backup script from `ops` goes on. Two things need the client, so
-do them before you run it: the backup of step 1, and `pseudolife-mcp expose
-off` of step 2. By hand remain after it:
+**What goes:** Pseudolife's entries, hooks, plugin and standing
+instructions in your apps, its background jobs, its logins and the
+program. On the computer that runs the bank also the containers, their
+network and images, the downloaded search models (about 2.5 GB), and the
+addresses that Tailscale served for the bank and the Console. While the
+bank runs, one last backup of it is made first.
 
-- in step 2, the Console's tailnet address, and the jobs that you registered
-  with the scripts in `ops`;
-- steps 4 to 6;
-- in step 7, the folder `compose`, and the rest of step 8.
+**What stays:**
 
-Do the steps in this order. An agent that still has a hook or a
-registration for a program that is gone reports an error in every session,
-and Codex can fail to start.
+- your memory: the bank's two Docker volumes, the backups in
+  `~/.pseudolife-mcp/backups`, your files in `~/.pseudolife-mcp/documents`,
+  and the copy in `~/.pseudolife-mcp/moves` if you once moved the bank;
+- an entry that you changed yourself, and everything else in your settings
+  files; the output names each such entry with its file;
+- a background job that starts anything else than Pseudolife's setup wrote,
+  and a service that you built something on, such as a drop-in file, a link
+  or another timer. One that starts exactly what the setup wrote goes, also
+  with another start time, because it could only fail without the program;
+- what you put at a place of your own: everything in the folder that
+  `PSEUDOLIFE_MCP_DATA_DIR` names (except the program, the client's
+  `extractor-settings` folder, and your apps' entries and background jobs
+  for Pseudolife, if they are in it), a link in the place of a folder of
+  Pseudolife's with what it leads to, and a program that
+  `PSEUDOLIFE_SHIM_RUNTIMES` and `PSEUDOLIFE_SHIM_LAUNCHER` or a link put
+  somewhere else;
+- a plugin marketplace that you set to a branch or a repository of your own,
+  with every file that came from it;
+- the copies of your settings that the installer made before it changed
+  them, the checkout with `ops/.env`, Docker's build cache (`docker builder
+  prune -a` empties it for every project), and a firewall rule that you let
+  the installer add.
 
-Nothing here deletes your memory until step 9, and step 9 is optional.
+If no last backup can be made, because the bank does not run, the small
+container `pseudolife-mcp-keep-volumes` stays as well: it keeps `docker
+volume prune -a` from deleting your memory.
 
-The steps cover what the installer and the `pseudolife-mcp` client set up
-with their default names and folders, and the backup job and the Docker
-cache job of the scripts in `ops`. They are not a list of everything: a
-job, a folder or a copy that you set up yourself or under a name of your
-own is yours to remove (what the steps do not reach is listed in
-[#2641](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2641)).
+If `PSEUDOLIFE_MCP_DATA_DIR` names a place in one of the program's own
+folders (`bin`, `runtimes`, `compose` or `extractor-settings`), the command
+changes nothing and names both. Move the folder that the variable names, with
+everything in it, to another place, set the variable to that place, and run
+the command again.
 
-**What holds your memory:** the bank volume and the state volume in Docker,
-the backups in `~/.pseudolife-mcp/backups` (and `data/backups` in a
-checkout), the files in `~/.pseudolife-mcp/documents`, and, if you once
-moved the bank between machines, a full copy of it in
-`~/.pseudolife-mcp/moves` on both machines. Backups that you sent
-elsewhere hold it too: the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and
-any other folder that you gave a backup or a restore as an option.
-**What holds a login:** `ops/.env` in the checkout, and every `*.token`
-file under `~/.pseudolife-mcp` (also in its `banks` folder) and
-`~/.codex/pseudolife`.
-**What opens the bank again:** `ops/.env` is the only place that holds the
-bank's password, so keep it for as long as you keep the volumes (step 8).
-Everything else is disk space or a setting.
+It also looks for backups in every folder that it would delete, because your
+daily backup can have a folder of its own that your shell does not name. If a
+file there is called like a backup of Pseudolife
+(`pseudolife_memory-….sql.gz`, `pseudolife_state-….tgz`), the command changes
+nothing and names the folder to move. If it cannot read a folder, it also
+changes nothing and names that one. It does not recognise a backup that you
+gave another name.
 
-On Windows, `~` is `%USERPROFILE%`. Where Codex uses another folder
-(`CODEX_HOME`), read `~/.codex` as that folder. Where Claude Code uses
-another folder (`CLAUDE_CONFIG_DIR`), read `~/.claude` as that folder.
+If the bank could not be opened again safely afterwards, for example
+because it still runs the retired Python server or its PostgreSQL has
+other system libraries than the release's image, the command changes
+nothing and names the reason. Images that a Compose file of your own may
+have chosen or built stay, too.
 
-If you connected several Claude Code profiles or Codex homes, do that part
-of step 3 once for each. Run its commands with `CLAUDE_CONFIG_DIR` or
-`CODEX_HOME` set to the folder, in a window that you close afterwards:
-`uninstall` goes by the same variables. For the default profile
-(`~/.claude`, `~/.codex`) the variable must not be set.
+On a computer that uses a bank elsewhere, that bank is not touched.
+`--clients-only` does the same on the bank's own computer: the bank goes on
+running for your other computers, but without its daily backup, which needs
+the program. It is also the way when Docker does not answer.
 
-### 1. Take a last backup and write down the volume names
+If your `docker` command works on another computer and shows a bank there, or
+this computer has records of one, uninstall changes nothing until you choose,
+because that bank can be the other computer's. That counts for every TCP
+address, also for one on this computer: Docker Desktop's
+`tcp://localhost:2375`, or an engine in WSL or a virtual machine that you
+reach by its IP address. If this computer runs the bank, switch to its own
+Docker first: unset `DOCKER_HOST`, or choose a context with `docker context
+ls` and `docker context use`. If another computer runs it, run the command
+there, and use `--clients-only` here.
 
-```bash
-pseudolife-mcp backup --keep-days 36500
-docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
-```
+A bank that a stack manager deployed stays as well; remove the stack there,
+and keep its volumes.
 
-With `--keep-days 36500` the backup deletes no earlier one. Without it, a
-backup removes the backups that are older than seven days, apart from the
-newest eight, one for each of the four weeks before and one for each of the
-six months before those. Go on only when it has printed the paths of both
-files, the dump and the state archive. The backup needs 2 GiB of free disk plus
-one and a half times the size of the bank, both where the backups go and in
-Docker's storage, and writes nothing when it refuses.
-Without a backup, do step 9 only if you want the memory gone for good.
+If the `pseudolife-mcp` command was already gone before you started, run
+the installer again first.
 
-The second command prints one line for each volume or folder: its type, its
-name and its path in the container. The path says what it is:
+### Use the memory again
 
-- `/var/lib/postgresql` or `/var/lib/postgresql/data`: the bank;
-- `/data`: the daemon's state;
-- `/models`: the search models, which can be downloaded again;
-- `/documents`: a line that starts with `bind`. It is the folder
-  `~/.pseudolife-mcp/documents`, not a volume.
+The end of the output names the command, and so does the file
+`~/.pseudolife-mcp/kept-bank/README.txt`. The same folder holds the
+password of the bank, which only you can read. Keep the folder for as long
+as you keep the memory. An install that opens the bank again removes it.
 
-Write the three volume names down. Step 4 removes the containers that know
-them.
+If the bank's containers were gone before you ran the command, for example
+after `docker compose down`, there is no such folder. The records of the bank
+then stay, and the installer opens the bank with them: run it again from the
+checkout that has your `ops/.env`.
 
-### 2. Stop what the client started
+### Another profile
 
-These commands need the `pseudolife-mcp` client, so run them before step 7.
-Run the ones that apply to your install.
-
-```bash
-pseudolife-mcp extractor-shim uninstall-autostart claude   # a claude-only or claude-fallback install
-pseudolife-mcp extractor-shim uninstall-autostart codex    # an openai-only or openai-fallback install
-pseudolife-mcp backup --unschedule                         # the daily backup; your backups stay
-pseudolife-mcp update --unschedule                         # a scheduled update, if you set one up
-pseudolife-mcp expose off                                  # a Tailscale forward, if you set one up
-tailscale serve --https=8443 off                           # the Console's tailnet address, if `maintainer setup` made one
-```
-
-If you gave `maintainer setup` another port with `--https-port`, use that
-port in the last line.
-
-What the first four commands remove, in case the client is already gone:
-
-| | Linux (`systemctl --user`, files in `~/.config/systemd/user`) | Windows (Task Scheduler) |
-|---|---|---|
-| Extractor shim autostart | `pseudolife-sonnet-shim.service` (Claude), `pseudolife-codex-shim.service` | `Pseudolife Claude Shim`, `Pseudolife Codex Shim` |
-| Daily backup | `pseudolife-backup.timer`, with a `.service` of the same name | `Pseudolife Backup` |
-| Scheduled update | `pseudolife-update.timer`, `pseudolife-client-update.timer`, each with a `.service` of the same name | `Pseudolife Unattended Update`, `Pseudolife Client Update` |
-
-By hand on Linux: `systemctl --user disable --now <name>`, delete the
-files, then `systemctl --user daemon-reload`. On Windows, delete the tasks
-in Task Scheduler.
-
-On macOS Pseudolife registers only the daily backup, as
-`~/Library/LaunchAgents/org.pseudolife.backup.plist`; by hand, run
-`launchctl bootout gui/$(id -u)/org.pseudolife.backup` and delete that file.
-It has no autostart for the extractor shim and no `update --schedule`. Stop the shim if you started
-one by hand, and remove any entry of your own scheduler that runs
-`pseudolife-mcp`.
-
-Jobs that you registered with the scripts in `ops` also stop here, while
-the checkout is still there:
-
-```powershell
-ops\install-backup-task.ps1 -Uninstall        # Windows: the daily backup task
-ops\install-cache-retention.ps1 -Unregister   # Windows: the weekly Docker cache task
-```
-
-On Linux and macOS, if you added a cron entry that runs `ops/backup.sh`,
-delete that line (`crontab -e`).
-
-### 3. Disconnect each agent
-
-Close the agent first.
+Close the app first. Run these commands with `CLAUDE_CONFIG_DIR` or
+`CODEX_HOME` set to the folder of that profile, in a window that you close
+afterwards, because `uninstall` goes by the same variables. For the default
+profile (`~/.claude`, `~/.codex`) the variable must not be set.
 
 **Claude Code**
 
@@ -1302,14 +1262,9 @@ claude plugin uninstall pseudolife-memory@pseudolife-mcp
 claude plugin marketplace remove pseudolife-mcp
 ```
 
-Then open `~/.claude/settings.json` and delete `PSEUDOLIFE_MCP_TOKEN_FILE`
-and `PSEUDOLIFE_MCP_DAEMON_URL` from its `env` block. If the file still has
-`hooks` entries whose command contains `pseudolife-mcp briefing`,
-`pseudolife-mcp prompt-hook`, `pseudolife-mcp episode-start` or
-`pseudolife-mcp episode-end`, or an `echo` whose text contains
-`mid-session discipline` or `Pseudolife coordination:` (an install
-without the plugin wrote them), delete those entries too. Claude Code leaves the plugin's files behind:
-delete the folder `~/.claude/plugins/cache/pseudolife-mcp`.
+Then delete `PSEUDOLIFE_MCP_TOKEN_FILE` and `PSEUDOLIFE_MCP_DAEMON_URL` from
+the `env` block of the `settings.json` in that folder, and every entry of
+its `hooks` that runs `pseudolife-mcp`.
 
 **Codex**
 
@@ -1317,188 +1272,25 @@ delete the folder `~/.claude/plugins/cache/pseudolife-mcp`.
 codex mcp remove pseudolife-memory
 ```
 
-Then, in `~/.codex`:
+Then delete, in that folder, every entry of `hooks.json` that names a file
+in `pseudolife/hooks` (on Windows `pseudolife\\hooks`), and the folder
+`pseudolife`. Codex may ask once more to approve the hooks that are left.
 
-1. In `hooks.json`, find every entry whose `command` or
-   `commandWindows` names a file in the folder `pseudolife/hooks` (on
-   Windows the file writes it as `pseudolife\\hooks`). Older installs
-   have a folder with a long name of digits and letters after it. Do not
-   delete them yet.
-2. In `config.toml`, delete the `[hooks.state."..."]` tables of those
-   entries. Each is named after `hooks.json`, the event and two positions
-   counted from 0 in the file as it is now: the entry's place under that
-   event, then the hook's place inside the entry. For example,
-   `[hooks.state."/home/<user>/.codex/hooks.json:session_start:0:0"]` is
-   the first hook of the first entry under `SessionStart`. If Pseudolife's entries are the
-   only ones in `hooks.json`, that is every table that names
-   `hooks.json`. Check that no `[mcp_servers.pseudolife-memory...]` table
-   is left.
-3. Now delete those entries from `hooks.json`, and leave other tools'
-   entries. Check that no entry names the folder `pseudolife/hooks` any
-   more.
-4. Delete the folder `~/.codex/pseudolife` and the file
-   `~/.codex/.pseudolife-setup.lock`.
-5. If you added the Pseudolife plugin to Codex yourself
-   (`pseudolife-memory@pseudolife-mcp`), remove it and its marketplace in
-   Codex's plugin manager.
+### Delete the memory
 
-**Gemini CLI**
+Only when you are sure. `~/.pseudolife-mcp/kept-bank/README.txt` holds the
+command with the names of your two volumes, and the files to delete in
+`~/.pseudolife-mcp/kept-bank` after it: `ops.env` (the password),
+`bank.json`, `engine.json`, `README.txt`, and each one whose name starts with
+`.agent-state-` (`ls -A` lists those, too; in PowerShell `dir -Force`). Look
+at anything else in there before you delete it.
 
-```bash
-gemini mcp remove pseudolife-memory -s user
-```
-
-**Claude Desktop:** remove `pseudolife-desktop` from `mcpServers` in
-`claude_desktop_config.json` (macOS `~/Library/Application Support/Claude/`,
-Linux `~/.config/Claude/`, Windows `%APPDATA%\Claude\`, or for the Store
-build `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\`). Also
-remove `pseudolife-memory` there if its `env` sets `PSEUDOLIFE_WRITER_ID` to
-`claude-desktop`: older installers used that name. Then fully quit the app
-and start it again.
-
-**Google Antigravity:** remove only `pseudolife-memory` from `mcpServers` in
-`~/.gemini/config/mcp_config.json`.
-
-**Any other agent:** remove the entry that you pasted into its
-configuration.
-
-**Standing instructions.** Where the installer added its block of memory
-instructions, delete that block from `~/.codex/AGENTS.md` (or
-`~/.codex/AGENTS.override.md`, which the installer uses when it has text),
-`~/.gemini/GEMINI.md`, `~/AGENTS.md` or `~/.claude/CLAUDE.md`. It starts at
-the comment `<!-- Pseudolife's standing memory instructions, in full.` (up to
-0.34.0: `<!-- The full standing memory-loop instructions.`), is a copy of
-`examples/CLAUDE.memory.md`, and ends with the line `the repo installer
-(...), which wires it.` Keep anything that you wrote after it.
-
-### 4. Remove the containers
-
-Run this outside the checkout's `ops` folder:
-
-```bash
-docker compose -p pseudolife-mcp down
-```
-
-It removes the containers and their network. It does not remove a volume.
-One small container stays, `pseudolife-mcp-keep-volumes` (after an update
-perhaps with a number behind the name): it keeps your memory safe from
-`docker volume prune -a`. Leave it while you keep the volumes; step 9 removes
-it.
-If you chose another project name, use it after `-p` (`docker compose ls -a`
-lists the names). If a stack manager deployed the bank, remove the stack
-there instead and keep its volumes.
-
-### 5. Remove the images
-
-List them first:
-
-```bash
-docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '^(ghcr\.io/pseudogiant-xr/)?pseudolife-(pg|daemon|daemon-rust|extractor):'
-```
-
-In PowerShell:
-
-```powershell
-docker image ls --format '{{.Repository}}:{{.Tag}}' | Select-String '^(ghcr\.io/pseudogiant-xr/)?pseudolife-(pg|daemon|daemon-rust|extractor):'
-```
-
-Then `docker image rm <name>` for each line. Docker refuses the
-image that the container left in step 4 runs on (`pseudolife-pg`, or the
-daemon's); leave that one until step 9. The list includes the copies
-that an update or a rerun of the installer keeps for a rollback.
-
-The build also left a build cache, which Docker does not label by project.
-`docker builder prune` frees it, and with it the build cache of every other
-project on the machine.
-
-### 6. Remove the firewall rule (Linux, only if the installer added one)
-
-```bash
-sudo ufw status numbered      # the rule's comment is "pseudolife dream shim"
-sudo ufw delete <number>
-```
-
-### 7. Remove the client
-
-- **Linux and macOS:** delete the folders `bin`, `runtimes` and `compose` in
-  `~/.local/share/pseudolife-mcp`, and the link `~/.local/bin/pseudolife-mcp`
-  if it points there.
-- **Windows:** delete the same three folders in
-  `%LOCALAPPDATA%\pseudolife-mcp`, and remove
-  `%LOCALAPPDATA%\pseudolife-mcp\bin` from your user `PATH`.
-
-Delete only those three folders, not the folder that holds them: on a
-machine that once ran the retired lite tier, the same folder holds that
-bank.
-
-### 8. Remove the working files and the logins
-
-In `~/.pseudolife-mcp`, delete everything except `backups`, `documents`,
-`moves` and `update-engine`. That removes the login tokens, the downloads
-and the update files. `moves` holds a full copy of the bank from each
-move between machines (step 9).
-
-In the checkout, delete `ops/docker-compose.override.yml` if its first line
-starts with `# pseudolife-mcp install: managed override`. The installer and
-the client left a backup beside each configuration file that they changed
-(`*.bak-pseudolife-*`, `*.bak-<date>`, `.client-native-backup-*`); delete
-those when you no longer want them.
-
-**Keep `ops/.env` and the folder `~/.pseudolife-mcp/update-engine` for as
-long as you keep the volumes.** `ops/.env` holds the bank's password and
-token, and nothing else records the password. The folder records which
-daemon ran the bank. If you delete the checkout, move `ops/.env` to a
-private place first.
-
-**To come back later:** put `ops/.env` back into `ops` in a checkout of the
-same or a newer release and run the installer there. It finds the volumes
-and keeps your memory. Without `ops/.env` the installer stops before it
-changes anything, with `Existing volume ... was not recorded by this
-install`. This way back is for a bank that the installer or a release
-update (`pseudolife-mcp update`) set up.
-
-### 9. Only when you are sure: delete the memory
-
-Delete only volumes that step 1 named. Leave every volume in place, and the
-container that holds them, if:
-
-- step 1 showed an error, or no line for the bank or for the state;
-- step 1 showed a line for both bank paths;
-- two lines showed the same volume;
-- you are not sure about a line.
-
-If the containers were already gone, step 1 cannot name the volumes. Leave
-them in place: they cost only disk space.
-
-See which containers hold volumes of the bank, and which ones:
-
-```bash
-docker ps -a --no-trunc --filter label=org.pseudolife.keeps-volumes --format '{{.Names}}: {{.Mounts}}'
-```
-
-Usually that is one line, with the bank volume and the state volume from
-step 1. Leave a container that holds any other volume: that volume may be an
-earlier bank. Then keep `ops/.env` too, and leave a volume that Docker refuses
-to remove as in use.
-
-```bash
-docker rm -f <container from that list>
-docker volume rm <bank volume from step 1> <state volume from step 1>
-docker volume rm <models volume from step 1>      # about 2.5 GB, can be downloaded again
-```
-
-Then delete the image that step 5 left, and `ops/.env` and the folder
-`~/.pseudolife-mcp/update-engine`: without the volumes they open nothing.
-
-Backups also hold the memory: `~/.pseudolife-mcp/backups`, `data/backups`
-in a checkout, the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and any
-other folder that you gave a backup or a restore as an option.
-So does `~/.pseudolife-mcp/moves`, on this
-machine and on the other one, if you once moved the bank between
-machines. They stay until you delete them too. If
-`ops/migrate-pg18.ps1` once moved this bank to PostgreSQL 18, it kept the
-PostgreSQL 16 volume with the bank as it was then. These steps leave that
-volume in place, unless step 1 names it; `docker volume ls` lists it.
+If you want no copy at all, delete `backups`, `moves` and `documents` beside
+that folder, too. Backups in other places hold the memory as well:
+`data/backups` in a checkout, the folder named in `PSEUDOLIFE_BACKUP_MIRROR`,
+and any folder that you gave a backup yourself.
+If `ops/migrate-pg18.ps1` once moved the bank to PostgreSQL 18, the volume
+with the bank as it was then is still there; `docker volume ls` lists it.
 
 What a retired lite install or the retired host-process daemon left on a
 machine: [An older install](older-installs.md#what-a-retired-install-left-behind).
@@ -1719,30 +1511,13 @@ If a step fails: [Troubleshooting](docs/guide/troubleshooting.md).
 
 ## Uninstall
 
-On a computer that uses a bank elsewhere, `pseudolife-mcp uninstall` removes
-everything: it shows what goes and what stays, and asks once. On the
-computer that runs the bank, removal is by hand, and nothing in it deletes
-your memory unless you say so. What an install leaves there:
+```bash
+pseudolife-mcp uninstall
+```
 
-- **Your memory:** two Docker volumes (`pseudolife-mcp-bank` and
-  `pseudolife-mcp-state`), your backups in `~/.pseudolife-mcp/backups`, and
-  the files you put in `~/.pseudolife-mcp/documents`. The file `ops/.env`
-  in the checkout holds the bank's password: keep it while you keep the
-  volumes.
-- **In Docker:** the containers, their images, and a volume with the search
-  models. One of the containers, `pseudolife-mcp-keep-volumes`, only keeps
-  the bank's volumes safe from `docker volume prune -a`.
-- **In each connected agent:** its MCP registration, the Claude Code plugin
-  or the Codex hooks, and, where the installer added one, a block of
-  standing instructions.
-- **In your computer's scheduler:** the daily backup job, and a scheduled
-  update if you set one up.
-- **In your home folder:** the `pseudolife-mcp` client, and the folder
-  `~/.pseudolife-mcp` with the login tokens.
-
-The order matters, because an agent that still has a hook or a registration
-for a program that is gone reports an error in every session. The steps, in
-order, with the exact command for each:
+It shows what goes and what stays, and asks once. Your memory stays: the
+bank's volumes in Docker, your backups and your documents. The output says
+how to open that memory again, and how to delete it. More:
 [Remove Pseudolife](docs/guide/install-and-move.md#remove-pseudolife).
 
 ## What else it does
