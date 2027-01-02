@@ -1137,9 +1137,10 @@ impl Service {
     /// recovery barriers). In place, under the copy's writer mutex, so a
     /// write already in flight finishes and publishes first, and one waiting
     /// for the mutex lands on the re-read copy: none publishes into stores the
-    /// re-read then replaces. The flag is taken before the read (a COMMIT
-    /// failing meanwhile sets it again) and put back when the re-read fails,
-    /// so the next call tries again rather than serve the stale copy.
+    /// re-read then replaces. The doubt ends only when the stores are
+    /// published (a COMMIT failing meanwhile raises its own), so the next
+    /// call tries again after a failed re-read rather than serve the stale
+    /// copy.
     ///
     /// What a cold start rebuilds from the bank is re-read: the bank, the
     /// cortex, world and lesson stores, the episode log and active session
@@ -1173,9 +1174,10 @@ impl Service {
     /// (`ws`), when a COMMIT outcome is unknown; otherwise it does nothing.
     /// A call that took the mutex after its own init ran needs it before it
     /// decides anything from memory: the write it waited behind may have
-    /// landed without being published (#2778). When a later init replaced
-    /// `ready`, its session is lost: the re-read then fails and puts the
-    /// flag back.
+    /// landed without being published (#2778). It does not hold the service
+    /// lock, so until the stores are published a new call's init still sees
+    /// the doubt and waits for the mutex. When a later init replaced `ready`,
+    /// its session is lost: the re-read then fails and the doubt stays.
     pub(crate) async fn reread_locked(
         &self,
         ready: &Ready,

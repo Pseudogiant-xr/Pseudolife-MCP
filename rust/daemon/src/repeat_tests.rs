@@ -1238,10 +1238,11 @@ async fn db_a_call_during_a_lost_commit_answer_never_works_from_old_memory() {
             } else {
                 // A forget reads the bank again first, and says that it could not.
                 let refused = match &second {
-                    Err(ToolError::Refused { code, .. }) => {
-                        pair.second.tool == "memory_forget" && code == "earlier_save_unconfirmed"
+                    Err(ToolError::Refused { code, .. }) if pair.second.tool == "memory_forget" => {
+                        code == "earlier_save_unconfirmed"
                     }
-                    other => matches!(other, Err(ToolError::Internal(_))),
+                    Err(ToolError::Internal(_)) => pair.second.tool != "memory_forget",
+                    _ => false,
                 };
                 if !refused {
                     failed.push(format!("{at}: answered {second:?}"));
@@ -1586,6 +1587,110 @@ async fn db_a_forget_behind_a_cut_off_save_misses_nothing() {
             }
             bank.close().await;
         }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// While a forget behind a cut-off save reads the bank again, memory is still
+/// the old one: a call made then waits, and answers and leaves what it would
+/// after the calls before it, one after the other. So it does when that read
+/// fails and the forget changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_call_during_a_forgets_reread_is_not_served_old_memory() {
+    let dsn = test_dsn();
+    let model = fixture_model();
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let slot = json!({"entity": "Sample", "attribute": "size"});
+    let read = || Ask {
+        tool: "memory_fact_get",
+        args: slot.clone(),
+    };
+    let write = || Ask {
+        tool: "memory_fact_set",
+        args: json!({"entity": "Sample", "attribute": "size", "value": "fifty feet"}),
+    };
+    let case = behind().remove(1);
+    assert_eq!(case.forget.args["attribute"], slot["attribute"]);
+    // An entity's id comes from a sequence and differs from run to run.
+    let plain = |v: &Value| {
+        let mut v = timeless(v);
+        if let Some(entity) = v.get_mut("entity_ref").and_then(Value::as_object_mut) {
+            entity.remove("entity_id");
+        }
+        v
+    };
+    let mut failed = Vec::new();
+    for (unreadable, third) in [
+        (false, read()),
+        (false, write()),
+        (true, read()),
+        (true, write()),
+    ] {
+        let at = format!("{}, the bank unreadable: {unreadable}", third.tool);
+        let bank = case.bank(&dsn, &model).await;
+        case.body(&bank).await.unwrap();
+        if !unreadable {
+            case.forget.ask(&bank).await.unwrap();
+        }
+        let answer = plain(&third.ask(&bank).await.unwrap());
+        let after = rows_and_notes(&bank).await;
+        bank.close().await;
+
+        let bank = case.bank(&dsn, &model).await;
+        let (landed, _) = crate::dream::rollback::gap::install("commit-reply");
+        let mut save = Box::pin(case.body(&bank));
+        tokio::select! {
+            out = &mut save => panic!("{at}: the save was not held: {out:?}"),
+            () = landed.notified() => (),
+        }
+        let mut forget = Box::pin(case.forget.ask(&bank));
+        waits_for_the_lock(&bank, &mut forget).await;
+        let service = bank.shadow.service.clone();
+        let (reached, read_done) = tokio::sync::oneshot::channel();
+        let (go, released) = tokio::sync::oneshot::channel();
+        *service.reread_gate.lock().unwrap() = Some((reached, released));
+        service.reread_fails.store(unreadable, Ordering::SeqCst);
+        drop(save);
+        tokio::select! {
+            out = &mut forget => panic!("{at}: the forget read nothing again: {out:?}"),
+            reached = read_done => reached.unwrap(),
+        }
+        // Nothing of what was read is in memory yet.
+        if !crate::txn::commit_outcome_unknown() {
+            failed.push(format!("{at}: the doubt ended before memory was right"));
+        }
+        // It cannot answer before the forget goes on, however long this waits.
+        let mut third = Box::pin(third.ask(&bank));
+        let early = tokio::time::timeout(Duration::from_secs(2), &mut third).await;
+        go.send(()).unwrap();
+        let (forget, third) = match early {
+            Ok(early) => {
+                drop(third);
+                failed.push(format!("{at}: answered from old memory: {early:?}"));
+                (forget.await, early)
+            }
+            Err(_) => tokio::join!(forget, third),
+        };
+        match &forget {
+            Ok(_) if !unreadable => (),
+            Err(ToolError::Refused { code, .. })
+                if unreadable && code == "earlier_save_unconfirmed" => {}
+            other => failed.push(format!("{at}: the forget answered {other:?}")),
+        }
+        match third {
+            Ok(v) if plain(&v) == answer => (),
+            other => failed.push(format!("{at}: answered {other:?}, not {answer}")),
+        }
+        let rows = rows_and_notes(&bank).await;
+        if rows != after {
+            failed.push(format!("{at}: the bank {}", apart(&rows, &after)));
+        }
+        if let Err(how) = memory_is_the_bank(&bank).await {
+            failed.push(format!("{at}: {how}"));
+        }
+        bank.close().await;
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

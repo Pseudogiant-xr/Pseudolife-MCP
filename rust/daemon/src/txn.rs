@@ -9,7 +9,7 @@
 #![allow(dead_code)] // Shared API; dream adopts it in a following increment.
 
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use tokio_postgres::Client;
 
 static TX: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -35,35 +35,37 @@ static COMMIT_SENT: AtomicBool = AtomicBool::new(false);
 
 /// A writer transaction's `COMMIT` failed (any error, a lost reply or a
 /// server refusal alike) or was abandoned unanswered, so the bank may hold
-/// what the caller never published. `Service::init` re-reads the bank before
-/// serving again and clears this only once the re-read is published
-/// (maintainer decision 2026-11-07: rehydrate after a commit-unknown error
-/// instead of Python's per-call recovery barriers).
-static COMMIT_OUTCOME_UNKNOWN: AtomicBool = AtomicBool::new(false);
+/// what the caller never published: [`UNKNOWN`]. The bank is re-read before
+/// anything is served again, and the doubt ends only once the re-read is
+/// published (maintainer decision 2026-11-07: rehydrate after a
+/// commit-unknown error instead of Python's per-call recovery barriers).
+/// While that read runs it is [`REREADING`], which is still a doubt: a new
+/// call waits for the write lock the reader holds instead of being served
+/// from the old copy (#2778). One value, so that no check falls between the
+/// two.
+static COMMIT_OUTCOME: AtomicU8 = AtomicU8::new(KNOWN);
+const KNOWN: u8 = 0;
+const UNKNOWN: u8 = 1;
+const REREADING: u8 = 2;
 
-/// Whether a `COMMIT` outcome is unknown since the last re-read.
+/// Whether a `COMMIT` outcome is unknown and no re-read since is published.
 pub fn commit_outcome_unknown() -> bool {
-    COMMIT_OUTCOME_UNKNOWN.load(Ordering::SeqCst)
+    COMMIT_OUTCOME.load(Ordering::SeqCst) != KNOWN
 }
 
-/// Taken before the resident copy is re-read; [`restore_commit_outcome_unknown`]
-/// puts it back when the re-read fails. True when it was set.
+/// The bank is about to be read from scratch, with no copy to serve
+/// meanwhile. True when a `COMMIT` outcome was unknown.
 pub fn take_commit_outcome_unknown() -> bool {
-    COMMIT_OUTCOME_UNKNOWN.swap(false, Ordering::SeqCst)
-}
-
-/// The re-read failed: the next call tries again.
-pub fn restore_commit_outcome_unknown() {
-    COMMIT_OUTCOME_UNKNOWN.store(true, Ordering::SeqCst);
+    COMMIT_OUTCOME.swap(KNOWN, Ordering::SeqCst) != KNOWN
 }
 
 #[cfg(test)]
 pub(crate) fn set_commit_outcome_unknown_for_test(unknown: bool) {
-    COMMIT_OUTCOME_UNKNOWN.store(unknown, Ordering::SeqCst);
+    COMMIT_OUTCOME.store(if unknown { UNKNOWN } else { KNOWN }, Ordering::SeqCst);
 }
 
 fn note_commit_outcome_unknown() {
-    COMMIT_OUTCOME_UNKNOWN.store(true, Ordering::SeqCst);
+    COMMIT_OUTCOME.store(UNKNOWN, Ordering::SeqCst);
 }
 
 /// The writer session was replaced. A `COMMIT` still without its answer on
@@ -76,14 +78,19 @@ pub(crate) fn writer_session_replaced() {
     }
 }
 
-/// Recovery takes both indications of an abandoned COMMIT. Until the
-/// reloaded stores are published, a failed or cancelled read puts them back.
+/// A re-read of the bank under way, which takes over both indications of an
+/// abandoned COMMIT. Until the reloaded stores are published, a failed or
+/// cancelled read puts them back.
 pub(crate) struct Reread {
     abandoned: bool,
 }
 
 impl Reread {
+    /// The stores hold what the bank holds. A `COMMIT` that failed during the
+    /// read raised a doubt of its own, which stays.
     pub(crate) fn published(self) {
+        let _ =
+            COMMIT_OUTCOME.compare_exchange(REREADING, KNOWN, Ordering::SeqCst, Ordering::SeqCst);
         std::mem::forget(self);
     }
 }
@@ -93,7 +100,7 @@ impl Drop for Reread {
         if self.abandoned {
             COMMIT_SENT.store(true, Ordering::SeqCst);
         }
-        restore_commit_outcome_unknown();
+        note_commit_outcome_unknown();
     }
 }
 
@@ -105,7 +112,10 @@ impl Drop for Reread {
 /// write after a successful reload. A later COMMIT can still set both.
 pub(crate) async fn begin_reread(client: &Client) -> Result<Option<Reread>, tokio_postgres::Error> {
     with_client(client, |_| async {
-        Ok(take_commit_outcome_unknown().then(|| Reread {
+        let unknown = COMMIT_OUTCOME.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |now| {
+            (now != KNOWN).then_some(REREADING)
+        });
+        Ok(unknown.is_ok().then(|| Reread {
             abandoned: COMMIT_SENT.swap(false, Ordering::SeqCst),
         }))
     })
