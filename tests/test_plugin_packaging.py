@@ -648,8 +648,10 @@ def test_memory_status_does_not_take_this_computer_for_the_banks():
     assert "127.0.0.1" not in steps[1] + steps[6]
     assert steps[1].index("memory_stats()") < steps[1].index("`pseudolife-mcp doctor`")
     # Where the bank runs is asked before "down" and the command that starts it,
-    # which stand only in the branch of a bank on this computer.
-    here, there = steps[1].index("- on this computer:"), steps[1].index("- on another computer:")
+    # which stand only in the branch of a bank on this computer. Whatever else
+    # is found, or nobody to ask, has an ending too.
+    here = steps[1].index("- The bank runs on this computer, and")
+    there = steps[1].index("- In every other case, also when nobody can answer:")
     assert steps[1].index("Ask the user where the bank runs") < here
     for said in ("the daemon is down.", "docker start "):
         assert here < steps[1].index(said) < there and steps[1].count(said) == 1, said

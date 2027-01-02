@@ -12,23 +12,25 @@ tools.
    means that it is running, on whichever computer the bank is. If the call
    fails or the tool is missing, run `pseudolife-mcp doctor`. Read its
    `daemon_status`, not `ok` or the exit status, which cover other faults too:
-   - `ok`: the daemon is running. Report `error` and `recovery`, if they are
-     there, as the reason why this session does not reach it.
-   - `degraded`: the daemon is running and has a fault. Step 4 finds it. Leave
+   - `ok`: a daemon is running at the address that doctor tried. Report
+     `error`, `recovery` and `app_addresses`, if they are there, as the reason
+     why this session does not reach its bank.
+   - `degraded`: the same, and that daemon has a fault. Step 4 finds it. Leave
      out doctor's advice to start the daemon.
-   - `unreachable`: nothing answered at the address that doctor tried. Do not
-     call the daemon down yet: the bank may be on another computer. Ask the
+   - `unreachable`: nothing answered at the address that doctor tried. Ask the
      user where the bank runs, unless they have told you; a container on this
      computer does not show it, because a bank that was moved away leaves its
-     old containers stopped. Then, for a bank
-     - on this computer: `docker ps -a --filter name=pseudolife-mcp` shows
-       its containers. If `pseudolife-mcp-daemon` is stopped, the daemon is
-       down. Report how to start it:
-       `docker start pseudolife-mcp-postgres pseudolife-mcp-daemon`, adding
-       `pseudolife-mcp-extractor` when that container exists (the extractor
-       sidecar);
-     - on another computer: the user should check the daemon there, and the
-       connection to that computer. Start nothing here.
+     old containers stopped.
+     - The bank runs on this computer, and
+       `docker ps -a --filter name=pseudolife-mcp` shows
+       `pseudolife-mcp-daemon` as stopped: the daemon is down. Report how to
+       start it: `docker start pseudolife-mcp-postgres pseudolife-mcp-daemon`,
+       adding `pseudolife-mcp-extractor` when that container exists (the
+       extractor sidecar).
+     - In every other case, also when nobody can answer: report that nothing
+       answered, and what you saw. Do not say "down", and start nothing. What
+       the user can check: on the computer that runs the bank, that Docker and
+       the daemon run; from another computer, also the connection to it.
    - anything else: report it with `error` and `recovery`.
 
    Without the `pseudolife-mcp` command, report that the daemon could not be
@@ -59,7 +61,7 @@ tools.
    and dream timing live here and in the Console, not in `memory_stats()`.
 4. Fetch `/health`. The address is the value of `PSEUDOLIFE_MCP_DAEMON_URL` in
    your shell. Print that one variable only, because the ones beside it can
-   hold the login. If it is not set, use `http://127.0.0.1:8765`, which is the
+   hold the login. Leave out a `/` at its end. If it is not set, use `http://127.0.0.1:8765`, which is the
    bank on this computer. This session may use another one, whose address is
    only in the client's own settings; do not print those settings. So name the
    address in the report, and say that steps 4 to 6 are about this session's
@@ -85,16 +87,16 @@ tools.
      newer sets it up, unless the user switched it off or something else
      already backs the bank up.
    - 0.36.0 or newer: `pseudolife-mcp backup` makes a backup now, and
-     `pseudolife-mcp doctor` has a `backup` line, which names a daily job that
-     is missing or switched off and why the last try failed. If the job is
-     missing, `pseudolife-mcp backup --schedule` sets it up. The user decides,
-     because they may back up in another way.
+     the `backup` line of `pseudolife-mcp doctor` says what it knows about the
+     cause. `pseudolife-mcp backup --schedule` sets the daily job up, or puts
+     it back. The user decides, because they may have switched it off or back
+     up in another way.
 
    A recent backup does not show that the bank is whole. If that `backup` line
    or a note at the start of this session says that the bank holds far less
    than before, report it. Flag a `rotation` of `held` too: a checkout's
    backup script kept every older copy, because entries, facts or lessons fell
-   sharply or because it found no earlier backup to compare with. Check for a
+   sharply or because none of the earlier ones could be compared with. Check for a
    wipe before anyone re-runs it with `--accept-row-drop` (on Windows
    `-AcceptRowDrop`).
 6. Mention the Cortex Console for browsing: `/ui/` at the address of step 4.
