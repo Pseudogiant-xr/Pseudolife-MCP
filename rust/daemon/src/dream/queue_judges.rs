@@ -38,6 +38,7 @@ use super::judge::{
     judge_extractor, judge_second_extractor, model_name, or_stop, real, reject_locked,
     report_served_model, same_endpoint, second_opinion_distinct, set_first_judgment,
 };
+use super::judge_health::Paused;
 use super::prompts::{JUNK_JUDGE_SYSTEM_PROMPT, LINK_JUDGE_SYSTEM_PROMPT};
 use super::review_judgments::{self as rj, Queue, Review, Row, id_of, internal, now, vf, vi, vs};
 use crate::config::{Config, DeepDreamConfig};
@@ -1303,10 +1304,11 @@ fn second_distinct_from(first_served: Option<&str>, row: &Row, configured2: Opti
 }
 
 /// `deep_dream_judge_links()`: never fails into the sweep; a failure is the
-/// answer's `error` field.
+/// answer's `error` field. `paused` is what this sweep leaves out.
 pub(crate) async fn deep_dream_judge_links(
     service: &Service,
     config: &Config,
+    paused: Paused,
     stop: &watch::Receiver<bool>,
 ) -> Map<String, Value> {
     let cfg = &config.deep_dream;
@@ -1317,7 +1319,7 @@ pub(crate) async fn deep_dream_judge_links(
         return zero("skipped", json!("disabled"));
     }
     let result = match service.ensure_init_inner().await {
-        Ok(ready) => link_tick(config, &ready, stop).await,
+        Ok(ready) => link_tick(config, &ready, paused, stop).await,
         Err(e) => Err(e),
     };
     match result {
@@ -1342,6 +1344,7 @@ fn add(out: &mut Map<String, Value>, key: &str, n: bool) {
 async fn link_tick(
     config: &Config,
     ready: &Ready,
+    paused: Paused,
     stop: &watch::Receiver<bool>,
 ) -> Result<Map<String, Value>, String> {
     let cfg = &config.deep_dream;
@@ -1429,7 +1432,7 @@ async fn link_tick(
     let same_model_second = !nonempty(&cfg.judge_second_url)
         && (!nonempty(&cfg.judge_second_model)
             || cfg.judge_second_model.as_deref() == Some(ex.compat.model.as_str()));
-    let mut second: Vec<Row> = if same_model_second {
+    let mut second: Vec<Row> = if same_model_second || paused.second() {
         Vec::new()
     } else {
         awaiting.clone()

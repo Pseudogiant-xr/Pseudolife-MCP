@@ -122,15 +122,43 @@ pub struct RunState {
 /// outage. A longer cap would save calls but delay catching up (#2698).
 const MAX_RETRY_SECONDS: f64 = 3600.0;
 
-struct Retry {
+/// The growing pause after failures in a row: one for the extractor, one for
+/// each review judge (`judge_health`).
+pub(super) struct Retry {
     revision: Arc<()>,
     delay: f64,
     until: Instant,
 }
 
 impl Retry {
-    fn remaining(&self, at: Instant) -> Option<f64> {
+    /// The pause from `at`: `sweeps` intervals of the sweep, or twice the
+    /// `last` one if that was made under the same settings.
+    pub(super) fn after(last: Option<&Self>, cfg: &DreamConfig, sweeps: f64, at: Instant) -> Self {
+        // SessionEnd can still run with a malformed sweep interval.
+        let interval = if cfg.sweep_interval_seconds.is_nan() {
+            DreamConfig::default().sweep_interval_seconds
+        } else {
+            cfg.sweep_interval_seconds
+        };
+        let delay = last
+            .filter(|r| Arc::ptr_eq(&r.revision, &cfg.revision))
+            .map_or(interval * sweeps, |r| r.delay * 2.0)
+            .clamp(1.0, MAX_RETRY_SECONDS);
+        Self {
+            revision: cfg.revision.clone(),
+            delay,
+            until: at + Duration::from_secs_f64(delay),
+        }
+    }
+
+    pub(super) fn remaining(&self, at: Instant) -> Option<f64> {
         (at < self.until).then(|| (self.until - at).as_secs_f64())
+    }
+
+    /// As if `seconds` had gone by.
+    #[cfg(test)]
+    pub(super) fn wait(&mut self, seconds: u64) {
+        self.until -= Duration::from_secs(seconds);
     }
 }
 
@@ -256,24 +284,8 @@ impl RunState {
 
     fn pause(&self, cfg: &DreamConfig, at: Instant) -> f64 {
         let mut retry = self.retry.lock().expect("extractor retry");
-        // SessionEnd can still run with a malformed sweep interval.
-        let interval = if cfg.sweep_interval_seconds.is_nan() {
-            DreamConfig::default().sweep_interval_seconds
-        } else {
-            cfg.sweep_interval_seconds
-        };
-        let delay = retry
-            .as_ref()
-            .filter(|r| Arc::ptr_eq(&r.revision, &cfg.revision))
-            .map_or(interval, |r| r.delay * 2.0)
-            .clamp(1.0, MAX_RETRY_SECONDS);
-        let until = at + Duration::from_secs_f64(delay);
-        *retry = Some(Retry {
-            revision: cfg.revision.clone(),
-            delay,
-            until,
-        });
-        delay
+        let next = Retry::after(retry.as_ref(), cfg, 1.0, at);
+        retry.insert(next).delay
     }
 
     fn clear_pause(&self) {
@@ -284,7 +296,7 @@ impl RunState {
     #[cfg(test)]
     fn wait(&self, seconds: u64) {
         if let Some(retry) = self.retry.lock().unwrap().as_mut() {
-            retry.until -= Duration::from_secs(seconds);
+            retry.wait(seconds);
         }
     }
 

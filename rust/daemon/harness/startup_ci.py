@@ -391,6 +391,8 @@ BANK_IDENTITY_CHECKS = (
     "fact_set::deliberate_tests::a_member_takes_a_new_spelling_and_keeps_it_after_a_restart",
     # Issue #1517: the dream status names what waits for a person.
     "dream::service::review_queue_tests::the_status_names_waiting_queues_and_failing_judges",
+    # Issue #2610: a judge that keeps failing is left out for a while.
+    "dream::service::review_queue_tests::a_judge_that_works_is_asked_while_another_waits",
     # Issue #1516: a merge keeps the folded entity's review rows.
     "dream::judge::merge_queue_tests::a_console_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_judge_merge_accept_keeps_the_folded_entitys_review_rows",
@@ -444,6 +446,9 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::votes::nothing_applies_on_the_vote_of_an_unnamed_second_model",
     "dream::judge::merge_queue_tests::votes::a_third_judge_set_to_the_first_model_is_never_called",
     "dream::judge::merge_queue_tests::votes::a_failed_later_opinion_is_asked_again_and_holds_nothing_up",
+    "dream::judge::merge_queue_tests::votes::a_judge_that_keeps_failing_waits_and_one_answer_ends_the_pause",
+    "dream::judge::merge_queue_tests::votes::a_setting_changed_and_changed_back_ends_a_judges_pause",
+    "dream::judge::merge_queue_tests::votes::a_second_opinion_that_keeps_failing_waits_without_the_first",
     "dream::judge::merge_queue_tests::votes::new_evidence_reopens_an_automatic_reject",
     "dream::judge::merge_queue_tests::votes::votes_of_a_replaced_second_model_are_cleared_and_asked_again",
     "dream::judge::merge_queue_tests::votes::a_verdict_of_a_replaced_first_model_is_cleared_and_asked_again",

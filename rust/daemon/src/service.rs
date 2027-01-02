@@ -338,7 +338,11 @@ impl Service {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .wait_anew(next.dream.sweep_interval_seconds);
         }
+        let judges_change = current.dream != next.dream || current.deep_dream != next.deep_dream;
         self.runtime_config.send_replace(Arc::new(next));
+        if judges_change {
+            self.dream_run.judge_failures.forget();
+        }
         // After the settings count: a dream that ends now under the old ones
         // either sees the new ones or has its record judged by them here.
         self.settle_stall();
