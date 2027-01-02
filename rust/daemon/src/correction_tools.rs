@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use crate::config::MemoryConfig;
 use crate::episodes::{self, Caller};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFuture};
-use crate::service::Ready;
+use crate::service::{Ready, Service};
 use crate::store::{self, Admit, NewEntry, py_strip, round4};
 
 /// `DERIVED_FLAGGED_CAP` (`service.py:453`).
@@ -367,6 +367,7 @@ fn derived_rows(ready: &Ready, traces: &[(String, String, i64)]) -> Vec<Value> {
 
 /// A correction tool's service body: `supersede` or `consolidate`.
 type CorrectionBody = for<'b> fn(
+    &'b Service,
     &'b Arc<Ready>,
     &'b MemoryConfig,
     &'b Caller,
@@ -390,10 +391,10 @@ fn spawn_correction<'a>(
         };
         let cfg = app.service.runtime_config().memory.clone();
         let args = call.args.clone();
-        let r2 = ready.clone();
+        let (svc, r2) = (app.service.clone(), ready.clone());
         ready
             .writes
-            .spawn(async move { body(&r2, &cfg, &caller, &args).await })
+            .spawn(async move { body(&svc, &r2, &cfg, &caller, &args).await })
             .await
             .map_err(internal)?
     })
@@ -401,17 +402,22 @@ fn spawn_correction<'a>(
 
 /// `memory_supersede` on the MCP surface.
 fn mcp_memory_supersede<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolFuture<'a> {
-    spawn_correction(app, call, |r, c, w, a| Box::pin(supersede(r, c, w, a)))
+    spawn_correction(app, call, |s, r, c, w, a| {
+        Box::pin(supersede(s, r, c, w, a))
+    })
 }
 
 /// `memory_consolidate` on the MCP surface.
 fn mcp_memory_consolidate<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolFuture<'a> {
-    spawn_correction(app, call, |r, c, w, a| Box::pin(consolidate(r, c, w, a)))
+    spawn_correction(app, call, |s, r, c, w, a| {
+        Box::pin(consolidate(s, r, c, w, a))
+    })
 }
 
 /// `service.supersede` (`service.py:3201-3229`): one target, by id or exact
 /// text, source `correction`, no tags, the derived slots reported.
 pub(crate) async fn supersede(
+    svc: &Service,
     ready: &Arc<Ready>,
     cfg: &MemoryConfig,
     caller: &Caller,
@@ -438,7 +444,7 @@ pub(crate) async fn supersede(
         return Ok(answer);
     }
     let row = embed_replacement(ready, new_text).await?;
-    let mut ws = ready.write.lock().await;
+    let mut ws = svc.write_lock(ready).await?;
     let targets = match resolve_targets(ready, cfg, old_text.as_deref(), entry_id.as_deref()).await
     {
         Ok(t) => t,
@@ -461,6 +467,7 @@ pub(crate) async fn supersede(
 /// or exact texts, source `consolidation` unless the caller's is truthy, the
 /// caller's tags, no derived-slot report.
 pub(crate) async fn consolidate(
+    svc: &Service,
     ready: &Arc<Ready>,
     cfg: &MemoryConfig,
     caller: &Caller,
@@ -493,7 +500,7 @@ pub(crate) async fn consolidate(
         return Ok(answer);
     }
     let row = embed_replacement(ready, new_text).await?;
-    let mut ws = ready.write.lock().await;
+    let mut ws = svc.write_lock(ready).await?;
     let targets = match resolve_targets(ready, cfg, slice(replaces), slice(entry_ids)).await {
         Ok(t) => t,
         Err(answer) => return Ok(answer),

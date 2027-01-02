@@ -532,7 +532,16 @@ pub async fn synthesize_lessons(
         Ok(embeddings)
     }
     .await;
-    let ws = ready.write.lock().await;
+    let ws = svc.write_lock(ready).await.map_err(|_| {
+        ToolError::refused(
+            "earlier_save_unconfirmed",
+            Some(
+                "The dream wrote no lesson, because the database has not confirmed an earlier \
+                 save and could not be read to see what it holds. What the dream saved before \
+                 stays. Run the dream again: the daemon first reads what was saved.",
+            ),
+        )
+    })?;
     crate::forget_tools::ensure_lessons_refreshed(ready)
         .await
         .map_err(internal)?;

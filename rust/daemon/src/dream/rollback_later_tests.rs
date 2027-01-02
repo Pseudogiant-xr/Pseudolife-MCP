@@ -2812,9 +2812,11 @@ async fn a_dream_waits_for_an_earlier_hand_edit_before_reading_notes() {
 }
 
 /// A change lands in the bank, but the call goes away before the COMMIT's
-/// answer: memory still holds the older state. A hand edit behind it is
-/// refused once and waits. A dream that starts now must not save that edit
-/// and the history from memory over the change, or a stop makes it lasting.
+/// answer: memory still holds the older state, and a hand edit that was
+/// refused before waits in it. A dream that starts now must not save that
+/// edit and the history from memory over the change, or a stop makes it
+/// lasting. The edit is staged after the change with the doubt hidden,
+/// since a hand edit behind the change reads the bank again first.
 async fn dream_after_an_unanswered_commit(edited: &str) {
     use crate::dream::flight::Trigger;
     use crate::fact_resolve::{ResolveArgs, cortex_resolve};
@@ -2844,7 +2846,10 @@ async fn dream_after_an_unanswered_commit(edited: &str) {
     fail_slot(&f.ready, edited).await;
     let mut edit = CortexWriteArgs::new("Dana", edited, "three");
     edit.support = Some("user".into());
+    assert!(crate::txn::commit_outcome_unknown());
+    crate::txn::set_commit_outcome_unknown_for_test(false);
     let edit = cortex_write(&f.svc, &f.ready, &caller(), "hand".into(), edit).await;
+    crate::txn::set_commit_outcome_unknown_for_test(true);
     assert!(edit.is_err(), "{edit:?}");
     mend_slot(&f.ready).await;
 

@@ -1153,6 +1153,7 @@ async fn apply_slot_duplicate(
 /// tick applies it; with `bind`, only its judgment is recorded.
 #[cfg(test)]
 pub(crate) async fn fold_world_twins(
+    service: &Service,
     ready: &Ready,
     entities: [&str; 2],
     bind: bool,
@@ -1160,7 +1161,7 @@ pub(crate) async fn fold_world_twins(
     let snaps = resident_snapshots(ready, Store::World)?;
     let [a, b] = entities.map(|e| snaps.values().find(|s| vs(s, "entity") == Some(e)).unwrap());
     let ev = capture_pair_evidence(Store::World, a, b).unwrap();
-    let _lock = ready.write.lock().await;
+    let _lock = service.write_lock(ready).await?;
     let client = ready.storage.client();
     if bind {
         let judged = json!({pair_id(&ev): {"action": "pending"}});
@@ -1667,7 +1668,9 @@ async fn curation_tick(
     for (it, v) in &actions {
         let conf = v.get("confidence").and_then(Value::as_f64).unwrap_or(0.0);
         let verdict = vs(v, "verdict").unwrap_or("");
-        let _lock = ready.write.lock().await;
+        // The pair's evidence is from before; the apply compares it with
+        // what memory and the bank hold by then.
+        let _lock = service.write_lock(&ready).await.map_err(e2s)?;
         // `policy_guard() and curation_judgment_saved(...)`, under the
         // apply's lock.
         let guard = observed.is_some()

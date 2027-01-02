@@ -7,6 +7,7 @@ use crate::http::App;
 use crate::mcp::dispatch::ToolError;
 use crate::read::fact_get::alias_tests::{call, try_call};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -93,7 +94,7 @@ impl Bank {
             .exec(
                 "DROP TRIGGER IF EXISTS refuse ON meta; DROP TRIGGER IF EXISTS refuse_late ON \
                  meta; DELETE FROM outcome_signals; DELETE FROM store_decisions; DELETE FROM edges; \
-                 DELETE FROM entities; CREATE OR REPLACE FUNCTION refuse_write() \
+                 DELETE FROM entities; DELETE FROM dream_run_slots; DELETE FROM dream_runs; CREATE OR REPLACE FUNCTION refuse_write() \
                  RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
                  RAISE EXCEPTION 'the disk is full'; END $$",
             )
@@ -252,12 +253,17 @@ impl Bank {
     }
 }
 
-/// An answer without what differs from run to run: its times.
+/// An answer without what differs from run to run: its times, and the ids of
+/// notes.
 fn timeless(v: &Value) -> Value {
     match v {
         Value::Number(n) if n.as_f64().is_some_and(|x| x > 1e9) => json!("a time"),
         Value::Array(a) => a.iter().map(timeless).collect(),
-        Value::Object(m) => m.iter().map(|(k, v)| (k.clone(), timeless(v))).collect(),
+        Value::Object(m) => m
+            .iter()
+            .filter(|(k, _)| *k != "superseded_ids")
+            .map(|(k, v)| (k.clone(), timeless(v)))
+            .collect(),
         other => other.clone(),
     }
 }
@@ -927,8 +933,9 @@ async fn gone(bank: &Bank, pid: i32) {
     ended.expect("the lost session ends");
 }
 
-/// A call of [`Pair`]: a tool, `memory_store` with facts promoted, or
-/// `fold`, the dream's merge of two world facts that say the same.
+/// A call of [`Pair`]: a tool, `memory_store` with facts promoted, `fold`,
+/// the dream's merge of two world facts that say the same, or `lesson`, the
+/// lesson the dream draws from an outcome.
 struct Ask {
     tool: &'static str,
     args: Value,
@@ -949,14 +956,51 @@ impl Ask {
             "fold" => {
                 let ready = service.ensure_init_inner().await.map_err(lost)?;
                 let writes = ready.writes.clone();
-                let fold = async move { fold_twins(&ready, false).await };
+                let service = service.clone();
+                let fold = async move { fold_twins(&service, &ready, false).await };
                 match writes.spawn(fold).await.unwrap()? {
                     true => Ok(json!({"folded": true})),
                     false => Err(lost("not folded".into())),
                 }
             }
+            "lesson" => {
+                let ready = service.ensure_init_inner().await.map_err(lost)?;
+                let (service, writes) = (service.clone(), ready.writes.clone());
+                let lesson = json!({"task": "Run the press", "aspect": "order", "polarity": "+",
+                                    "lesson": "paper before ink", "about": "the press",
+                                    "outcome": "success", "confidence": 0.8});
+                let model = crate::dream::run::preimage_tests::storable_claims::model(
+                    json!({"claims": []}),
+                    json!({"lessons": [lesson]}),
+                );
+                let write = async move {
+                    let (memory, caller) = (&service.config.memory, Default::default());
+                    crate::dream::lessons::synthesize_lessons(
+                        &service, memory, &ready, &caller, "fixture", &model,
+                    )
+                    .await
+                };
+                writes.spawn(write).await.unwrap()
+            }
             tool => try_call(&bank.app, tool, self.args.clone()).await,
         }
+    }
+
+    /// The table its save writes first.
+    fn table(&self) -> &'static str {
+        let args = self.args.to_string();
+        match self.tool {
+            "memory_store" => "entries",
+            _ if args.contains("world") => "world_facts",
+            _ if args.contains("lesson") => "lessons",
+            _ => "facts",
+        }
+    }
+
+    /// Whether it is an undo, whose first COMMIT only admits it: the second
+    /// one takes the fact back.
+    fn undoes(&self) -> bool {
+        self.tool == "memory_dream"
     }
 }
 
@@ -964,8 +1008,9 @@ fn lost(why: String) -> ToolError {
     crate::fact_set::internal(why)
 }
 
-async fn fold_twins(ready: &Ready, bind: bool) -> Result<bool, ToolError> {
-    crate::dream::curation_judge::fold_world_twins(ready, ["Second twin", "First twin"], bind).await
+async fn fold_twins(service: &Service, ready: &Ready, bind: bool) -> Result<bool, ToolError> {
+    let twins = ["Second twin", "First twin"];
+    crate::dream::curation_judge::fold_world_twins(service, ready, twins, bind).await
 }
 
 /// An answer, or a refusal the caller reads, in a form a test can compare.
@@ -974,6 +1019,12 @@ fn said(answer: &Result<Value, ToolError>) -> String {
         Ok(v) => timeless(v).to_string(),
         Err(e) => format!("{e:?}"),
     }
+}
+
+/// The refusal of a call that could not read the bank again.
+fn unconfirmed(answer: &Result<Value, ToolError>) -> bool {
+    matches!(answer, Err(ToolError::Refused { code, detail: Some(d), .. })
+        if code == "earlier_save_unconfirmed" && d.contains(" again: the daemon first reads what was saved"))
 }
 
 /// Two calls, the second one made while the first is saving.
@@ -995,7 +1046,8 @@ impl Pair {
             for twin in ["First twin", "Second twin"] {
                 world(&bank, twin, "pace", "40").await;
             }
-            assert!(fold_twins(&bank.ready, true).await.unwrap());
+            let service = &bank.shadow.service;
+            assert!(fold_twins(service, &bank.ready, true).await.unwrap());
             // A save the database refused, which still waits.
             bank.refuse("world_facts", false).await;
             let set = json!({"entity": "Outside", "attribute": "speed", "value": "13",
@@ -1005,7 +1057,20 @@ impl Pair {
                 .unwrap_err();
             bank.accept("world_facts").await;
         }
-        if self.second.args["substring"] == NOTE {
+        if self.first.undoes() {
+            dream_run(&bank).await;
+            behind()[1].body(&bank).await.unwrap();
+        }
+        if self.second.tool == "lesson" {
+            bank.shadow
+                .exec(
+                    "INSERT INTO outcome_signals (task, outcome, detail, polarity, origin, \
+                     created_at) VALUES ('Run the press', 'success', 'paper first', '+', \
+                     'agent', extract(epoch FROM now()))",
+                )
+                .await;
+        }
+        if self.second.args["substring"] == NOTE && self.first.tool != "memory_store" {
             let note = json!({"text": NOTE, "source": "fixture"});
             bank.call("memory_store", note).await;
             // The note alone backs the disputed fact.
@@ -1044,6 +1109,7 @@ fn pairs() -> Vec<Pair> {
         }
         ask(tool, args)
     };
+    let note = || ask("memory_store", json!({"text": NOTE, "source": "fixture"}));
     let pair = |name: &str, first, second| Pair {
         name: name.into(),
         purged: false,
@@ -1066,6 +1132,16 @@ fn pairs() -> Vec<Pair> {
             "a fact set after its forget",
             forget("fact", "Sample", "port"),
             sample("memory_fact_set", "port", "value", "9002"),
+        ),
+        pair(
+            "a fact set after another fact's forget",
+            forget("fact", "Sample", "port"),
+            sample("memory_fact_set", "size", "value", "fifty feet"),
+        ),
+        pair(
+            "a fact set after the undo of the dream that wrote it",
+            ask("memory_dream", json!({"action": "rollback", "run_id": 1})),
+            sample("memory_fact_set", "size", "value", "fifty feet"),
         ),
         pair(
             "a member added after the list's forget",
@@ -1143,6 +1219,51 @@ fn pairs() -> Vec<Pair> {
             forget("world", "Outside", "speed"),
             ask("fold", Value::Null),
         ),
+        pair(
+            "a dream's lesson after the lesson's forget",
+            forget("lesson", "Run the press", "order"),
+            ask("lesson", Value::Null),
+        ),
+        pair(
+            "a fact set after another value of it",
+            sample("memory_fact_set", "size", "value", "forty feet"),
+            sample("memory_fact_set", "size", "value", "fifty feet"),
+        ),
+        pair(
+            "a member added after another one",
+            sample("memory_set_add", "tools", "member", "chisel"),
+            sample("memory_set_add", "tools", "member", "plane"),
+        ),
+        pair(
+            "a member removed after another one was added",
+            sample("memory_set_add", "tools", "member", "chisel"),
+            sample("memory_set_remove", "tools", "member", "saw"),
+        ),
+        pair(
+            "a world fact set after its restore",
+            restore("world", "Gone|speed"),
+            ask(
+                "memory_world_set",
+                json!({"entity": "Gone", "attribute": "speed", "value": "13",
+                       "source_url": "https://example.com/b"}),
+            ),
+        ),
+        pair(
+            "a note corrected after its store",
+            note(),
+            ask(
+                "memory_supersede",
+                json!({"old_text": NOTE, "new_text": "the office moved south"}),
+            ),
+        ),
+        pair(
+            "a note merged after its store",
+            note(),
+            ask(
+                "memory_consolidate",
+                json!({"replaces": [NOTE], "new_text": "the office moved south"}),
+            ),
+        ),
     ]);
     all
 }
@@ -1166,8 +1287,8 @@ async fn rows_and_notes(bank: &Bank) -> Vec<String> {
 
 /// The connection is cut after the database took a COMMIT and before its
 /// answer arrived, while another call is made. A call that already waited
-/// holds the lost connection: it answers an error and saves nothing, and
-/// made again it does its work. A call that gets the new connection before
+/// holds the lost connection: it cannot read the bank again, says so and
+/// saves nothing, and made again it does its work. A call that gets the new connection before
 /// the first one has even heard of the loss reads the bank again and does
 /// its work at once. Either way the bank is that of the two calls made one
 /// after the other.
@@ -1180,7 +1301,10 @@ async fn db_a_call_during_a_lost_commit_answer_never_works_from_old_memory() {
     let _flag = crate::txn::tests::TESTS.lock().await;
     let (door, through) = Door::before(&dsn).await;
     let mut failed = Vec::new();
-    for pair in pairs() {
+    // A dream's lesson reads the database first, and fails there. The first
+    // COMMIT of an undo saves no fact.
+    let cut = |p: &&Pair| p.second.tool != "lesson" && !p.first.undoes();
+    for pair in pairs().iter().filter(cut) {
         // One after the other, undisturbed.
         let bank = pair.bank(&dsn, &model).await;
         let before = rows_and_notes(&bank).await;
@@ -1236,15 +1360,7 @@ async fn db_a_call_during_a_lost_commit_answer_never_works_from_old_memory() {
                     other => failed.push(format!("{at}: answered {other:?}, not {answer}")),
                 }
             } else {
-                // A forget reads the bank again first, and says that it could not.
-                let refused = match &second {
-                    Err(ToolError::Refused { code, .. }) if pair.second.tool == "memory_forget" => {
-                        code == "earlier_save_unconfirmed"
-                    }
-                    Err(ToolError::Internal(_)) => pair.second.tool != "memory_forget",
-                    _ => false,
-                };
-                if !refused {
+                if !unconfirmed(&second) {
                     failed.push(format!("{at}: answered {second:?}"));
                 }
                 let held = rows_and_notes(&bank).await;
@@ -1272,6 +1388,93 @@ async fn db_a_call_during_a_lost_commit_answer_never_works_from_old_memory() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// The COMMIT of a save landed, its answer was lost and the connection
+/// lives, while another call waits for the write lock that the save holds
+/// (#2730). Every tool then reads what the bank holds before it chooses: it
+/// answers and leaves what the two calls one after the other do, also after
+/// a restart. When the bank cannot be read it changes nothing and says so,
+/// and the same call made again does its work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_call_behind_a_landed_save_works_from_what_it_saved() {
+    let dsn = test_dsn();
+    let model = fixture_model();
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let mut failed = Vec::new();
+    for pair in pairs() {
+        let bank = pair.bank(&dsn, &model).await;
+        pair.first.ask(&bank).await.unwrap();
+        let between = rows_and_notes(&bank).await;
+        let answer = said(&pair.second.ask(&bank).await);
+        let after = rows_and_notes(&bank).await;
+        bank.close().await;
+
+        for unreadable in [false, true] {
+            let at = format!("{}, the bank unreadable: {unreadable}", pair.name);
+            let mut bank = pair.bank(&dsn, &model).await;
+            let memory = (bank.memory(), notes_in_memory(&bank));
+            let heard = crate::txn::unheard::arm();
+            crate::txn::lost_answer::arm(if pair.first.undoes() { 2 } else { 1 });
+            let mut first = Box::pin(pair.first.ask(&bank));
+            waits_for_the_lock(&bank, &mut first).await;
+            let landed = async {
+                while rows_and_notes(&bank).await != between {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let landed = tokio::time::timeout(Duration::from_secs(60), landed).await;
+            landed.expect("the first call's COMMIT lands");
+            assert!(bank.ready.write.try_lock().is_err(), "{at}");
+            let mut second = Box::pin(pair.second.ask(&bank));
+            waits_for_the_lock(&bank, &mut second).await;
+            let held = (bank.memory(), notes_in_memory(&bank));
+            let fails = &bank.shadow.service.reread_fails;
+            fails.store(unreadable, Ordering::SeqCst);
+            drop(heard);
+            let (first, mut out) = tokio::join!(first, second);
+            // An undo answers that it has not finished.
+            if let Ok(v) = first
+                && v["finished"] != json!(false)
+            {
+                failed.push(format!("{at}: the call that lost its answer gave {v}"));
+            }
+            if unreadable {
+                if !unconfirmed(&out) {
+                    failed.push(format!("{at}: answered {out:?}"));
+                }
+                if rows_and_notes(&bank).await != between {
+                    failed.push(format!("{at}: the refused call changed the bank"));
+                }
+                // A failed restore takes its own change back.
+                if ![memory, held].contains(&(bank.memory(), notes_in_memory(&bank))) {
+                    failed.push(format!("{at}: the refused call changed memory"));
+                }
+                out = pair.second.ask(&bank).await;
+            }
+            if said(&out) != answer {
+                failed.push(format!("{at}: answered {out:?}, not {answer}"));
+            }
+            for restarted in [false, true] {
+                let rows = rows_and_notes(&bank).await;
+                if rows != after {
+                    let how = apart(&rows, &after);
+                    failed.push(format!("{at}, restarted: {restarted}: the bank {how}"));
+                }
+                if let Err(how) = memory_is_the_bank(&bank).await {
+                    failed.push(format!("{at}, restarted: {restarted}: {how}"));
+                }
+                if restarted {
+                    break;
+                }
+                bank = bank.restart(&dsn, &model).await;
+            }
+            bank.close().await;
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// The database refuses a COMMIT on a connection that lives: nothing was
 /// saved and memory was not changed, so a call that already waited decides
 /// from the truth and does its work as if the refused one had never been.
@@ -1283,10 +1486,17 @@ async fn db_a_waiting_call_does_its_work_after_a_refused_commit() {
     let _guard = DB.lock().await;
     let _flag = crate::txn::tests::TESTS.lock().await;
     let mut failed = Vec::new();
-    // The first test covers a refused call that is made again.
-    for pair in pairs().iter().filter(|p| !p.name.ends_with(", twice")) {
+    // The first test covers a refused call that is made again. The first
+    // COMMIT of an undo saves no fact.
+    let refused = |p: &&Pair| !p.name.ends_with(", twice") && !p.first.undoes();
+    for pair in pairs().iter().filter(refused) {
         let at = &pair.name;
-        let bank = pair.bank(&dsn, &model).await;
+        let mut bank = pair.bank(&dsn, &model).await;
+        // The refused COMMIT has the bank read again, and an edit whose own
+        // save had failed before goes with what memory held.
+        if !bank.waiting().is_empty() {
+            bank = bank.restart(&dsn, &model).await;
+        }
         let answer = said(&pair.second.ask(&bank).await);
         let after = rows_and_notes(&bank).await;
         // A deleted note leaves the slots it was a source of waiting.
@@ -1294,9 +1504,7 @@ async fn db_a_waiting_call_does_its_work_after_a_refused_commit() {
         bank.close().await;
 
         let bank = pair.bank(&dsn, &model).await;
-        let args = pair.first.args.to_string();
-        let table = ["world", "lesson"].iter().position(|t| args.contains(t));
-        let table = table.map_or("facts", |i| ["world_facts", "lessons"][i]);
+        let table = pair.first.table();
         // A sequence is not rolled back: exactly the first COMMIT is refused.
         bank.shadow
             .exec(&format!(
@@ -1415,15 +1623,20 @@ fn behind() -> Vec<Behind> {
     ]
 }
 
+/// The run of the dream that writes the fact of [`Behind::body`].
+async fn dream_run(bank: &Bank) {
+    bank.shadow
+        .exec(
+            "DELETE FROM dream_runs; INSERT INTO dream_runs (id, started_at, cursor_before, \
+             status) VALUES (1, 1000, 0, 'committed')",
+        )
+        .await;
+}
+
 impl Behind {
     async fn bank(&self, dsn: &str, model: &std::path::Path) -> Bank {
         let bank = filled(dsn, model, self.purged).await;
-        bank.shadow
-            .exec(
-                "DELETE FROM dream_runs; INSERT INTO dream_runs (id, started_at, cursor_before, \
-                 status) VALUES (1, 1000, 0, 'committed')",
-            )
-            .await;
+        dream_run(&bank).await;
         bank
     }
 
@@ -1546,9 +1759,7 @@ async fn db_a_forget_behind_a_cut_off_save_misses_nothing() {
             drop(save);
             let mut out = forget.await;
             if unreadable {
-                let refused = matches!(&out, Err(ToolError::Refused { code, detail: Some(d), .. })
-                    if code == "earlier_save_unconfirmed" && d.contains("same call again"));
-                if !refused {
+                if !unconfirmed(&out) {
                     failed.push(format!("{at}: answered {out:?}"));
                 }
                 if rows_and_notes(&bank).await != saved {
@@ -1696,19 +1907,29 @@ async fn db_a_call_during_a_forgets_reread_is_not_served_old_memory() {
 }
 
 /// Behind a save that succeeded, or that the database refused before its
-/// COMMIT, a forget goes through as it always did, and the bank is not read
-/// again: memory is known to be right.
+/// COMMIT, a call goes through as it always did, and the bank is not read
+/// again: memory is known to be right. Every forget of [`behind`], and each
+/// other tool once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn db_a_forget_behind_an_ordinary_save_reads_nothing_again() {
+async fn db_a_call_behind_an_ordinary_save_reads_nothing_again() {
     let dsn = test_dsn();
     let model = fixture_model();
     let _guard = DB.lock().await;
     let _flag = crate::txn::tests::TESTS.lock().await;
     let mut failed = Vec::new();
-    for case in behind() {
-        let table = case.saved.split(':').next().unwrap();
-        let table = if table == "note" { "entries" } else { table };
+    let mut seen = HashSet::from(["memory_forget"]);
+    let others = pairs()
+        .into_iter()
+        .filter(|p| !p.name.ends_with(", twice") && seen.insert(p.second.tool));
+    let forgets = behind().into_iter().map(|b| Pair {
+        name: b.name.into(),
+        purged: b.purged,
+        first: b.save,
+        second: b.forget,
+    });
+    for case in forgets.chain(others) {
+        let table = case.first.table();
         // Exactly the first write is refused: a sequence is not rolled back.
         let refuse_once = async |bank: &Bank| {
             bank.shadow
@@ -1730,8 +1951,8 @@ async fn db_a_forget_behind_an_ordinary_save_reads_nothing_again() {
             if refused {
                 refuse_once(&bank).await;
             }
-            assert_eq!(case.save.ask(&bank).await.is_err(), refused, "{at}");
-            let answer = timeless(&case.forget.ask(&bank).await.unwrap());
+            assert_eq!(case.first.ask(&bank).await.is_err(), refused, "{at}");
+            let answer = said(&case.second.ask(&bank).await);
             let after = rows_and_notes(&bank).await;
             bank.accept(table).await;
             bank.close().await;
@@ -1746,7 +1967,7 @@ async fn db_a_forget_behind_an_ordinary_save_reads_nothing_again() {
                     "BEGIN; LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE"
                 ))
                 .await;
-            let mut save = Box::pin(case.save.ask(&bank));
+            let mut save = Box::pin(case.first.ask(&bank));
             waits_for_the_lock(&bank, &mut save).await;
             let holds = async {
                 while bank.ready.write.try_lock().is_ok() {
@@ -1755,19 +1976,18 @@ async fn db_a_forget_behind_an_ordinary_save_reads_nothing_again() {
             };
             let holds = tokio::time::timeout(Duration::from_secs(60), holds).await;
             holds.expect("the save takes the write lock");
-            let mut forget = Box::pin(case.forget.ask(&bank));
-            waits_for_the_lock(&bank, &mut forget).await;
+            let mut second = Box::pin(case.second.ask(&bank));
+            waits_for_the_lock(&bank, &mut second).await;
             let (reached, _) = tokio::sync::oneshot::channel();
             let (_go, go) = tokio::sync::oneshot::channel();
             *bank.shadow.service.reread_gate.lock().unwrap() = Some((reached, go));
             bank.shadow.exec("COMMIT").await;
-            let (save, forget) = tokio::join!(save, forget);
+            let (save, second) = tokio::join!(save, second);
             if save.is_err() != refused {
                 failed.push(format!("{at}: the save answered {save:?}"));
             }
-            match forget {
-                Ok(v) if timeless(&v) == answer => (),
-                other => failed.push(format!("{at}: answered {other:?}, not {answer}")),
+            if said(&second) != answer {
+                failed.push(format!("{at}: answered {second:?}, not {answer}"));
             }
             if bank
                 .shadow

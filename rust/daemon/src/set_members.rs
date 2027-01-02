@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use crate::dream::run::journal::{Journal, Pending};
+use crate::dream::run::journal::{self, Journal, Pending};
 use crate::episodes::{self, Caller};
 use crate::fact_set::{embed, ensure_subject_entity, internal};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
@@ -273,7 +273,7 @@ pub(crate) async fn set_add(
     // alone, so before the write lock.
     let claim = py_strip(&format!("{} {} {}", a.entity, a.attribute, a.member)).to_string();
     let embedding = embed(ready, claim).await?;
-    let mut ws = ready.write.lock().await;
+    let mut ws = journal::write_lock(svc, ready, a.journal.as_ref()).await?;
     let source = match crate::fact_set::settle_source(ready, &ws, a.source.clone()).await? {
         crate::stores::sources::Settled::Write(s) => s,
         crate::stores::sources::Settled::Forgotten(id) => {
@@ -404,7 +404,7 @@ pub(crate) async fn set_remove(
     ready: &Arc<Ready>,
     a: SetRemoveArgs,
 ) -> Result<Value, ToolError> {
-    let ws = ready.write.lock().await;
+    let ws = journal::write_lock(svc, ready, a.journal.as_ref()).await?;
     if let crate::stores::sources::Settled::Forgotten(id) =
         crate::fact_set::settle_source(ready, &ws, a.source.clone()).await?
     {

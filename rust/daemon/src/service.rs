@@ -1170,6 +1170,34 @@ impl Service {
         self.reread_locked(&ready, &mut ws).await
     }
 
+    /// The write lock for a call that chooses from memory and then saves over
+    /// what the bank holds. The save it waited behind may have been cut off
+    /// after its COMMIT landed and before memory showed it, so memory is then
+    /// read from the bank first (#2778, #2730). When that fails nothing is
+    /// chosen and nothing changes. What the caller read from memory before
+    /// this is out of date by then.
+    pub(crate) async fn write_lock<'a>(
+        &self,
+        ready: &'a Ready,
+    ) -> Result<
+        tokio::sync::MutexGuard<'a, crate::episodes::WriteState>,
+        crate::mcp::dispatch::ToolError,
+    > {
+        let mut ws = ready.write.lock().await;
+        self.reread_locked(ready, &mut ws).await.map_err(|e| {
+            eprintln!("call refused, nothing changed: {e}");
+            crate::mcp::dispatch::ToolError::refused(
+                "earlier_save_unconfirmed",
+                Some(
+                    "Nothing was changed, because the database has not confirmed an earlier \
+                     save and could not be read to see what it holds. Make the same call again: \
+                     the daemon first reads what was saved.",
+                ),
+            )
+        })?;
+        Ok(ws)
+    }
+
     /// The re-read itself, for a caller that holds the copy's writer mutex
     /// (`ws`), when a COMMIT outcome is unknown; otherwise it does nothing.
     /// A call that took the mutex after its own init ran needs it before it

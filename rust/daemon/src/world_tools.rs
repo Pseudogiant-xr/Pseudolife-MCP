@@ -171,7 +171,7 @@ async fn world_write(
         source_doc_id: None,
     };
     let embedding = embed_write(ready, &args, false).await?;
-    let mut ws = ready.write.lock().await;
+    let mut ws = svc.write_lock(ready).await?;
     let stamp = ws
         .attribute(ready.storage.client(), caller, a.handle.as_deref())
         .await;

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use crate::dream::run::journal::Journal;
+use crate::dream::run::journal::{self, Journal};
 use crate::episodes;
 use crate::fact_set::{internal, save_copy};
 use crate::labels::py_repr;
@@ -159,7 +159,7 @@ pub(crate) async fn cortex_resolve(
     ready: &Arc<Ready>,
     a: ResolveArgs,
 ) -> Result<Value, ToolError> {
-    let ws = ready.write.lock().await;
+    let ws = journal::write_lock(svc, ready, a.journal.as_ref()).await?;
     let source = match crate::fact_set::settle_source(ready, &ws, a.source.clone()).await? {
         crate::stores::sources::Settled::Write(s) => s,
         crate::stores::sources::Settled::Forgotten(_) => {

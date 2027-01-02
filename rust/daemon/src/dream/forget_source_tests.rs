@@ -1973,7 +1973,7 @@ async fn forgetting_what_a_note_was_compacted_into_leaves_its_facts_alone() {
     let mut args = Map::new();
     args.insert("new_text".into(), json!(compacted));
     args.insert("entry_id".into(), json!(a));
-    let out = crate::correction_tools::supersede(&ready, &svc.config.memory, &caller, &args)
+    let out = crate::correction_tools::supersede(&svc, &ready, &svc.config.memory, &caller, &args)
         .await
         .unwrap();
     let digest = "Session digest: a weekend of board games.";

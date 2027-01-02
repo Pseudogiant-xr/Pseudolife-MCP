@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 use tokio_postgres::Client;
 
-use crate::dream::run::journal::{Journal, Pending};
+use crate::dream::run::journal::{self, Journal, Pending};
 use crate::episodes::{self, Caller};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::read::cortex_search::record_to_dict;
@@ -450,7 +450,7 @@ pub(crate) async fn cortex_write(
     let embedding = embed(ready, claim).await?;
     let slot_text = py_strip(&format!("{entity_text} {attribute_text}")).to_string();
     let slot_embedding = embed(ready, slot_text).await?;
-    let mut ws = ready.write.lock().await;
+    let mut ws = journal::write_lock(svc, ready, a.journal.as_ref()).await?;
     ready.still_connected().map_err(internal)?;
     let source = match settle_source(ready, &ws, a.source.clone()).await? {
         crate::stores::sources::Settled::Write(s) => s,

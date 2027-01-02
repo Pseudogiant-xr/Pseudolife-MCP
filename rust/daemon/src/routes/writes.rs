@@ -356,9 +356,11 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
                     .await
                 }
                 "/api/delete" => crate::forget_tools::delete(&svc, &r, &b).await,
-                "/api/supersede" => crate::correction_tools::supersede(&r, cfg, &caller, &b).await,
+                "/api/supersede" => {
+                    crate::correction_tools::supersede(&svc, &r, cfg, &caller, &b).await
+                }
                 "/api/consolidate" => {
-                    crate::correction_tools::consolidate(&r, cfg, &caller, &b).await
+                    crate::correction_tools::consolidate(&svc, &r, cfg, &caller, &b).await
                 }
                 "/api/reinforce" => match id {
                     Some(id) => {

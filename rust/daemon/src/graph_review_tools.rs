@@ -74,7 +74,7 @@ fn mcp_memory_graph_review<'a>(app: &'a crate::http::App, call: ToolCall<'a>) ->
                     ready
                         .writes
                         .spawn(async move {
-                            let ws = r2.write.lock().await;
+                            let ws = svc.write_lock(&r2).await?;
                             slots::run(&svc, &r2, &ws, &caller, &writer, plan).await
                         })
                         .await

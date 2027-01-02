@@ -702,7 +702,7 @@ pub(crate) async fn store_body(
     } else {
         Vec::new()
     };
-    let mut ws = ready.write.lock().await;
+    let mut ws = svc.write_lock(ready).await?;
     let client = ready.storage.client();
     let mut session = ws.resolve_session(caller).map_err(ToolError::Invalid)?;
     let resolved = ws.resolve_handle(client, episode).await;

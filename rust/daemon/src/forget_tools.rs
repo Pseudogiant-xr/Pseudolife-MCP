@@ -83,29 +83,6 @@ fn mcp_memory_forget<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolF
     })
 }
 
-/// The write lock for a forget, which chooses what goes from memory. The
-/// save it waited behind may have been cut off after its COMMIT landed and
-/// before memory showed it, so memory is then read from the bank first
-/// (#2778). When that fails nothing is chosen and nothing changes.
-async fn write_lock<'a>(
-    svc: &Service,
-    ready: &'a Ready,
-) -> Result<tokio::sync::MutexGuard<'a, WriteState>, ToolError> {
-    let mut ws = ready.write.lock().await;
-    svc.reread_locked(ready, &mut ws).await.map_err(|e| {
-        eprintln!("forget refused, nothing changed: {e}");
-        ToolError::refused(
-            "earlier_save_unconfirmed",
-            Some(
-                "Nothing was forgotten, because the database has not confirmed an earlier save \
-                 and could not be read to see what it holds. Make the same call again: the \
-                 daemon first reads what was saved.",
-            ),
-        )
-    })?;
-    Ok(ws)
-}
-
 async fn forget(
     svc: &Arc<Service>,
     ready: &Arc<Ready>,
@@ -175,7 +152,7 @@ pub(crate) async fn delete(
             .then_some(threshold);
     let tag_norm = opt_str(a, "tag").map(|t| py_strip(t).to_lowercase());
 
-    let mut ws = write_lock(svc, ready).await?;
+    let mut ws = svc.write_lock(ready).await?;
     // Match first, mutate second, bands in configured order.
     let matches: Vec<Doomed> = {
         let bank = ready.bank.read().expect("bank lock");
@@ -1352,7 +1329,7 @@ pub(crate) async fn cortex_forget(
     attribute: Option<&str>,
 ) -> Result<Value, ToolError> {
     let _journal = ready.dream_run.claim_journal.lock().await;
-    let _ws = write_lock(svc, ready).await?;
+    let _ws = svc.write_lock(ready).await?;
     let (ne, na) = (norm_key(entity), attribute.map(norm_key));
     let slots: BTreeSet<crate::stores::cortex::SlotKey> = {
         let resident = ready.cortex.snapshot();
@@ -1446,7 +1423,7 @@ async fn retire_slots(
     attribute: Option<&str>,
     audited: bool,
 ) -> Result<usize, ToolError> {
-    let _ws = write_lock(svc, ready).await?;
+    let _ws = svc.write_lock(ready).await?;
     ready.still_connected().map_err(internal)?;
     let now = episodes::now();
     // Nothing current here is the answer even while the lessons cannot be

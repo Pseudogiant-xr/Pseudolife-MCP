@@ -212,6 +212,20 @@ impl Journal {
     }
 }
 
+/// The write lock for a write of a fact. A dream's has chosen from memory
+/// before it gets here (where a claim goes), so it does not go on after a
+/// re-read: [`Journal::capture`] fails it and the batch is tried again.
+pub(crate) async fn write_lock<'a>(
+    svc: &Service,
+    ready: &'a Ready,
+    journal: Option<&Journal>,
+) -> Result<tokio::sync::MutexGuard<'a, crate::episodes::WriteState>, ToolError> {
+    match journal {
+        Some(_) => Ok(ready.write.lock().await),
+        None => svc.write_lock(ready).await,
+    }
+}
+
 pub(crate) struct Pending {
     key: SlotKey,
     copy: SlotCopy,
