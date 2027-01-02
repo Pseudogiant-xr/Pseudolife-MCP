@@ -1235,8 +1235,10 @@ pub(crate) async fn fold_world_twins(
         )
         .await;
     }
-    let mut cfg = service.runtime_config().deep_dream.clone();
-    cfg.curation_judge_mode = "auto".into();
+    let cfg = DeepDreamConfig {
+        curation_judge_mode: "auto".into(),
+        ..DeepDreamConfig::default()
+    };
     act_on_pair(service, ready, &cfg, &ev, verdict, &|| true).await
 }
 
