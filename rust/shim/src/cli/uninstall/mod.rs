@@ -354,13 +354,13 @@ impl Bank {
         match self {
             Self::Here(_) => None,
             Self::Silent(why) => Some(format!(
-                "this computer runs a memory bank of its own, and Docker does not answer ({why}). Start Docker and run this again. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only"
+                "this computer has records of a memory bank of its own, and Docker does not answer ({why}). Start Docker and run this again. To remove only the apps' entries, the background jobs and the program, run: pseudolife-mcp uninstall --clients-only"
             )),
             Self::Perhaps(why) => Some(format!(
                 "your apps reach their memory bank at this computer's own address, and Docker does not answer ({why}), so this command cannot tell whether the bank runs here. If it does, start Docker and run this again. If the address leads to another computer, for example through an SSH tunnel, run: pseudolife-mcp uninstall --clients-only"
             )),
             Self::Elsewhere(why) => Some(format!(
-                "the docker command {why}, so a bank there can be another computer's. If this computer runs the bank, switch to its own Docker (docker context ls lists them; the variable DOCKER_HOST comes first) and run this again. If another computer does, run the command there. To remove only the apps' entries, the background jobs and the program here, run: pseudolife-mcp uninstall --clients-only"
+                "the docker command {why}, so the bank in it can be another computer's. If this computer runs the bank, switch to its own Docker (docker context ls lists them; the variable DOCKER_HOST comes first) and run this again. If another computer does, run the command there. To remove only the apps' entries, the background jobs and the program here, run: pseudolife-mcp uninstall --clients-only"
             )),
         }
     }
