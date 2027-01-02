@@ -435,7 +435,7 @@ pub(in crate::cli) fn token_for(
 
 /// Whether a Docker endpoint is this machine's, by its socket or named pipe;
 /// `None` when it does not say, as for a loopback port that may be a tunnel.
-fn on_this_machine(endpoint: &str) -> Option<bool> {
+pub(in crate::cli) fn on_this_machine(endpoint: &str) -> Option<bool> {
     if endpoint.starts_with("unix://") || endpoint.starts_with("npipe:////./pipe/") {
         return Some(true);
     }

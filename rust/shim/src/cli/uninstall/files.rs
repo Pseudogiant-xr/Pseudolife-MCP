@@ -79,6 +79,25 @@ pub(super) fn containers() -> Result<Option<Vec<String>>, String> {
     Err(said.lines().next().unwrap_or_default().trim().to_owned())
 }
 
+/// Why nobody can say that the Docker in use is this computer's own. Another
+/// computer's has containers and volumes of the same names as ours. The rule
+/// is that of the installers: a port can be a tunnel, a socket cannot.
+pub(super) fn docker_elsewhere() -> Option<String> {
+    let (code, said) = docker(
+        &["context", "inspect", "-f", "{{.Endpoints.docker.Host}}"],
+        None,
+    );
+    let endpoint = said.trim();
+    match crate::cli::entries::own_bank::on_this_machine(endpoint).filter(|_| code == 0) {
+        Some(true) => None,
+        Some(false) => Some(format!("works on another computer ({endpoint})")),
+        None => Some(format!(
+            "does not say that it works on this computer (docker context inspect: {})",
+            said.lines().last().unwrap_or_default().trim()
+        )),
+    }
+}
+
 pub(super) const GROUP: &str = "Files";
 
 /// What a name in Pseudolife's folder is.

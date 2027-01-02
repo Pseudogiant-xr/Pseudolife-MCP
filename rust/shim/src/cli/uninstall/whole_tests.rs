@@ -2088,6 +2088,7 @@ case "$1 $2" in
   "inspect pseudolife-mcp-daemon") echo "No such object: $2" >&2; exit 1 ;;
   "inspect -f") [ -e "$s/c/$4" ] || { echo "No such container: $4" >&2; exit 1; }; echo '{"org.pseudolife.engine":"rust"}' ;;
   "compose "*) echo '{"services":{}}' ;;
+  "context inspect") cat "$s/endpoint" 2>/dev/null || echo unix:///var/run/docker.sock ;;
   *) echo "unexpected: $*"; exit 9 ;;
 esac
 "#;
@@ -3364,6 +3365,149 @@ fn clients_only_leaves_docker_alone_whatever_docker_says() {
         text.contains("cannot tell whether the bank runs here") && text.contains("SSH tunnel"),
         "{text}"
     );
+}
+
+/// What may be asked of a Docker that can be another computer's: the names of
+/// its containers, and where it is.
+#[cfg(unix)]
+fn only_looked(home: &Home) {
+    for line in home.read("stand-in/things/log").lines() {
+        assert!(
+            line.starts_with("ps --all --format ") || line.starts_with("context inspect "),
+            "{line}"
+        );
+    }
+}
+
+/// The Docker in use can be another computer's, and that bank is not ours to
+/// take. Only a socket or a pipe says that it is this computer's.
+#[cfg(unix)]
+#[test]
+fn a_bank_in_the_docker_of_another_computer_stays_whole() {
+    let recorded = ".pseudolife-mcp/update-engine/docker-compose.release-accepted.json";
+    for (endpoint, said) in [
+        (
+            "tcp://192.0.2.7:2375",
+            "works on another computer (tcp://192.0.2.7:2375)",
+        ),
+        ("ssh://someone@box.invalid", "works on another computer"),
+        // It can be a tunnel.
+        (
+            "tcp://127.0.0.1:2375",
+            "does not say that it works on this computer",
+        ),
+        (
+            "tcp://localhost:2375",
+            "does not say that it works on this computer",
+        ),
+        (
+            "npipe:////box/pipe/docker_engine",
+            "does not say that it works on this computer",
+        ),
+        ("", "does not say that it works on this computer"),
+    ] {
+        for installed in [true, false] {
+            let home = Home::with_a_bank();
+            home.write("stand-in/things/endpoint", endpoint);
+            if !installed {
+                std::fs::remove_file(home.path(recorded)).unwrap();
+            }
+            let before = (in_docker(&home), home.files());
+            for arguments in [["--yes"], ["--dry-run"]] {
+                let (code, text) = home.run(&arguments);
+                assert_eq!(code, 2, "{endpoint} {arguments:?}: {text}");
+                assert!(
+                    text.contains(said) && text.contains("--clients-only"),
+                    "{endpoint} {arguments:?}: {text}"
+                );
+                assert!(before == (in_docker(&home), home.files()), "{text}");
+                only_looked(&home);
+            }
+            // The apps of this computer can still be disconnected.
+            let (code, text) = home.run(&["--yes", "--clients-only"]);
+            assert_eq!(code, 0, "{endpoint}: {text}");
+            assert!(text.contains(said), "{endpoint}: {text}");
+            assert_eq!(in_docker(&home), before.0, "{endpoint}");
+            assert!(!home.layout().launcher.exists());
+            only_looked(&home);
+        }
+    }
+}
+
+/// A client whose Docker works elsewhere, with no bank in it, has nothing to
+/// do with that.
+#[cfg(unix)]
+#[test]
+fn a_docker_elsewhere_without_a_bank_stops_nothing() {
+    let home = Home::new();
+    home.install();
+    home.docker(DOCKER);
+    for kind in ["c", "h", "k", "n", "i", "v", "t"] {
+        std::fs::create_dir_all(home.path("stand-in/things").join(kind)).unwrap();
+    }
+    home.write("stand-in/things/endpoint", "tcp://192.0.2.7:2375");
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(!home.layout().launcher.exists());
+    only_looked(&home);
+}
+
+/// Where this computer has a bank by its records, or by the notes of an
+/// earlier run, another computer's Docker does not prove that it is gone.
+#[cfg(unix)]
+#[test]
+fn a_docker_elsewhere_does_not_prove_that_the_bank_is_gone() {
+    for noted in [false, true] {
+        let home = Home::with_a_bank();
+        if noted {
+            let (code, text) = home.run(&["--yes"]);
+            assert_eq!(code, 0, "{text}");
+            home.install();
+        }
+        for kind in ["c", "h", "k"] {
+            for name in home.things(kind) {
+                std::fs::remove_file(home.path("stand-in/things").join(kind).join(name)).unwrap();
+            }
+        }
+        home.write("stand-in/things/endpoint", "tcp://192.0.2.7:2375");
+        home.write("stand-in/things/log", "");
+        let before = (in_docker(&home), home.files());
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 2, "{noted}: {text}");
+        assert!(text.contains("works on another computer"), "{text}");
+        assert!(before == (in_docker(&home), home.files()), "{text}");
+        only_looked(&home);
+    }
+}
+
+/// Every usual Docker of a computer's own is one, whatever its socket is
+/// called; in most of them it runs in a virtual machine.
+#[cfg(unix)]
+#[test]
+fn a_bank_in_any_docker_of_this_computer_goes() {
+    for endpoint in [
+        // Docker Desktop: Windows with its default context and its own, Mac,
+        // Linux.
+        "npipe:////./pipe/docker_engine",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "unix:///Users/someone/.docker/run/docker.sock",
+        "unix:///home/someone/.docker/desktop/docker.sock",
+        // Rootless, Colima, OrbStack.
+        "unix:///run/user/1000/docker.sock",
+        "unix:///Users/someone/.colima/default/docker.sock",
+        "unix:///Users/someone/.orbstack/run/docker.sock",
+        // WSL, with an engine of its own and with Docker Desktop's.
+        "unix:///var/run/docker.sock",
+        "unix:///mnt/wsl/docker-desktop/shared-sockets/guest-services/docker.proxy.sock",
+        // What a Windows program prints.
+        "npipe:////./pipe/docker_engine\r\n",
+    ] {
+        let home = Home::with_a_bank();
+        home.write("stand-in/things/endpoint", endpoint);
+        let (code, text) = home.run(&["--yes"]);
+        assert_eq!(code, 0, "{endpoint}: {text}");
+        home.keeps_its_memory(&text);
+    }
 }
 
 /// What a project adds counts over what is left of the user's entry, and who

@@ -307,7 +307,7 @@ fn plan<'a>(machine: &'a Machine, options: &Options) -> Plan<'a> {
     let stack = match &bank {
         _ if options.clients_only => false,
         Some(Bank::Here(names)) => stack::add(machine, &mut plan, names),
-        Some(Bank::Silent(_) | Bank::Perhaps(_)) => false,
+        Some(Bank::Silent(_) | Bank::Perhaps(_) | Bank::Elsewhere(_)) => false,
         // A run that was stopped after the containers went.
         None => stack::recorded(machine).is_none() || stack::add(machine, &mut plan, &[]),
     };
@@ -331,7 +331,7 @@ fn bank_goes(plan: &Plan, bank: Option<&Bank>, recorded: bool, stack: bool) -> b
     let gone = match bank {
         None => true,
         Some(Bank::Here(_)) => stack,
-        Some(Bank::Silent(_) | Bank::Perhaps(_)) => false,
+        Some(Bank::Silent(_) | Bank::Perhaps(_) | Bank::Elsewhere(_)) => false,
     };
     plan.steps.iter().any(|step| step.group == stack::GROUP) || (gone && recorded)
 }
@@ -345,6 +345,8 @@ enum Bank {
     /// Docker does not answer, and an app names this computer's own address,
     /// which can also lead to another computer.
     Perhaps(String),
+    /// Docker answers, and can be another computer's, for this reason.
+    Elsewhere(String),
 }
 
 impl Bank {
@@ -356,6 +358,9 @@ impl Bank {
             )),
             Self::Perhaps(why) => Some(format!(
                 "your apps reach their memory bank at this computer's own address, and Docker does not answer ({why}), so this command cannot tell whether the bank runs here. If it does, start Docker and run this again. If the address leads to another computer, for example through an SSH tunnel, run: pseudolife-mcp uninstall --clients-only"
+            )),
+            Self::Elsewhere(why) => Some(format!(
+                "the docker command {why}, so the bank it shows can be another computer's. If this computer runs the bank, switch to its own Docker (docker context ls lists them; the variable DOCKER_HOST comes first) and run this again. If another computer does, run the command there. To remove only the apps' entries, the background jobs and the program here, run: pseudolife-mcp uninstall --clients-only"
             )),
         }
     }
@@ -375,6 +380,9 @@ impl Bank {
             Self::Perhaps(why) => {
                 format!("a memory bank, if one runs here (Docker does not answer: {why})")
             }
+            Self::Elsewhere(why) => {
+                format!("a memory bank, if there is one (the docker command {why})")
+            }
         }
     }
 }
@@ -388,6 +396,12 @@ fn bank(machine: &Machine) -> Option<Bank> {
             .is_file()
     });
     let found = files::containers();
+    if let Ok(Some(names)) = &found
+        && (recorded || !names.is_empty() || stack::recorded(machine).is_some())
+        && let Some(why) = files::docker_elsewhere()
+    {
+        return Some(Bank::Elsewhere(why));
+    }
     match found {
         Ok(Some(names)) if recorded || !names.is_empty() => Some(Bank::Here(names)),
         // The bank can run in a Docker that this shell does not find.
