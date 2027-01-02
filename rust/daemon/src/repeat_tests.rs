@@ -1236,7 +1236,14 @@ async fn db_a_call_during_a_lost_commit_answer_never_works_from_old_memory() {
                     other => failed.push(format!("{at}: answered {other:?}, not {answer}")),
                 }
             } else {
-                if !matches!(second, Err(ToolError::Internal(_))) {
+                // A forget reads the bank again first, and says that it could not.
+                let refused = match &second {
+                    Err(ToolError::Refused { code, .. }) => {
+                        pair.second.tool == "memory_forget" && code == "earlier_save_unconfirmed"
+                    }
+                    other => matches!(other, Err(ToolError::Internal(_))),
+                };
+                if !refused {
                     failed.push(format!("{at}: answered {second:?}"));
                 }
                 let held = rows_and_notes(&bank).await;
@@ -1335,6 +1342,349 @@ async fn db_a_waiting_call_does_its_work_after_a_refused_commit() {
             failed.push(format!("{at}: waits {:?}, not {waiting:?}", bank.waiting()));
         }
         bank.close().await;
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A forget, and a save before it that touches what the forget covers.
+struct Behind {
+    name: &'static str,
+    /// As [`Case::purged`].
+    purged: bool,
+    save: Ask,
+    forget: Ask,
+    /// What the forget must leave of the saved value: nothing in any
+    /// current state.
+    saved: &'static str,
+}
+
+/// For each scope a save that memory shows only once its COMMIT is
+/// confirmed: a dream's fact ([`Behind::body`]), a restore from the audit
+/// row, a note.
+fn behind() -> Vec<Behind> {
+    let case = |name, tool, args, forget, saved| Behind {
+        name,
+        purged: tool == "memory_graph_review",
+        save: Ask { tool, args },
+        forget: Ask {
+            tool: "memory_forget",
+            args: forget,
+        },
+        saved,
+    };
+    let set = |entity: &str| json!({"entity": entity, "attribute": "size", "value": "forty feet"});
+    let restore =
+        |store: &str, src: &str| json!({"action": "restore_slot", "store": store, "src": src});
+    vec![
+        case(
+            "a second fact of the entity",
+            "memory_fact_set",
+            set("Sample"),
+            json!({"scope": "fact", "entity": "Sample"}),
+            "facts: Sample|size|forty feet|current",
+        ),
+        case(
+            "the only fact of the slot",
+            "memory_fact_set",
+            set("Sample"),
+            json!({"scope": "fact", "entity": "Sample", "attribute": "size"}),
+            "facts: Sample|size|forty feet|current",
+        ),
+        case(
+            "a world fact",
+            "memory_graph_review",
+            restore("world", "Gone|speed"),
+            json!({"scope": "world", "entity": "Gone"}),
+            "world_facts: Gone|speed|12|current",
+        ),
+        case(
+            "a lesson",
+            "memory_graph_review",
+            restore("lesson", "Old task|order"),
+            json!({"scope": "lesson", "entity": "Old task"}),
+            "lessons: Old task|order|ink before paper|current",
+        ),
+        case(
+            "a note",
+            "memory_store",
+            json!({"text": NOTE, "source": "fixture"}),
+            json!({"scope": "memory", "substring": NOTE}),
+            "note: the note about the office",
+        ),
+    ]
+}
+
+impl Behind {
+    async fn bank(&self, dsn: &str, model: &std::path::Path) -> Bank {
+        let bank = filled(dsn, model, self.purged).await;
+        bank.shadow
+            .exec(
+                "DELETE FROM dream_runs; INSERT INTO dream_runs (id, started_at, cursor_before, \
+                 status) VALUES (1, 1000, 0, 'committed')",
+            )
+            .await;
+        bank
+    }
+
+    /// The save's own body, which a caller can drop part way: the tools run
+    /// theirs in a task that outlives the caller. The fact is written as a
+    /// dream writes it, since the tool's own write shows in memory first.
+    fn body(&self, bank: &Bank) -> impl Future<Output = Result<Value, ToolError>> + use<> {
+        let (service, ready) = (bank.shadow.service.clone(), bank.ready.clone());
+        let (tool, args) = (self.save.tool, self.save.args.as_object().unwrap().clone());
+        async move {
+            let caller = crate::episodes::Caller::default();
+            match tool {
+                "memory_store" => {
+                    let memory = &service.config.memory;
+                    crate::store::store_body(&service, &ready, memory, &caller, "fixture", &args)
+                        .await
+                }
+                "memory_fact_set" => {
+                    let text = |key: &str| args[key].as_str().unwrap();
+                    let (entity, attribute, value) =
+                        (text("entity"), text("attribute"), text("value"));
+                    let mut a = crate::fact_set::CortexWriteArgs::new(entity, attribute, value);
+                    a.dream = true;
+                    a.journal = Some(crate::dream::run::journal::Journal::of_claim(
+                        1, entity, attribute, value,
+                    ));
+                    crate::fact_set::cortex_write(&service, &ready, &caller, "fixture".into(), a)
+                        .await
+                }
+                _ => {
+                    use crate::graph_review_tools::slots;
+                    let plan = slots::plan("restore_slot", &args).unwrap();
+                    let ws = ready.write.lock().await;
+                    slots::run(&service, &ready, &ws, &caller, "fixture", plan).await
+                }
+            }
+        }
+    }
+}
+
+/// The notes in memory, as [`rows_and_notes`] names them in the bank.
+fn notes_in_memory(bank: &Bank) -> Vec<String> {
+    let held = bank.ready.bank.read().unwrap();
+    let mut out: Vec<String> = held
+        .entries
+        .iter()
+        .map(|e| format!("note: {}", e.text.as_str()))
+        .collect();
+    out.sort();
+    out
+}
+
+/// What `rows` holds beside `expected`, and what it lacks.
+fn apart(rows: &[String], expected: &[String]) -> String {
+    let without = |a: &[String], b: &[String]| -> Vec<String> {
+        a.iter().filter(|r| !b.contains(r)).cloned().collect()
+    };
+    let (more, less) = (without(rows, expected), without(expected, rows));
+    format!("also holds {more:?} and lacks {less:?}")
+}
+
+/// Memory holds the bank's facts, world facts, lessons and notes.
+async fn memory_is_the_bank(bank: &Bank) -> Result<(), String> {
+    if let Some(how) = bank.differs().await {
+        return Err(how);
+    }
+    let mut stored = rows_and_notes(bank).await;
+    stored.retain(|r| r.starts_with("note: "));
+    let held = notes_in_memory(bank);
+    match held == stored {
+        true => Ok(()),
+        false => Err(format!("memory holds {held:?}, the bank {stored:?}")),
+    }
+}
+
+/// A save is dropped after the database took its COMMIT and before memory
+/// shows it, while a forget waits for the write lock that the save holds
+/// (#2778). The forget covers what was saved: it answers and leaves what the
+/// two calls one after the other do, also after a restart. When the bank
+/// cannot be read again it changes nothing and says so, and the same call
+/// made again does all of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_forget_behind_a_cut_off_save_misses_nothing() {
+    let dsn = test_dsn();
+    let model = fixture_model();
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let mut failed = Vec::new();
+    for case in behind() {
+        let bank = case.bank(&dsn, &model).await;
+        case.body(&bank).await.unwrap();
+        let saved = rows_and_notes(&bank).await;
+        let shown = |rows: &[String]| rows.iter().any(|r| r.starts_with(case.saved));
+        assert!(shown(&saved), "{}: {saved:#?}", case.name);
+        let answer = timeless(&case.forget.ask(&bank).await.unwrap());
+        let after = rows_and_notes(&bank).await;
+        assert!(!shown(&after), "{}: {after:#?}", case.name);
+        bank.close().await;
+
+        for unreadable in [false, true] {
+            let at = format!("{}, the bank unreadable: {unreadable}", case.name);
+            let mut bank = case.bank(&dsn, &model).await;
+            let held = (bank.memory(), notes_in_memory(&bank));
+            let (landed, _) = crate::dream::rollback::gap::install("commit-reply");
+            let mut save = Box::pin(case.body(&bank));
+            tokio::select! {
+                out = &mut save => panic!("{at}: the save was not held: {out:?}"),
+                () = landed.notified() => (),
+            }
+            assert!(bank.ready.write.try_lock().is_err(), "{at}");
+            assert_eq!(rows_and_notes(&bank).await, saved, "{at}: it landed");
+            let mut forget = Box::pin(case.forget.ask(&bank));
+            waits_for_the_lock(&bank, &mut forget).await;
+            bank.shadow
+                .service
+                .reread_fails
+                .store(unreadable, Ordering::SeqCst);
+            assert!(!crate::txn::commit_outcome_unknown(), "{at}");
+            drop(save);
+            let mut out = forget.await;
+            if unreadable {
+                let refused = matches!(&out, Err(ToolError::Refused { code, detail: Some(d), .. })
+                    if code == "earlier_save_unconfirmed" && d.contains("same call again"));
+                if !refused {
+                    failed.push(format!("{at}: answered {out:?}"));
+                }
+                if rows_and_notes(&bank).await != saved {
+                    failed.push(format!("{at}: the refused forget changed the bank"));
+                }
+                if (bank.memory(), notes_in_memory(&bank)) != held {
+                    failed.push(format!("{at}: the refused forget changed memory"));
+                }
+                out = case.forget.ask(&bank).await;
+            }
+            match out {
+                Ok(v) if timeless(&v) == answer => (),
+                other => failed.push(format!("{at}: answered {other:?}, not {answer}")),
+            }
+            // The next call, whatever it is.
+            bank.call(
+                "memory_fact_get",
+                json!({"entity": "Sample", "attribute": "size"}),
+            )
+            .await;
+            for restarted in [false, true] {
+                let rows = rows_and_notes(&bank).await;
+                if rows != after {
+                    failed.push(format!(
+                        "{at}, restarted: {restarted}: the bank {}",
+                        apart(&rows, &after)
+                    ));
+                }
+                if let Err(how) = memory_is_the_bank(&bank).await {
+                    failed.push(format!("{at}, restarted: {restarted}: {how}"));
+                }
+                if restarted {
+                    break;
+                }
+                bank = bank.restart(&dsn, &model).await;
+            }
+            bank.close().await;
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// Behind a save that succeeded, or that the database refused before its
+/// COMMIT, a forget goes through as it always did, and the bank is not read
+/// again: memory is known to be right.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_forget_behind_an_ordinary_save_reads_nothing_again() {
+    let dsn = test_dsn();
+    let model = fixture_model();
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let mut failed = Vec::new();
+    for case in behind() {
+        let table = case.saved.split(':').next().unwrap();
+        let table = if table == "note" { "entries" } else { table };
+        // Exactly the first write is refused: a sequence is not rolled back.
+        let refuse_once = async |bank: &Bank| {
+            bank.shadow
+                .exec(&format!(
+                    "DROP SEQUENCE IF EXISTS refusals; CREATE SEQUENCE refusals; \
+                     CREATE OR REPLACE FUNCTION refuse_once() RETURNS trigger \
+                     LANGUAGE plpgsql AS $$ BEGIN IF nextval('refusals') = 1 THEN \
+                     RAISE EXCEPTION 'refused once'; END IF; \
+                     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; RETURN NEW; END $$; \
+                     DROP TRIGGER IF EXISTS refuse ON {table}; \
+                     CREATE TRIGGER refuse BEFORE INSERT OR UPDATE OR DELETE ON {table} \
+                     FOR EACH ROW EXECUTE FUNCTION refuse_once()"
+                ))
+                .await;
+        };
+        for refused in [false, true] {
+            let at = format!("{}, its save refused: {refused}", case.name);
+            let bank = case.bank(&dsn, &model).await;
+            if refused {
+                refuse_once(&bank).await;
+            }
+            assert_eq!(case.save.ask(&bank).await.is_err(), refused, "{at}");
+            let answer = timeless(&case.forget.ask(&bank).await.unwrap());
+            let after = rows_and_notes(&bank).await;
+            bank.accept(table).await;
+            bank.close().await;
+
+            let bank = case.bank(&dsn, &model).await;
+            if refused {
+                refuse_once(&bank).await;
+            }
+            // The save stops at its table, with the write lock in its hands.
+            bank.shadow
+                .exec(&format!(
+                    "BEGIN; LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE"
+                ))
+                .await;
+            let mut save = Box::pin(case.save.ask(&bank));
+            waits_for_the_lock(&bank, &mut save).await;
+            let holds = async {
+                while bank.ready.write.try_lock().is_ok() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let holds = tokio::time::timeout(Duration::from_secs(60), holds).await;
+            holds.expect("the save takes the write lock");
+            let mut forget = Box::pin(case.forget.ask(&bank));
+            waits_for_the_lock(&bank, &mut forget).await;
+            let (reached, _) = tokio::sync::oneshot::channel();
+            let (_go, go) = tokio::sync::oneshot::channel();
+            *bank.shadow.service.reread_gate.lock().unwrap() = Some((reached, go));
+            bank.shadow.exec("COMMIT").await;
+            let (save, forget) = tokio::join!(save, forget);
+            if save.is_err() != refused {
+                failed.push(format!("{at}: the save answered {save:?}"));
+            }
+            match forget {
+                Ok(v) if timeless(&v) == answer => (),
+                other => failed.push(format!("{at}: answered {other:?}, not {answer}")),
+            }
+            if bank
+                .shadow
+                .service
+                .reread_gate
+                .lock()
+                .unwrap()
+                .take()
+                .is_none()
+            {
+                failed.push(format!("{at}: the bank was read again"));
+            }
+            bank.accept(table).await;
+            let rows = rows_and_notes(&bank).await;
+            if rows != after {
+                failed.push(format!("{at}: the bank {}", apart(&rows, &after)));
+            }
+            if let Err(how) = memory_is_the_bank(&bank).await {
+                failed.push(format!("{at}: {how}"));
+            }
+            bank.close().await;
+        }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

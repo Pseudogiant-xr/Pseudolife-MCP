@@ -138,6 +138,31 @@ pub(crate) struct Journal {
 }
 
 impl Journal {
+    /// The journal of a plain claim of run `run_id`, tied to no note.
+    #[cfg(test)]
+    pub(crate) fn of_claim(run_id: i64, entity: &str, attribute: &str, value: &str) -> Journal {
+        let row = SlotRow {
+            seq: 0,
+            entity: entity.into(),
+            attribute: attribute.into(),
+            kind: "scalar",
+            op: None,
+            prev_kind: None,
+            prev: None,
+            new_value: value.into(),
+            action: String::new(),
+            src_entry_id: None,
+            chronicle_event_id: None,
+            attribute_norm: None,
+            at: None,
+        };
+        Journal {
+            run_id,
+            inputs: Vec::new(),
+            row,
+        }
+    }
+
     /// Notes the slot as the dream's write finds it: `store` is the private
     /// copy that the write changes and saves. Every journaled write of a fact
     /// calls this first, under the write lock it also saves under. An event

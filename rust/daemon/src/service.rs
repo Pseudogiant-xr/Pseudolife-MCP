@@ -1166,6 +1166,24 @@ impl Service {
                     .into(),
             );
         };
+        self.reread_locked(&ready, &mut ws).await
+    }
+
+    /// The re-read itself, for a caller that holds the copy's writer mutex
+    /// (`ws`), when a COMMIT outcome is unknown; otherwise it does nothing.
+    /// A call that took the mutex after its own init ran needs it before it
+    /// decides anything from memory: the write it waited behind may have
+    /// landed without being published (#2778). When a later init replaced
+    /// `ready`, its session is lost: the re-read then fails and puts the
+    /// flag back.
+    pub(crate) async fn reread_locked(
+        &self,
+        ready: &Ready,
+        ws: &mut crate::episodes::WriteState,
+    ) -> Result<(), String> {
+        if !crate::txn::commit_outcome_unknown() {
+            return Ok(());
+        }
         let client = ready.storage.client();
         let Some(recovery) = crate::txn::begin_reread(client)
             .await
