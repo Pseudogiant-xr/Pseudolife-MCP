@@ -338,7 +338,7 @@ pub(crate) struct Inputs<'a> {
 /// The Python updater (0.23.1 to 0.27.0) kept the files it created
 /// PostgreSQL from in `<data dir>/compose/<version>-<12 hex>/`, never
 /// rewritten; a container that step recreated is labelled with them.
-fn python_versioned_bundle(path: &Path) -> bool {
+pub(crate) fn python_versioned_bundle(path: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };

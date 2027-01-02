@@ -858,7 +858,7 @@ fn plugin<'a>(machine: &'a Machine, plan: &mut Plan<'a>, group: &'static str) {
         records.push((known, market));
         folders.extend(came);
     }
-    let folders = not_through_links(machine, plan, group, &home, folders);
+    let folders = removable(machine, plan, group, &home, folders);
     let recorded = records.iter().any(|(path, way)| {
         read(path)
             .ok()
@@ -926,6 +926,86 @@ pub(super) fn link_to(within: &Path, path: &Path) -> Option<PathBuf> {
         })
 }
 
+/// A path without the links in it, also where its last parts are not there
+/// yet, and on Windows in one case.
+fn resolved(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let real = path.ancestors().find_map(|at| {
+        let real = std::fs::canonicalize(at).ok()?;
+        // Joining nothing would end the path with a separator.
+        match path.strip_prefix(at).ok()? {
+            rest if rest.as_os_str().is_empty() => Some(real),
+            rest => Some(real.join(rest)),
+        }
+    });
+    let real = real.unwrap_or(path);
+    if cfg!(windows) {
+        real.to_string_lossy().to_lowercase().into()
+    } else {
+        real
+    }
+}
+
+/// The folder that `PSEUDOLIFE_MCP_DATA_DIR` names, or our own one, and the
+/// backups in it, each of which can be a link. The last backup of this run can
+/// make them, so they count before they are there, too.
+fn data() -> [PathBuf; 2] {
+    let data = crate::cli::update::data_dir();
+    [resolved(&data.join("backups")), resolved(&data)]
+}
+
+/// Whether the backups, or the folder they are in, are `folder` or in it.
+pub(super) fn in_folder(folder: &Path) -> bool {
+    let folder = resolved(folder);
+    data().iter().any(|data| data.starts_with(&folder))
+}
+
+/// Those of them that are not at their place in our own folder.
+fn users_data() -> impl Iterator<Item = PathBuf> {
+    let own = resolved(&crate::runtime::home()).join(".pseudolife-mcp");
+    data()
+        .into_iter()
+        .filter(move |data| *data != own && *data != own.join("backups"))
+}
+
+/// Whether the user's data folder is `folder` or lies in it. Such a folder is
+/// never removed.
+pub(super) fn holds_data(folder: &Path) -> bool {
+    let folder = resolved(folder);
+    users_data().any(|data| data.starts_with(&folder))
+}
+
+/// The same, or `folder` lies in the user's data folder. Only the program and
+/// its notes are removed there.
+pub(super) fn near_data(folder: &Path) -> bool {
+    let folder = resolved(folder);
+    users_data().any(|data| data.starts_with(&folder) || folder.starts_with(&data))
+}
+
+/// Why a folder stays for that.
+pub(super) const NEAR_DATA: &str =
+    "it holds the folder that PSEUDOLIFE_MCP_DATA_DIR names, or lies in it";
+
+/// Those of `paths` that are there and ours to remove: no link leads to them,
+/// and the user's data folder is not near. The others stay, and are named.
+/// A backup in one of them stops everything.
+pub(super) fn removable(
+    machine: &Machine,
+    plan: &mut Plan,
+    group: &'static str,
+    within: &Path,
+    paths: Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    let (near, ours): (Vec<_>, Vec<_>) = not_through_links(machine, plan, group, within, paths)
+        .into_iter()
+        .partition(|path| near_data(path));
+    for path in near {
+        plan.stays(group, format!("{} ({NEAR_DATA})", machine.shown(&path)));
+    }
+    super::backups::stop(plan, &ours);
+    ours
+}
+
 /// Those of `paths` that are there and that no link below the folder `within`
 /// leads to. The others stay, and are named.
 pub(super) fn not_through_links(
@@ -989,7 +1069,11 @@ pub(super) fn remove_folder(within: &Path, folder: &Path) -> Result<(), String> 
 /// Removes a folder below `within` when nothing is left in it. A link stays:
 /// on Windows that call takes a junction, whatever is in the folder behind it.
 pub(super) fn remove_empty(within: &Path, folder: &Path) {
-    if folder != within && folder.starts_with(within) && link_to(within, folder).is_none() {
+    if folder != within
+        && folder.starts_with(within)
+        && link_to(within, folder).is_none()
+        && !holds_data(folder)
+    {
         let _ = std::fs::remove_dir(folder);
     }
 }

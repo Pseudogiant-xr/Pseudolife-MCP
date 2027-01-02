@@ -1,8 +1,8 @@
-<!-- i18n-sync: v21 -->
+<!-- i18n-sync: v22 -->
 
 # Pseudolife-MCP
 
-[英語版 README(正典)](../../README.md) — 同期バージョン: v21 (2026-12-28)
+[英語版 README(正典)](../../README.md) — 同期バージョン: v22 (2026-12-31)
 
 **すべてのコーディングエージェントが共有する、ひとつの長期メモリ。あなた自身のコンピューター上で動きます。**
 
@@ -71,7 +71,7 @@ pseudolife-mcp doctor
 
 ## 削除する方法
 
-削除は手作業で行います。あなたが指示しない限り、その手順のどれもメモリを消去しません。手順の順序は重要です: [Remove Pseudolife](../guide/install-and-move.md#remove-pseudolife)。
+`pseudolife-mcp uninstall` は、削除するものと残すものを表示し、一度だけ確認します。メモリは残ります: [Remove Pseudolife](../guide/install-and-move.md#remove-pseudolife)。
 
 ## ドキュメント(英語)
 

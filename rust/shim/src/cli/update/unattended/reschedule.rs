@@ -1328,6 +1328,23 @@ pub(crate) fn own_backup(xml: &str) -> Option<PathBuf> {
     (host && written).then(|| PathBuf::from(launcher))
 }
 
+/// The script of a task that starts PowerShell with it and does nothing else,
+/// as the scripts in `ops/` register one.
+pub(crate) fn powershell_alone(xml: &str) -> Option<String> {
+    if !one_action(xml) {
+        return None;
+    }
+    let program = xml_unescape(between(xml, "<Command>", "</Command>")?).to_lowercase();
+    let arguments = xml_unescape(between(xml, "<Arguments>", "</Arguments>")?);
+    let (words, _) = arguments.split_once(" -EncodedCommand ")?;
+    let ours = matches!(
+        words,
+        "-NoProfile -NonInteractive -WindowStyle Hidden" | "-NoProfile -WindowStyle Hidden"
+    ) && (program.ends_with("pwsh.exe") || program.ends_with("powershell.exe"));
+    // Words after the script are no Base64, so then there is no script.
+    ours.then(|| windows_script(&arguments))?
+}
+
 /// How many programs a task starts, and how many other actions it has. Every
 /// one counts, whatever its attributes (`<Exec id="x">`).
 fn actions(xml: &str) -> (usize, usize) {

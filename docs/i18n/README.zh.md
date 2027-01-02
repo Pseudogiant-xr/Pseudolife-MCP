@@ -1,8 +1,8 @@
-<!-- i18n-sync: v21 -->
+<!-- i18n-sync: v22 -->
 
 # Pseudolife-MCP
 
-[英文版 README](../../README.md) · 已同步:v21 (2026-12-28)
+[英文版 README](../../README.md) · 已同步:v22 (2026-12-31)
 
 **你所有的编码智能体共用的一份长期记忆,就在你自己的电脑上。**
 
@@ -71,7 +71,7 @@ pseudolife-mcp doctor
 
 ## 如何移除
 
-移除需要手动完成,除非你明确要求,其中任何一步都不会删除你的记忆。步骤的顺序很重要:[Remove Pseudolife](../guide/install-and-move.md#remove-pseudolife)。
+`pseudolife-mcp uninstall` 会显示将移除什么、保留什么,并只询问一次。你的记忆会保留:[Remove Pseudolife](../guide/install-and-move.md#remove-pseudolife)。
 
 ## 文档(英文)
 

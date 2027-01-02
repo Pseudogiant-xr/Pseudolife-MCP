@@ -1,4 +1,4 @@
-<!-- i18n-source: v21 (2026-12-28) — canonical English text for the translated
+<!-- i18n-source: v22 (2026-12-31) — canonical English text for the translated
      front doors in this directory. Translators: keep every fenced code block
      byte-identical (commands are never translated); keep "Pseudolife-MCP",
      "Claude Code", "Codex", "MCP", "Cortex Console", and tool names like
@@ -105,8 +105,8 @@ If a step fails: [Troubleshooting](../guide/troubleshooting.md).
 
 ## Removing it
 
-Removal is by hand, and nothing in it deletes your memory unless you say
-so. The order of the steps matters:
+`pseudolife-mcp uninstall` shows what goes and what stays, and asks once.
+Your memory stays:
 [Remove Pseudolife](../guide/install-and-move.md#remove-pseudolife).
 
 ## Documentation (English)

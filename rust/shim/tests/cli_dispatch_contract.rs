@@ -303,6 +303,7 @@ fn client_messages_name_known_modes() {
         "prints it",
         "refuses it",
         "speaks move",
+        "install: managed override",
         "install (managed block",
         "install <<<",
         r"checkout-handover-v1\n",

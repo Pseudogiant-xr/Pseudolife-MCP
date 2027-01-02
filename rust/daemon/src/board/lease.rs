@@ -7,7 +7,9 @@
 use super::canon::float_value;
 use super::db::{LeaseRow, obj, opt_f64};
 use super::error::{BoardError, Result};
-use super::store::{ATTACHMENT_LEASE, Event, Store, append, check_limit, now, refuse_secret};
+use super::store::{
+    ATTACHMENT_LEASE, Event, MAX_STATUS, Store, append, check_limit, now, refuse_secret,
+};
 use super::text;
 use serde_json::{Value, json};
 use tokio_postgres::GenericClient;
@@ -85,7 +87,7 @@ pub fn lease_args(
     let purpose = match purpose.filter(|v| !v.is_null()) {
         None => None,
         Some(v) => {
-            let p = text::check_value(v, 240, "purpose", true)?;
+            let p = text::check_value(v, MAX_STATUS, "purpose", true)?;
             refuse_secret(p, "purpose")?;
             Some(p.to_string())
         }

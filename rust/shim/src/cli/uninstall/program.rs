@@ -9,7 +9,9 @@
 //! A program that runs keeps its file on Windows. The file can be renamed,
 //! so it moves into a folder of its own beside the others, and a small
 //! command removes that folder once nothing runs from it any more.
-use super::apps::{link_to, remove_empty, remove_file, remove_folder};
+use super::apps::{
+    NEAR_DATA, in_folder, link_to, near_data, remove_empty, remove_file, remove_folder,
+};
 use super::{Machine, Plan};
 use crate::runtime::{self, BINARY, Layout};
 use std::path::{Path, PathBuf};
@@ -46,6 +48,26 @@ pub(super) fn chosen_place(layout: &Layout) -> bool {
                     .iter()
                     .any(|path| link_to(data, path).is_some())
             })
+}
+
+/// Why nothing may go: the folder for backups lies in one that this command
+/// removes as a whole, on Windows also a moment after it ended.
+pub(super) fn holds_backups(machine: &Machine) -> Option<String> {
+    let layout = &machine.layout;
+    let notes = super::files::settings_notes();
+    let program = layout.root.parent().filter(|_| !chosen_place(layout));
+    let folders = program
+        .into_iter()
+        .flat_map(|base| ["bin", "runtimes", "compose"].map(|name| (base, base.join(name))))
+        .chain(notes.iter().map(|(cache, notes)| (&**cache, notes.clone())));
+    // What a link leads to stays.
+    let mut ours = folders.filter(|(within, folder)| link_to(within, folder).is_none());
+    let (_, folder) = ours.find(|(_, folder)| in_folder(folder))?;
+    let data = machine.data.display();
+    Some(format!(
+        "your backups are kept in {data}, which lies in {}, a program folder that this command deletes. Move the folder {data} with everything in it to another place, set PSEUDOLIFE_MCP_DATA_DIR to that place, and run this again",
+        folder.display()
+    ))
 }
 
 /// The program at a place that the user chose, when one is there.
@@ -131,7 +153,8 @@ fn launcher_is_ours(layout: &Layout) -> bool {
             .any(|file| file.extension().is_some_and(|kind| kind == "json"))
 }
 
-pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
+/// `stack`: no bank of this computer needs its Compose files any more.
+pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, stack: bool) {
     let layout = &machine.layout;
     let launcher = std::fs::symlink_metadata(&layout.launcher).is_ok();
     if launcher && !launcher_is_ours(layout) {
@@ -153,18 +176,31 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
         return;
     }
     let base = layout.root.parent().unwrap_or(&layout.root);
-    let others = entries(base, |name| {
-        !matches!(name, "bin" | "runtimes" | "extractor-settings")
-    });
-    for path in others {
-        plan.stays(
+    // Releases bring them, each in a folder of its own.
+    let compose = base.join("compose");
+    // The variable can name the folder around it, which was the old lite bank's.
+    let near = near_data(&compose);
+    let goes = stack && compose.is_dir() && link_to(base, &compose).is_none() && !near;
+    if goes {
+        super::backups::stop(plan, [&compose]);
+        plan.step(
             GROUP,
-            format!(
-                "{} (it belongs to a memory bank, or is not Pseudolife's)",
-                machine.shown(&path)
-            ),
+            format!("the bank's Compose files in {}", machine.shown(&compose)),
+            move || remove_folder(base, &compose),
         );
     }
+    let others = entries(base, |name| {
+        !(matches!(name, "bin" | "runtimes" | "extractor-settings") || goes && name == "compose")
+    });
+    for path in others {
+        let why = if near && path == base.join("compose") {
+            NEAR_DATA
+        } else {
+            "it belongs to a memory bank, or is not Pseudolife's"
+        };
+        plan.stays(GROUP, format!("{} ({why})", machine.shown(&path)));
+    }
+    super::backups::stop(plan, [&layout.root, &base.join("bin")]);
     if !earlier(layout).is_empty() {
         plan.step(GROUP, "its earlier versions", move || {
             // What an earlier run moved out of the way can still be in use.
@@ -335,23 +371,28 @@ pub(super) fn finish(machine: &Machine) -> Option<String> {
             remove_empty(data, folder);
         }
     }
-    if entries(&layout.root, |name| aside(name) || lock_file(name)).is_empty() {
+    let left: Vec<_> = entries(&layout.root, |name| aside(name) || lock_file(name))
+        .iter()
+        .filter_map(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+        .collect();
+    if left.is_empty() {
         return None;
     }
-    let shown = layout.root.display();
+    // By their names: something of the user's can be in that folder, too.
+    let shown = format!("in {}: {}", layout.root.display(), left.join(", "));
     if !cfg!(windows) {
         return Some(format!(
-            "Delete the folder {shown} yourself; it could not be removed."
+            "These could not be removed, so delete them yourself, {shown}"
         ));
     }
     #[cfg(windows)]
     if later::start(layout).is_ok() {
         return Some(format!(
-            "Windows removes the last files, in {shown}, a moment after this command ends. An app that still runs Pseudolife keeps its files there: close it, then delete that folder."
+            "Windows removes the last files a moment after this command ends. An app that still runs Pseudolife keeps its files: close it, then delete what is left of these {shown}"
         ));
     }
     Some(format!(
-        "Windows keeps the files of a program that still runs. Once your apps are closed, delete the folder {shown}."
+        "Windows keeps the files of a program that still runs. Once your apps are closed, delete these {shown}"
     ))
 }
 

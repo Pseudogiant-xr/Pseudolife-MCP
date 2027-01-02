@@ -606,14 +606,6 @@ def test_an_append_never_doubles_the_block_and_names_it(variant, tmp_path, plugi
     assert line.startswith("[x] Standing file")
 
 
-def test_the_removal_guide_names_the_comment_that_opens_the_block():
-    """Who removes Pseudolife finds the block by its first line."""
-    opening = (ROOT / "examples" / "CLAUDE.memory.md").read_text(encoding="utf-8").split(" Where ")[0].strip()
-    assert opening.startswith("<!-- ") and "\n" not in opening
-    guide = (ROOT / "docs/guide/install-and-move.md").read_text(encoding="utf-8")
-    assert f"`{opening}`" in guide
-
-
 def test_both_installers_document_the_flag_and_call_the_step():
     sh = (ROOT / "ops/install-native.sh").read_text(encoding="utf-8")
     ps1 = (ROOT / "ops/install-native.ps1").read_text(encoding="utf-8")
