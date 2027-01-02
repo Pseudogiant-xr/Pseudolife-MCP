@@ -333,41 +333,6 @@ async fn a_withdrawn_release_does_not_restart_the_pause_of_the_one_before() {
     assert_eq!(asked, [0, 3600, 6 * 3600]);
 }
 
-/// The questions that GitHub still allows this address are kept for the
-/// release itself, and for an update that somebody starts.
-#[tokio::test(start_paused = true)]
-async fn the_last_questions_of_the_hour_are_not_spent_on_texts() {
-    let client = crate::http_client::builder().build().unwrap();
-    let mut release = release("0.35.0", 30, "");
-    release["assets"] = json!([]);
-    for (left, few) in [
-        (Some("0"), true),
-        (Some("9"), true),
-        (Some("10"), false),
-        (Some("59"), false),
-        (Some("many"), false),
-        (None, false),
-    ] {
-        let headers: Vec<_> = left
-            .map(|n| ("x-ratelimit-remaining", n))
-            .into_iter()
-            .collect();
-        let result = super::super::fetch_latest(&client, |_| async {
-            Ok::<_, ()>(response(200, &headers, &release.to_string()))
-        })
-        .await;
-        assert_eq!(result.few_questions_left, few, "{left:?}");
-    }
-    let latest = |n| FetchResult {
-        few_questions_left: n < 3,
-        ..found("0.35.0")
-    };
-    let check = ReleaseCheck::default();
-    let (_, asked) = run(&check, 3600.0, 5 * 3600, latest, |_| None).await;
-    assert_eq!(asked, [2 * 3600]);
-    assert_eq!(check.snapshot().latest_release.as_deref(), Some("0.35.0"));
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_slow_list_does_not_move_the_next_check() {
     let check = ReleaseCheck::default();

@@ -177,9 +177,8 @@ no result of this second request changes that release, its `checked_at` or
 the configured interval.
 
 - It asks again for the same release only after six hours, also when the last
-  request failed, however short the configured interval is. It does not ask
-  while `X-RateLimit-Remaining` of the first answer is below 10: those requests
-  are left to the next checks and to an update started by hand.
+  request failed, however short the configured interval is. That one request
+  counts against GitHub's limit for the source IP, as every check does.
 - It keeps published full releases with a plain version above the running one,
   at most 20, in memory only. An answer over 1 MiB, one that is not a list and
   one without a newer release are dropped, and the last good texts stay.
@@ -195,10 +194,12 @@ the configured interval.
 `version`, `check_releases`, `latest_release`, `checked_at`, `new_releases`
 (newest version first: `version`, `published_at` in Unix seconds or null,
 `text`, `text_cut`) and `new_releases_complete`. That last field is true when
-the accepted release is in the list and the list went back to the running
-version or an older one. GitHub sorts by date, so it says nothing about a
-higher version that came out before all 20 listed releases. No tool, briefing,
-session notice or log carries a text.
+the accepted release is not newer than the running version. Otherwise it is
+true when the list held the accepted release and was either shorter than 20
+entries, which is all of it, or went back to the running version or an older
+one. GitHub sorts by date, so a full list says nothing about a higher version
+that came out before all 20 entries. No tool, briefing, session notice or log
+carries a text.
 
 The existing `updates.check_releases: false` setting and
 `PSEUDOLIFE_RELEASE_CHECK=0` environment override still disable all checks.

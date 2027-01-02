@@ -226,7 +226,7 @@ impl ReleaseCheck {
             let announced = result
                 .latest
                 .clone()
-                .filter(|latest| !result.few_questions_left && texts::newer(latest, running));
+                .filter(|latest| texts::newer(latest, running));
             self.record(result.latest, now);
             // Only now, so that nothing about the texts can hold up or change
             // what the line above says about a newer release.
@@ -259,8 +259,6 @@ struct FetchResult {
     // Incomplete publication and rate limits never use the initial-failure retry.
     normal_schedule: bool,
     retry_after: f64,
-    /// GitHub allows this address only a few more questions for now.
-    few_questions_left: bool,
 }
 
 impl FetchResult {
@@ -304,23 +302,10 @@ where
     if response.status() != reqwest::StatusCode::OK {
         return FetchResult::default();
     }
-    let few_questions_left = few_questions_left(response.headers());
     let Some(data) = capped_json(response, MAX_RELEASE_BODY).await else {
         return FetchResult::default();
     };
-    FetchResult {
-        few_questions_left,
-        ..release_metadata(&data)
-    }
-}
-
-/// GitHub counts its limit for each address, so these last questions are also
-/// what the next check and an update started by hand need.
-fn few_questions_left(headers: &reqwest::header::HeaderMap) -> bool {
-    headers
-        .get("x-ratelimit-remaining")
-        .and_then(|left| left.to_str().ok()?.parse::<u64>().ok())
-        .is_some_and(|left| left < 10)
+    release_metadata(&data)
 }
 
 /// The answer's JSON, or nothing when it fails, is not JSON or passes `limit`.

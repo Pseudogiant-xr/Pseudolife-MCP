@@ -13711,8 +13711,7 @@ since that command moves both.
   package and image jobs succeed.
 - When that release is newer than the daemon, the daemon also reads the
   texts of the newest 20 releases from `api.github.com`, at most once in six
-  hours for the same release, and not when GitHub has few requests left for
-  this address. It keeps those of the releases after its own
+  hours for the same release. It keeps those of the releases after its own
   version in memory and serves them on `GET /api/update`, for a page that
   shows what an update brings. A text that cannot be read changes nothing
   about the notice.
