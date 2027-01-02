@@ -19,6 +19,7 @@ use tokio::sync::watch;
 use tokio_postgres::Client;
 
 use super::extractor::{self, Compat, JudgeEffect, field, py_str, truthy as py_truthy};
+use super::judge_health::Paused;
 use super::prompts::{JUDGE_SYSTEM_PROMPT, RELATION_NAMES};
 use super::review_judgments::{self as rj, Review, Row, fnum, id_of, internal, now, vf, vi, vs};
 use crate::config::{Config, DeepDreamConfig};
@@ -1486,10 +1487,12 @@ pub(crate) fn check_stop(stop: &watch::Receiver<bool>) -> Result<(), String> {
 
 /// `deep_dream_judge()`: never fails into the sweep; an error is the
 /// answer's `error` field. The gates come first and the daemon's
-/// initialization runs inside the judge's `try`, as Python's does.
+/// initialization runs inside the judge's `try`, as Python's does. `paused` is
+/// what this sweep leaves out.
 pub(crate) async fn deep_dream_judge(
     service: &Service,
     config: &Config,
+    paused: Paused,
     stop: &watch::Receiver<bool>,
 ) -> Map<String, Value> {
     let cfg = &config.deep_dream;
@@ -1506,7 +1509,7 @@ pub(crate) async fn deep_dream_judge(
         return one("skipped", json!("disabled"));
     }
     let result = match service.ensure_init_inner().await {
-        Ok(ready) => judge_tick(service, config, &ready, stop).await,
+        Ok(ready) => judge_tick(service, config, &ready, paused, stop).await,
         Err(e) => Err(e),
     };
     match result {
@@ -1524,6 +1527,7 @@ async fn judge_tick(
     service: &Service,
     config: &Config,
     ready: &Ready,
+    paused: Paused,
     stop: &watch::Receiver<bool>,
 ) -> Result<Map<String, Value>, String> {
     let cfg = &config.deep_dream;
@@ -1598,7 +1602,7 @@ async fn judge_tick(
     };
     let same_model_second = !set(&cfg.judge_second_url)
         && (!set(&cfg.judge_second_model) || cfg.judge_second_model.as_deref() == Some(ex.model()));
-    let mut second: Vec<Row> = if same_model_second {
+    let mut second: Vec<Row> = if same_model_second || paused.second() {
         Vec::new()
     } else {
         awaiting.clone()
@@ -1622,7 +1626,7 @@ async fn judge_tick(
     let mut third: Vec<Row> = Vec::new();
     let mut ex3: Option<JudgeEx> = None;
     let mut third_skips: Vec<(&str, usize)> = Vec::new();
-    if !split.is_empty() {
+    if !split.is_empty() && !paused.third() {
         ex3 = or_stop(stop, judge_third_extractor(config)).await?;
         match &ex3 {
             None => third_skips.push(("third_opinion_skipped_unconfigured", split.len())),

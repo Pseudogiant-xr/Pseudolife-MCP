@@ -698,8 +698,8 @@ async fn the_deep_dream_settings_reach_the_next_run() {
     );
     let judge = || async {
         let (_stop, stop) = tokio::sync::watch::channel(false);
-        let out =
-            crate::dream::judge::deep_dream_judge(&f.svc, &f.svc.runtime_config(), &stop).await;
+        let (config, all) = (f.svc.runtime_config(), Default::default());
+        let out = crate::dream::judge::deep_dream_judge(&f.svc, &config, all, &stop).await;
         assert!(out.get("error").is_none(), "{out:?}");
         let models = endpoint.seen().into_iter().map(|(_, model, _)| model);
         models.collect::<Vec<_>>()
