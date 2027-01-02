@@ -200,6 +200,7 @@ network, run a dream, and watch it produce facts. Or read
 the host, and the only endpoint the daemon calls with memory content is
 the one you configure. (The daemon also asks `api.github.com` for
 the latest stable release with complete native assets every six hours,
+and for the texts of the newest releases when one is newer than itself,
 sending no credentials or memory content,
 so the session briefing can say when an update is out; `updates:
 check_releases: false` in `config.yaml` turns that off, see

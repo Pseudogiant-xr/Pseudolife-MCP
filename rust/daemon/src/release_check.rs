@@ -8,6 +8,9 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+mod texts;
 
 const GITHUB_RELEASE: &str =
     "https://api.github.com/repos/Pseudogiant-xr/Pseudolife-MCP/releases/latest";
@@ -29,6 +32,7 @@ pub struct Snapshot {
 pub struct ReleaseCheck {
     started: AtomicBool,
     state: RwLock<Snapshot>,
+    texts: RwLock<texts::Texts>,
 }
 
 pub(crate) fn version_shape(value: &str) -> bool {
@@ -186,21 +190,31 @@ impl ReleaseCheck {
             Ok(client) => client,
             Err(_) => return,
         };
-        self.run_with_fetch(interval, stop, || {
-            fetch_latest(&client, |request| client.execute(request))
-        })
+        let running = env!("CARGO_PKG_VERSION");
+        self.run_with_fetch(
+            interval,
+            stop,
+            running,
+            || fetch_latest(&client, |request| client.execute(request)),
+            || texts::fetch(&client, running, |request| client.execute(request)),
+        )
         .await;
     }
 
-    async fn run_with_fetch<F, Fut>(
+    async fn run_with_fetch<F, Fut, G, TextsFut>(
         &self,
         interval: f64,
         mut stop: watch::Receiver<bool>,
+        running: &str,
         mut fetch: F,
+        mut fetch_texts: G,
     ) where
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = FetchResult>,
+        G: FnMut() -> TextsFut,
+        TextsFut: std::future::Future<Output = Option<texts::Texts>>,
     {
+        let mut asked_for_texts: Option<(String, Instant)> = None;
         loop {
             if *stop.borrow() {
                 return;
@@ -209,7 +223,22 @@ impl ReleaseCheck {
                 tokio::select! { _ = stop.changed() => return, result = fetch() => result };
             let now = unix_seconds();
             let delay = result.delay(interval, self.snapshot().latest_release.is_some());
+            let announced = result.latest.clone();
             self.record(result.latest, now);
+            // Only now, so that nothing about the texts can hold up or change
+            // what the line above says about a newer release.
+            if let Some(latest) = announced.filter(|latest| texts::newer(latest, running))
+                && !asked_for_texts.as_ref().is_some_and(|(version, at)| {
+                    *version == latest && at.elapsed() < texts::ASK_AGAIN_AFTER
+                })
+            {
+                asked_for_texts = Some((latest, Instant::now()));
+                let texts =
+                    tokio::select! { _ = stop.changed() => return, texts = fetch_texts() => texts };
+                if let Some(texts) = texts {
+                    *self.texts.write().expect("release texts") = texts;
+                }
+            }
             let Ok(delay) = Duration::try_from_secs_f64(delay) else {
                 return;
             };
@@ -236,18 +265,22 @@ impl FetchResult {
     }
 }
 
+fn github_get(client: &reqwest::Client, url: &str, timeout: Duration) -> Option<reqwest::Request> {
+    client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, "pseudolife-daemon")
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .timeout(timeout)
+        .build()
+        .ok()
+}
+
 async fn fetch_latest<F, Fut, E>(client: &reqwest::Client, send: F) -> FetchResult
 where
     F: FnOnce(reqwest::Request) -> Fut,
     Fut: std::future::Future<Output = Result<reqwest::Response, E>>,
 {
-    let Ok(request) = client
-        .get(GITHUB_RELEASE)
-        .header(reqwest::header::USER_AGENT, "pseudolife-daemon")
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-        .timeout(Duration::from_secs(5))
-        .build()
-    else {
+    let Some(request) = github_get(client, GITHUB_RELEASE, Duration::from_secs(5)) else {
         return FetchResult::default();
     };
     let Ok(response) = send(request).await else {
@@ -312,23 +345,26 @@ fn rate_limit_wait(headers: &reqwest::header::HeaderMap, now: f64) -> f64 {
         .clamp(0.0, 3600.0)
 }
 
-fn release_metadata(data: &Value) -> FetchResult {
+/// The version of a published full release with a plain version number.
+fn plain_version(data: &Value) -> Option<&str> {
     if data["draft"] != false || data["prerelease"] != false {
-        return FetchResult::default();
+        return None;
     }
-    let Some(version) = data["tag_name"].as_str().and_then(|s| s.strip_prefix('v')) else {
-        return FetchResult::default();
-    };
+    let version = data["tag_name"].as_str()?.strip_prefix('v')?;
     // Mirror update::plain_release and update::version_key's integer range.
     let parts: Vec<_> = version.split('.').collect();
-    if !version_shape(version)
-        || !(2..=4).contains(&parts.len())
-        || parts.iter().any(|s| {
-            s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) || s.parse::<u64>().is_err()
-        })
-    {
+    (version_shape(version)
+        && (2..=4).contains(&parts.len())
+        && parts.iter().all(|s| {
+            !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u64>().is_ok()
+        }))
+    .then_some(version)
+}
+
+fn release_metadata(data: &Value) -> FetchResult {
+    let Some(version) = plain_version(data) else {
         return FetchResult::default();
-    }
+    };
     FetchResult {
         latest: complete_assets(data, version).then(|| version.to_owned()),
         normal_schedule: true,

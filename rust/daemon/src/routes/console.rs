@@ -243,7 +243,7 @@ mod tests {
                 assert_declared_501(&app, authed_request(method, path, None)).await;
             }
         }
-        assert_eq!(unserved.len() + served.len(), 72);
+        assert_eq!(unserved.len() + served.len(), 72 + 1);
         // Every retained route is served; only D9's retirements stay 501.
         assert_eq!(unserved, D9_RETIRED);
         assert!(served.contains(&("POST", "/api/dream/run")));

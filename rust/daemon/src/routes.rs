@@ -71,7 +71,8 @@ mod tests {
     #[test]
     fn the_table_keeps_pythons_counts_and_verbs() {
         let t = RouteTable::get();
-        assert_eq!(t.get.len() + t.post.len(), 72);
+        // Python's 72 and `GET /api/update`.
+        assert_eq!(t.get.len() + t.post.len(), 72 + 1);
         assert!(t.handles("GET", "/api/search"));
         assert!(!t.handles("POST", "/api/search"));
         assert!(t.handles("GET", "/api/config") && t.handles("POST", "/api/config"));

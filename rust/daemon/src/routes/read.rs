@@ -28,6 +28,7 @@ pub(super) const SERVED: &[(&str, &str)] = &[
     ("GET", "/api/consolidation"),
     ("GET", "/api/overview"),
     ("GET", "/api/trace"),
+    ("GET", "/api/update"),
 ];
 
 pub(super) async fn route(req: &mut Request<'_>) -> Option<Response> {
@@ -38,6 +39,14 @@ pub(super) async fn route(req: &mut Request<'_>) -> Option<Response> {
         ("GET", "/api/trace") => {
             Some(crate::read::trace::route(req.app, req.params, req.headers).await)
         }
+        // No bank access: what the background release check last read.
+        ("GET", "/api/update") => Some(crate::http::json_response(
+            200,
+            &req.app
+                .service
+                .release_check
+                .update_view(env!("CARGO_PKG_VERSION")),
+        )),
         ("GET", path) if crate::read::console::PATHS.contains(&path) => {
             Some(crate::read::console::route(req.app, path, req.params, req.headers).await)
         }

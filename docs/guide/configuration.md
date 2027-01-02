@@ -6987,6 +6987,12 @@ since that command moves both.
   bundle, `SHA256SUMS` and `RELEASE-READY.json` before the Rust daemon or
   native updater offers it. GitHub attaches that marker after the approved
   package and image jobs succeed.
+- When that release is newer than the daemon, the daemon also reads the
+  texts of the newest 20 releases from `api.github.com`, at most once in six
+  hours for the same release. It keeps those of the releases after its own
+  version in memory and serves them on `GET /api/update`, for a page that
+  shows what an update brings. A text that cannot be read changes nothing
+  about the notice.
 - The check sends no credentials or memory content.
 - A daemon with no route to GitHub and no cached answer offers nothing;
   failures retain an earlier successful answer.
