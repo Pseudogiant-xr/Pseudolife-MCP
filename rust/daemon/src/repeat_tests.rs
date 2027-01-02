@@ -94,8 +94,10 @@ impl Bank {
             .exec(
                 "DROP TRIGGER IF EXISTS refuse ON meta; DROP TRIGGER IF EXISTS refuse_late ON \
                  meta; DELETE FROM outcome_signals; DELETE FROM store_decisions; DELETE FROM edges; \
-                 DELETE FROM entities; DELETE FROM dream_run_slots; DELETE FROM dream_runs; CREATE OR REPLACE FUNCTION refuse_write() \
-                 RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+                 DELETE FROM entities; DELETE FROM dream_run_slots; DELETE FROM dream_runs; \
+                 DELETE FROM curation_judgments; DELETE FROM episodes; DELETE FROM meta \
+                 WHERE key IN ('session_digest_cursor', 'outcome_inference_cursor'); \
+                 CREATE OR REPLACE FUNCTION refuse_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
                  RAISE EXCEPTION 'the disk is full'; END $$",
             )
             .await;
@@ -974,14 +976,17 @@ impl Ask {
                     json!({"lessons": [lesson]}),
                 );
                 let write = async move {
-                    let (memory, caller) = (&service.config.memory, Default::default());
+                    let mut memory = service.config.memory.clone();
+                    memory.lessons_synthesis_max_signals = 1;
+                    let caller = Default::default();
                     crate::dream::lessons::synthesize_lessons(
-                        &service, memory, &ready, &caller, "fixture", &model,
+                        &service, &memory, &ready, &caller, "fixture", &model,
                     )
                     .await
                 };
                 writes.spawn(write).await.unwrap()
             }
+            "outcomes" | "digest" => reads_the_session(bank, self.tool, || ()).await,
             tool => try_call(&bank.app, tool, self.args.clone()).await,
         }
     }
@@ -991,6 +996,7 @@ impl Ask {
         let args = self.args.to_string();
         match self.tool {
             "memory_store" => "entries",
+            _ if args.contains("substring") => "entries",
             _ if args.contains("world") => "world_facts",
             _ if args.contains("lesson") => "lessons",
             _ => "facts",
@@ -1008,9 +1014,42 @@ fn lost(why: String) -> ToolError {
     crate::fact_set::internal(why)
 }
 
-async fn fold_twins(service: &Service, ready: &Ready, bind: bool) -> Result<bool, ToolError> {
+/// The dream's step that has a model read a closed session from memory and
+/// saves what it makes of it: an outcome, or a digest. The model says
+/// whether it read [`NOTE`]; `asked` runs before each of its answers.
+async fn reads_the_session(
+    bank: &Bank,
+    step: &'static str,
+    asked: impl Fn() + Send + 'static,
+) -> Result<Value, ToolError> {
+    use crate::dream::stages::{generate_digests_stage, infer_outcomes_stage};
+
+    let service = bank.shadow.service.clone();
+    let ready = service.ensure_init_inner().await.map_err(lost)?;
+    let model = crate::dream::run::preimage_tests::storable_claims::model_that(move |body| {
+        asked();
+        let read = match body.contains(NOTE) {
+            true => "The office note was read.",
+            false => "Only the press was read.",
+        };
+        let outcome = json!({"task": "Clean the press", "outcome": "success", "detail": read});
+        (200, json!({"outcomes": [outcome], "digest": read}))
+    });
+    let writes = ready.writes.clone();
+    let run = async move {
+        let mut cfg = service.runtime_config().dream.clone();
+        cfg.digest_enabled = true;
+        match step {
+            "digest" => generate_digests_stage(&service, &cfg, &ready, &model).await,
+            _ => infer_outcomes_stage(&service, &ready, &model).await,
+        }
+    };
+    writes.spawn(run).await.unwrap()
+}
+
+async fn fold_twins(service: &Service, ready: &Ready, judge: bool) -> Result<bool, ToolError> {
     let twins = ["Second twin", "First twin"];
-    crate::dream::curation_judge::fold_world_twins(service, ready, twins, bind).await
+    crate::dream::curation_judge::fold_world_twins(service, ready, twins, judge).await
 }
 
 /// An answer, or a refusal the caller reads, in a form a test can compare.
@@ -1037,7 +1076,7 @@ struct Pair {
 
 impl Pair {
     async fn bank(&self, dsn: &str, model: &std::path::Path) -> Bank {
-        let bank = filled(dsn, model, self.purged).await;
+        let mut bank = filled(dsn, model, self.purged).await;
         for member in ["hammer", "saw"] {
             let tool = json!({"entity": "Sample", "attribute": "tools", "member": member});
             bank.call("memory_set_add", tool).await;
@@ -1065,10 +1104,25 @@ impl Pair {
             bank.shadow
                 .exec(
                     "INSERT INTO outcome_signals (task, outcome, detail, polarity, origin, \
-                     created_at) VALUES ('Run the press', 'success', 'paper first', '+', \
-                     'agent', extract(epoch FROM now()))",
+                     created_at) SELECT 'Run the press', 'success', detail, '+', 'agent', \
+                     extract(epoch FROM now()) - age FROM (VALUES ('paper first', 60), \
+                     ('ink last', 30)) AS s (detail, age)",
                 )
                 .await;
+        }
+        if matches!(self.second.tool, "outcomes" | "digest") {
+            for text in [NOTE, "the press was cleaned"] {
+                let note = json!({"text": text, "source": "fixture"});
+                bank.call("memory_store", note).await;
+            }
+            bank.shadow
+                .exec(
+                    "INSERT INTO episodes (id, title, started_at, ended_at, session_key) VALUES \
+                     ('closed', 'a closed session', 1000, 2000, 'closed'); \
+                     UPDATE entries SET episode_id = 'closed'",
+                )
+                .await;
+            bank = bank.restart(dsn, model).await;
         }
         if self.second.args["substring"] == NOTE && self.first.tool != "memory_store" {
             let note = json!({"text": NOTE, "source": "fixture"});
@@ -1096,6 +1150,10 @@ fn pairs() -> Vec<Pair> {
     let ask = |tool, args| Ask { tool, args };
     let forget = |scope: &str, entity: &str, attribute: &str| {
         let args = json!({"scope": scope, "entity": entity, "attribute": attribute});
+        ask("memory_forget", args)
+    };
+    let forget_note = || {
+        let args = json!({"scope": "memory", "substring": NOTE});
         ask("memory_forget", args)
     };
     let restore = |store: &str, src: &str| {
@@ -1181,10 +1239,7 @@ fn pairs() -> Vec<Pair> {
                 "memory_fact_resolve",
                 json!({"entity": "Sample", "attribute": "office", "accept": true}),
             ),
-            ask(
-                "memory_forget",
-                json!({"scope": "memory", "substring": NOTE}),
-            ),
+            forget_note(),
         ),
         pair(
             "a world fact's forget after its restore",
@@ -1223,6 +1278,16 @@ fn pairs() -> Vec<Pair> {
             "a dream's lesson after the lesson's forget",
             forget("lesson", "Run the press", "order"),
             ask("lesson", Value::Null),
+        ),
+        pair(
+            "a dream's outcome after a note's forget",
+            forget_note(),
+            ask("outcomes", Value::Null),
+        ),
+        pair(
+            "a dream's digest after a note's forget",
+            forget_note(),
+            ask("digest", Value::Null),
         ),
         pair(
             "a fact set after another value of it",
@@ -1269,7 +1334,7 @@ fn pairs() -> Vec<Pair> {
 }
 
 /// The bank's rows without the ids of notes, which differ from run to run,
-/// and the notes.
+/// the notes, and the outcomes with whether a lesson was made of them.
 async fn rows_and_notes(bank: &Bank) -> Vec<String> {
     let id = regex::Regex::new(r"entry[: ]\d+").unwrap();
     let mut out: Vec<String> = bank
@@ -1281,6 +1346,10 @@ async fn rows_and_notes(bank: &Bank) -> Vec<String> {
     let notes = "SELECT 'note: ' || text FROM entries ORDER BY text";
     let notes = bank.shadow.side.query(notes, &[]).await.unwrap();
     out.extend(notes.iter().map(|r| r.get::<_, String>(0)));
+    let outcomes = "SELECT concat_ws('|', 'outcome: ' || task, detail, consumed_at IS NOT NULL) \
+                    FROM outcome_signals";
+    let outcomes = bank.shadow.side.query(outcomes, &[]).await.unwrap();
+    out.extend(outcomes.iter().map(|r| r.get::<_, String>(0)));
     out.sort();
     out
 }
@@ -1473,6 +1542,60 @@ async fn db_a_call_behind_a_landed_save_works_from_what_it_saved() {
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A forget is cut off after its COMMIT while the model writes a digest from
+/// the forgotten note, and no other call comes. The digest is not saved, and
+/// when the bank cannot be read the dream says so. The next dream writes one
+/// without the note.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn db_a_digest_is_not_saved_from_a_note_forgotten_meanwhile() {
+    let dsn = test_dsn();
+    let model = fixture_model();
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let pairs = pairs();
+    let pair = pairs.iter().find(|p| p.second.tool == "digest").unwrap();
+    let digests = async |bank: &Bank| {
+        let mut rows = rows_and_notes(bank).await;
+        rows.retain(|r| r.contains("Session digest"));
+        rows
+    };
+    for unreadable in [false, true] {
+        let bank = pair.bank(&dsn, &model).await;
+        let (asked, mut waits) = tokio::sync::mpsc::unbounded_channel();
+        let (answer, answers) = std::sync::mpsc::channel::<()>();
+        let mut digest = Box::pin(reads_the_session(&bank, "digest", move || {
+            let _ = asked.send(());
+            let _ = answers.recv();
+        }));
+        tokio::select! {
+            _ = waits.recv() => {}
+            out = &mut digest => panic!("the model was not asked: {out:?}"),
+        }
+        crate::txn::lost_answer::arm(1);
+        pair.first.ask(&bank).await.unwrap_err();
+        let fails = &bank.shadow.service.reread_fails;
+        fails.store(unreadable, Ordering::SeqCst);
+        drop(answer);
+        let out = digest.await;
+        assert_eq!(unconfirmed(&out), unreadable, "{out:?}");
+        let none: [String; 0] = [];
+        assert_eq!(digests(&bank).await, none, "{out:?}");
+        // A refused dream leaves memory to the next call that reads the bank.
+        if !unreadable {
+            memory_is_the_bank(&bank).await.unwrap();
+        }
+        pair.second.ask(&bank).await.unwrap();
+        let saved = digests(&bank).await;
+        assert!(
+            matches!(&saved[..], [d] if d.contains("Only the press was read.")),
+            "{saved:?}"
+        );
+        memory_is_the_bank(&bank).await.unwrap();
+        bank.close().await;
+    }
 }
 
 /// The database refuses a COMMIT on a connection that lives: nothing was

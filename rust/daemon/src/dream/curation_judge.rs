@@ -29,7 +29,7 @@ use super::judge::{JudgeEx, STOPPED, check_stop, err_text, judge_extractor, mode
 use super::prompts::SLOT_JUDGE_SYSTEM_PROMPT;
 use super::queue_judges::{text_field, verdict_head};
 use super::review_judgments::{self as rj, Row, internal, now, vs};
-use crate::config::Config;
+use crate::config::{Config, DeepDreamConfig};
 use crate::graph_review_tools::actions::{dismiss_pair_body, in_txn, reads};
 use crate::graph_review_tools::slots::{
     Staged, Store, evidence_fingerprint, latest_decision, lesson_dict, slot_key_text,
@@ -1149,31 +1149,95 @@ async fn apply_slot_duplicate(
     }
 }
 
-/// The merge of two world facts that say the same, `[kept, removed]`, as the
-/// tick applies it; with `bind`, only its judgment is recorded.
+/// Only auto-distinct and auto act on a distinct verdict.
+fn distinct_acts(mode: &str) -> bool {
+    matches!(mode, "auto-distinct" | "auto")
+        || crate::mutants::active("mcp-dream-curation-shadow-dismisses")
+}
+
+/// What the tick does about one judged pair; true when it changed a store.
+/// The pair's evidence is from before the write lock: the apply compares it
+/// with what memory and the bank hold by then. `policy_holds` is the part of
+/// `policy_guard()` that needs no database.
+async fn act_on_pair(
+    service: &Service,
+    ready: &Ready,
+    cfg: &DeepDreamConfig,
+    ev: &PairEvidence,
+    v: &Row,
+    policy_holds: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<bool, ToolError> {
+    let client = ready.storage.client();
+    let mode = cfg.curation_judge_mode.as_str();
+    let conf = v.get("confidence").and_then(Value::as_f64).unwrap_or(0.0);
+    let verdict = vs(v, "verdict").unwrap_or("");
+    let _lock = service.write_lock(ready).await?;
+    // `policy_guard() and curation_judgment_saved(...)`, under the apply's
+    // lock.
+    let guard = policy_holds()
+        && reads(client, |c| async move {
+            Ok(curation_judgments(c, ev.store)
+                .await?
+                .contains_key(&pair_keys(ev)))
+        })
+        .await?;
+    if verdict == "distinct" && distinct_acts(mode) && conf >= cfg.curation_distinct_min_confidence
+    {
+        return apply_auto_distinct(client, ready, ev, guard).await;
+    }
+    if verdict != "duplicate" || mode != "auto" || conf < cfg.curation_forget_min_confidence {
+        return Ok(false);
+    }
+    if !can_auto_fold(ev, v).0 {
+        in_txn(client, |c| async move {
+            set_action_state(c, ev, "manual").await
+        })
+        .await?;
+        return Ok(false);
+    }
+    // `_apply_slot_duplicate(store, c, keep, fold, reason=note or None, ...)`.
+    let mut fold_verdict = Map::new();
+    fold_verdict.insert("verdict".into(), json!("duplicate"));
+    fold_verdict.insert("keep".into(), v.get("keep").cloned().unwrap_or(Value::Null));
+    fold_verdict.insert("fold".into(), v.get("fold").cloned().unwrap_or(Value::Null));
+    let reason = vs(v, "note").filter(|s| !s.is_empty());
+    apply_slot_duplicate(client, ready, ev, &fold_verdict, reason, guard).await
+}
+
+/// The tick's merge of two world facts that say the same, `[kept, removed]`;
+/// with `judge`, only its verdict is recorded.
 #[cfg(test)]
 pub(crate) async fn fold_world_twins(
     service: &Service,
     ready: &Ready,
     entities: [&str; 2],
-    bind: bool,
+    judge: bool,
 ) -> Result<bool, ToolError> {
     let snaps = resident_snapshots(ready, Store::World)?;
     let [a, b] = entities.map(|e| snaps.values().find(|s| vs(s, "entity") == Some(e)).unwrap());
     let ev = capture_pair_evidence(Store::World, a, b).unwrap();
-    let _lock = service.write_lock(ready).await?;
-    let client = ready.storage.client();
-    if bind {
-        let judged = json!({pair_id(&ev): {"action": "pending"}});
-        in_txn(client, |c| async move {
-            rj::set_meta(c, BINDINGS_META, &judged).await
-        })
-        .await?;
-        return Ok(true);
-    }
-    let verdict = json!({"verdict": "duplicate", "keep": "a", "fold": null});
+    let verdict = json!({"verdict": "duplicate", "keep": "a", "fold": null, "confidence": 1.0});
     let verdict = verdict.as_object().unwrap();
-    apply_slot_duplicate(client, ready, &ev, verdict, None, true).await
+    if judge {
+        let _lock = ready.write.lock().await;
+        let (client, model) = (ready.storage.client(), Some("m"));
+        return record_bound_judgment(
+            client,
+            ready,
+            &ev,
+            verdict,
+            "policy",
+            "m",
+            now(),
+            model,
+            "policy",
+            "pending",
+        )
+        .await;
+    }
+    let mut cfg = service.runtime_config().deep_dream.clone();
+    cfg.curation_judge_mode = "auto".into();
+    act_on_pair(service, ready, &cfg, &ev, verdict, &|| true).await
 }
 
 // ── the tick ─────────────────────────────────────────────────────────────
@@ -1611,9 +1675,7 @@ async fn curation_tick(
     let bound_policy = policy_fingerprint(config, &ex.compat, observed.as_deref());
     let response_served = ex.served.clone();
     let (mut judged, mut applied, mut deferred_unknown) = (0i64, 0i64, 0i64);
-    // Only auto-distinct and auto act on a distinct verdict.
-    let distinct_acts = matches!(mode.as_str(), "auto-distinct" | "auto")
-        || crate::mutants::active("mcp-dream-curation-shadow-dismisses");
+    let distinct_acts = distinct_acts(&mode);
     let mut actions: Vec<(Item, Row)> = Vec::new();
     for it in &replay {
         actions.push((it.clone(), saved_verdict(memo_of(it.ev.store), it)));
@@ -1665,68 +1727,14 @@ async fn curation_tick(
             actions.push((it.clone(), v.clone()));
         }
     }
-    for (it, v) in &actions {
-        let conf = v.get("confidence").and_then(Value::as_f64).unwrap_or(0.0);
-        let verdict = vs(v, "verdict").unwrap_or("");
-        // The pair's evidence is from before; the apply compares it with
-        // what memory and the bank hold by then.
-        let _lock = service.write_lock(&ready).await.map_err(e2s)?;
-        // `policy_guard() and curation_judgment_saved(...)`, under the
-        // apply's lock.
-        let guard = observed.is_some()
+    let policy_holds = || {
+        observed.is_some()
             && policy_fingerprint(config, &ex.compat, None) == requested_policy
             && ex.served == response_served
-            && {
-                let ev = &it.ev;
-                reads(client, |c| async move {
-                    Ok(curation_judgments(c, ev.store)
-                        .await?
-                        .contains_key(&pair_keys(ev)))
-                })
-                .await
-                .map_err(e2s)?
-            };
-        if verdict == "distinct" && distinct_acts && conf >= cfg.curation_distinct_min_confidence {
-            applied += i64::from(
-                apply_auto_distinct(client, &ready, &it.ev, guard)
-                    .await
-                    .map_err(e2s)?,
-            );
-        } else if verdict == "duplicate"
-            && mode == "auto"
-            && conf >= cfg.curation_forget_min_confidence
-        {
-            if !can_auto_fold(&it.ev, v).0 {
-                let ev = &it.ev;
-                in_txn(client, |c| async move {
-                    set_action_state(c, ev, "manual").await
-                })
-                .await
-                .map_err(e2s)?;
-                continue;
-            }
-            // `_apply_slot_duplicate(store, c, keep, fold, reason=note or
-            // None, ...)`.
-            let mut fold_verdict = Map::new();
-            fold_verdict.insert("verdict".into(), json!("duplicate"));
-            fold_verdict.insert("keep".into(), v.get("keep").cloned().unwrap_or(Value::Null));
-            fold_verdict.insert("fold".into(), v.get("fold").cloned().unwrap_or(Value::Null));
-            let reason = match v.get("note") {
-                Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
-                _ => None,
-            };
-            let applied_fold = apply_slot_duplicate(
-                client,
-                &ready,
-                &it.ev,
-                &fold_verdict,
-                reason.as_deref(),
-                guard,
-            )
-            .await
-            .map_err(e2s)?;
-            applied += i64::from(applied_fold);
-        }
+    };
+    for (it, v) in &actions {
+        let acted = act_on_pair(service, &ready, cfg, &it.ev, v, &policy_holds).await;
+        applied += i64::from(acted.map_err(e2s)?);
     }
     let pending_unjudged = (todo.len() as i64 - judged).max(0);
     Ok(answer(&[

@@ -38,6 +38,24 @@ fn model_with(
     mut claims: impl FnMut(&str) -> (u16, Value) + Send + 'static,
     lessons: Value,
 ) -> Extractor {
+    model_that(move |body| {
+        if body.contains("You consolidate numbered notes") {
+            claims(body)
+        } else if body.contains("work-outcome signals") {
+            (200, lessons.clone())
+        } else {
+            (
+                200,
+                json!({"events": [], "relations": [], "lessons": [], "outcomes": []}),
+            )
+        }
+    })
+}
+
+/// A model on a loopback port that answers every request by its body.
+pub(crate) fn model_that(
+    mut answers: impl FnMut(&str) -> (u16, Value) + Send + 'static,
+) -> Extractor {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -63,16 +81,7 @@ fn model_with(
                     break body.to_string();
                 }
             };
-            let (status, content) = if body.contains("You consolidate numbered notes") {
-                claims(&body)
-            } else if body.contains("work-outcome signals") {
-                (200, lessons.clone())
-            } else {
-                (
-                    200,
-                    json!({"events": [], "relations": [], "lessons": [], "outcomes": []}),
-                )
-            };
+            let (status, content) = answers(&body);
             let answer = if status == 200 && content.get("choices").is_none() {
                 let text = content
                     .as_str()

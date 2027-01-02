@@ -199,6 +199,24 @@ impl Cursor {
     }
 }
 
+/// [`Service::write_lock`] for a step of a dream that chooses from memory.
+/// What the dream saved before the step stays, and the refusal says so.
+pub(super) async fn step_lock<'a>(
+    svc: &Service,
+    ready: &'a Ready,
+) -> Result<tokio::sync::MutexGuard<'a, crate::episodes::WriteState>, ToolError> {
+    svc.write_lock(ready).await.map_err(|_| {
+        ToolError::refused(
+            "earlier_save_unconfirmed",
+            Some(
+                "The dream stopped, because the database has not confirmed an earlier save and \
+                 could not be read to see what it holds. What the dream saved before stays. Run \
+                 the dream again: the daemon first reads what was saved.",
+            ),
+        )
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Candidates
 // ---------------------------------------------------------------------------
@@ -341,7 +359,7 @@ pub async fn infer_outcomes_stage(
     };
     let cap = m.lessons_infer_outcomes_max_signals;
     let candidates = {
-        let ws = ready.write.lock().await;
+        let ws = step_lock(svc, ready).await?;
         inference_candidates(svc, ready, &ws.log).await?
     };
     let (mut scanned, mut written) = (0, 0);
@@ -610,7 +628,7 @@ pub async fn generate_digests_stage(
     };
     let target = cfg.digest_target_chars;
     let candidates = {
-        let ws = ready.write.lock().await;
+        let ws = step_lock(svc, ready).await?;
         digest_candidates(svc, cfg, ready, &ws.log).await?
     };
     let (mut scanned, mut written) = (0, 0);
@@ -635,7 +653,9 @@ pub async fn generate_digests_stage(
             }
             None => None,
         };
-        let ws = ready.write.lock().await;
+        // The context is compared with memory below, so a forget that was cut
+        // off during the call has to show there.
+        let ws = step_lock(svc, ready).await?;
         let mut cur = Cursor::load(ready, DIGEST_CURSOR_KEY, true).await?;
         let rid = cand.root_id.as_str();
         let existing = digested(ready).contains(rid);
