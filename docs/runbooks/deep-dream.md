@@ -97,7 +97,7 @@ and curation judges read only a reply that is wholly its JSON answer
 (whitespace or one three-backtick code fence around it), in every mode,
 `shadow` included, because text around the JSON may be an echoed example.
 A model that wraps its JSON in other text gets no verdicts from them: the
-rows stay pending and unjudged, and every tick logs `deep-dream judge
+rows stay pending and unjudged, and every tick that asks logs `deep-dream judge
 failed:`, `deep-dream junk judge failed:` or `deep-dream curation judge
 failed:` with an error holding `the reply has text around its JSON` (grep
 the daemon log for that phrase). Point the judges at a model that answers

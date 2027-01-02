@@ -1,4 +1,4 @@
-<!-- i18n-source: v22 (2026-12-31) — canonical English text for the translated
+<!-- i18n-source: v23 (2027-01-02) — canonical English text for the translated
      front doors in this directory. Translators: keep every fenced code block
      byte-identical (commands are never translated); keep "Pseudolife-MCP",
      "Claude Code", "Codex", "MCP", "Cortex Console", and tool names like
@@ -60,9 +60,9 @@ Docker. Read the numbers for disk, memory and time before you install:
 ## Quickstart
 
 You need Docker, git and at least one coding agent that speaks MCP. The
-machine that runs the memory bank must have a 64-bit Intel or AMD
-processor: [what it needs](../../README.md#what-it-needs). On Linux or
-macOS:
+machine that runs the memory bank must have a 64-bit Intel, AMD or ARM
+processor (on Windows, Intel or AMD):
+[what it needs](../../README.md#what-it-needs). On Linux or macOS:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git

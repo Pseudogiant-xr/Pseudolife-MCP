@@ -748,7 +748,7 @@ message, then rerun the original installer:
 | A foreign container, even stopped, or a selected volume attached to another stack | Maintain it with that stack's own compose file. For clients only, use `ops/install.sh --client-only --daemon-url <url> --client <app> --pairing-code <code>` (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app> -PairingCode <code>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
 | An existing volume not recorded by this install | Restore the original `ops/.env`, including `POSTGRES_PASSWORD`, `PSEUDOLIFE_BANK_VOLUME` and `PSEUDOLIFE_STATE_VOLUME`; do not delete the volume. For pre-rename volumes, use the exact names printed by preflight. |
 | Postgres rejects `POSTGRES_PASSWORD` | Restore that setting from the original `ops/.env`. If a stopped container records a different initialization password, start the original stack with its own compose file so preflight can verify the current password. |
-| Port 8765 or 5433 belongs to another service | Stop or reconfigure that service, then rerun. The installer's own bound ports are valid on reruns. If the refusal says no service answers on the port, a service that stopped a moment ago most likely held it: rerun in about a minute. |
+| Port 8765 or 5433 belongs to another service | Stop or reconfigure that service, then rerun. The installer's own bound ports are valid on reruns. If the refusal says no service answered on the port, the installer has already waited up to 70 seconds, and a service that stopped a moment ago most likely held it: rerun in about a minute. |
 | A different install directory or missing recorded origin | Rerun from the original checkout with its original `ops/.env`; restore that checkout or env file if missing. A stack using multiple env files is maintained with `pseudolife-mcp update`. |
 | The configuration no longer retains daemon authentication | Restore the original `ops/.env` instead of generating replacement credentials. |
 | No extractor mode given, so the default `sidecar`, on a Docker host with 4 GiB of memory or less | Rerun with a mode that runs no sidecar: `--extractor claude-only`, `--extractor openai-only`, or `--extractor endpoint --extractor-url <url> --model <name>` (Windows: `-Extractor ...`), or give Docker more memory, or, on a host that can carry it, `--extractor sidecar` ([Memory](#daemon-engine)). |
@@ -12387,8 +12387,8 @@ again, the message names it instead of saying nothing was written.
   itself);
 - a missing database;
 - a lite bank, which needs the Docker install;
-- a run while another update, restore or backup holds the update lock (the
-  refusal names that process's pid).
+- a run while another update, restore, backup or move holds the update lock
+  (the refusal names that process's pid).
 
 **Rotation.** Rotation looks only at files with this command's exact names
 (`pseudolife_memory-<date>-<time>-<8 hex>.sql.gz` and
@@ -13979,9 +13979,9 @@ release number (`N.N.N`) is installed, never a pre-release or anything else
 an unauthenticated `/health` might carry. It reads no knob and no
 board, and needs no bearer: running sessions keep their runtime and new
 sessions start on the new one, so nothing is recreated under anyone.
-Exit codes: 0 updated, 3 current, 4 another update holds the update lock,
-2 the daemon did not answer (or reported no version), 5 a client step
-failed. `--tag` is refused with `--unattended` here, since the run follows
+Exit codes: 0 updated, 3 current, 4 another update, restore, backup or move
+holds the update lock, 2 the daemon did not answer (or reported no version),
+5 a client step failed. `--tag` is refused with `--unattended` here, since the run follows
 the daemon. Every run appends to `~/.pseudolife-mcp/unattended-update.log`.
 
 `--schedule` refuses on a client machine whose daemon does not answer
@@ -15952,9 +15952,10 @@ An installer that stops names what it found and the fix:
   Where a Compose override publishes the daemon on another port, the
   installer waits for it at the address that Docker reports. If the
   installer says that a port belongs to another service, stop or
-  reconfigure that service and rerun. If it says that no service answers
-  on the port, a service that stopped a moment ago most likely held it:
-  rerun in about a minute.
+  reconfigure that service and rerun. If a port is taken but no service
+  answers on it, the installer waits up to 70 seconds for it to become
+  free. If it then says that no service answered on the port, a service
+  that stopped a moment ago most likely held it: rerun in about a minute.
 - **The first install is slow or large.** The daemon downloads about
   2.5 GB of models once, before its first start, into a Docker volume of
   their own. The `sidecar` extractor adds a model of about 5.3 GB in another

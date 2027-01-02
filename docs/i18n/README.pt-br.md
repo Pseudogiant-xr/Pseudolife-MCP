@@ -1,8 +1,8 @@
-<!-- i18n-sync: v22 -->
+<!-- i18n-sync: v23 -->
 
 # Pseudolife-MCP
 
-[README original em inglês](../../README.md) — sincronizado: v22 (2026-12-31)
+[README original em inglês](../../README.md) — sincronizado: v23 (2027-01-02)
 
 **Uma única memória de longo prazo que todos os seus agentes de programação compartilham, no seu próprio computador.**
 
@@ -56,7 +56,7 @@ antes de instalar: [What it costs](../../README.md#what-it-costs).
 
 Você precisa de Docker, git e pelo menos um agente de programação
 compatível com MCP. A máquina que executa o banco de memória precisa ter um
-processador Intel ou AMD de 64 bits:
+processador Intel, AMD ou ARM de 64 bits (no Windows, Intel ou AMD):
 [o que é necessário](../../README.md#what-it-needs). No Linux ou no macOS:
 
 ```bash

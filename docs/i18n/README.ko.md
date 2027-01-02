@@ -1,8 +1,8 @@
-<!-- i18n-sync: v22 -->
+<!-- i18n-sync: v23 -->
 
 # Pseudolife-MCP
 
-[영어 원본 README](../../README.md)와 동기화된 버전: v22 (2026-12-31)
+[영어 원본 README](../../README.md)와 동기화된 버전: v23 (2027-01-02)
 
 **모든 코딩 에이전트가 함께 쓰는 하나의 장기 메모리, 내 컴퓨터에서.**
 
@@ -55,9 +55,9 @@ Pseudolife는 백그라운드에서 에이전트가 저장한 노트를 현재�
 ## 빠른 시작
 
 Docker, git, 그리고 MCP를 지원하는 코딩 에이전트가 하나 이상 필요합니다.
-메모리 뱅크를 실행하는 컴퓨터에는 64비트 Intel 또는 AMD 프로세서가
-있어야 합니다: [필요한 것](../../README.md#what-it-needs). Linux 또는
-macOS에서:
+메모리 뱅크를 실행하는 컴퓨터에는 64비트 Intel, AMD 또는 ARM 프로세서가
+있어야 합니다(Windows에서는 Intel 또는 AMD):
+[필요한 것](../../README.md#what-it-needs). Linux 또는 macOS에서:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git

@@ -1,8 +1,8 @@
-<!-- i18n-sync: v22 -->
+<!-- i18n-sync: v23 -->
 
 # Pseudolife-MCP
 
-> Traducción del [README](../../README.md) canónico — sincronizado: v22 (2026-12-31)
+> Traducción del [README](../../README.md) canónico — sincronizado: v23 (2027-01-02)
 
 **Una sola memoria a largo plazo que comparten todos tus agentes de programación, en tu propio ordenador.**
 
@@ -56,8 +56,8 @@ instalar: [What it costs](../../README.md#what-it-costs).
 
 Necesitas Docker, git y al menos un agente de programación compatible con
 MCP. La máquina que ejecuta el banco de memoria debe tener un procesador
-Intel o AMD de 64 bits: [lo que necesita](../../README.md#what-it-needs).
-En Linux o macOS:
+Intel, AMD o ARM de 64 bits (en Windows, Intel o AMD):
+[lo que necesita](../../README.md#what-it-needs). En Linux o macOS:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
