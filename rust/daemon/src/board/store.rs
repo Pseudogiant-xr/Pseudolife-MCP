@@ -89,6 +89,9 @@ pub fn park_host_line(row: &AgentRow) -> Option<&'static str> {
     }
     (row.capability("ring") == Some(&Value::Bool(true))).then_some(PARK_T3_CLAUDE)
 }
+/// The `memory_agents` tool states 240; the rest is leeway for a text a few
+/// characters over. A lease purpose arrives through the same parameter.
+pub const MAX_STATUS: usize = 300;
 pub const MAX_PARK_NEEDS: usize = 120;
 pub const MAX_PARK_RESUME: usize = 240;
 pub const MAX_PARK_CLEAR_BY: usize = 120;
@@ -927,7 +930,7 @@ impl Store {
             let limit = match key.as_str() {
                 "label" => Some(MAX_LABEL),
                 "project" | "task" => Some(MAX_SCOPE),
-                "status" => Some(240),
+                "status" => Some(MAX_STATUS),
                 "episode" => Some(120),
                 _ => None,
             };

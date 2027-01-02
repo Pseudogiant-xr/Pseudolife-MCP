@@ -20,6 +20,9 @@ enum Node {
     Str {
         min_length: Option<u64>,
         max_length: Option<u64>,
+        /// Characters past `max_length` that still pass; a refusal states
+        /// `max_length`.
+        leeway: u64,
     },
     Bool {
         strict: bool,
@@ -121,6 +124,7 @@ fn parse_node(v: &Value) -> Node {
         "str" => Node::Str {
             min_length: v.get("min_length").and_then(Value::as_u64),
             max_length: v.get("max_length").and_then(Value::as_u64),
+            leeway: v.get("leeway").and_then(Value::as_u64).unwrap_or(0),
         },
         "bool" => Node::Bool { strict: strict() },
         "int" => Node::Int {
@@ -385,6 +389,7 @@ fn check_mode(node: &Node, value: &Value, strict: bool) -> Checked {
         Node::Str {
             min_length,
             max_length,
+            leeway,
         } => {
             let Value::String(s) = value else {
                 return fail("Input should be a valid string");
@@ -403,7 +408,7 @@ fn check_mode(node: &Node, value: &Value, strict: bool) -> Checked {
                 ));
             }
             if let Some(max) = max_length
-                && len > *max
+                && len > *max + *leeway
             {
                 return fail(format!(
                     "String should have at most {max} character{}",
@@ -704,6 +709,49 @@ mod tests {
             .unwrap()
             .bind(tool_name, args.as_object().unwrap())
             .map(Value::Object)
+    }
+
+    /// The tool states 240 characters for `status`. Agents that aim for it go
+    /// over by a few, so up to 300 pass; a longer one is still told 240.
+    #[test]
+    fn a_status_a_few_characters_over_its_stated_limit_is_taken() {
+        use crate::board::store::{MAX_STATUS, Store};
+        let purpose = |text: &str| {
+            let (name, text) = (json!("claim:box"), json!(text));
+            crate::board::lease::lease_args(&name, None, None, Some(&text)).map(|l| l.3)
+        };
+        assert_eq!(MAX_STATUS, 300);
+        for action in ["update", "claim"] {
+            let status = |text: &str| json!({"action": action, "status": text});
+            for len in [240, 241, MAX_STATUS] {
+                let text = "é".repeat(len);
+                let bound = bind("memory_agents", status(&text)).unwrap();
+                assert_eq!(bound["status"], json!(text), "{action} {len}");
+                let fields = Store::fields(&[("status".into(), json!(text))]).unwrap();
+                assert_eq!(fields[0].1, json!(text), "{len}");
+                assert_eq!(purpose(&text).unwrap(), Some(text));
+            }
+            let over = "é".repeat(MAX_STATUS + 1);
+            assert_eq!(
+                bind("memory_agents", status(&over)).unwrap_err(),
+                json!({"error": "invalid_argument",
+                       "message": "status: String should have at most 240 characters",
+                       "param": "status"})
+            );
+            assert!(Store::fields(&[("status".into(), json!(over))]).is_err());
+            assert!(purpose(&over).is_err());
+        }
+        // The fields beside it keep their own limits.
+        for (field, max) in [("task", 120), ("park_needs", 120), ("park_resume", 240)] {
+            let mut args = json!({"action": "update"});
+            args[field] = json!("x".repeat(max));
+            bind("memory_agents", args.clone()).unwrap();
+            args[field] = json!("x".repeat(max + 1));
+            assert_eq!(
+                bind("memory_agents", args).unwrap_err()["message"],
+                format!("{field}: String should have at most {max} characters")
+            );
+        }
     }
 
     #[test]
