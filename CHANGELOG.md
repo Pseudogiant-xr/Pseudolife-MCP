@@ -6,6 +6,501 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.36.0] - 2027-01-03 — Every bank is backed up every day, your corrections hold, and one command removes Pseudolife
+
+### Upgrading Codex hooks
+
+This release changes the plugin's `/memory-status` command and its version
+file; the hook scripts stay as they are. Codex 0.164 and later tie hook
+approvals to the whole bundle. With your consent, the updater can reapprove
+eligible hooks with unchanged commands after verifying the release. Once the
+new bundle is installed, hooks without a current approval stop running. Review
+them in `/hooks` or **Settings > Hooks** in the Codex app, then start a new
+session. If the refresh was deferred or failed, follow the updater's recovery
+instructions before checking the installed bundle.
+
+### Going back to 0.35.0
+
+The bank's schema moves from 62 to 63, and 0.35.0 does not open a bank at 63.
+To go back, first run the commands that the update printed under "Rolled-back
+deploy if ever needed", so keep that text. Then run
+`pseudolife-mcp restore --backup-file <dump> --state-archive <state.tgz>` with
+the two files that the update named when it made its backup. The restore alone
+is not enough: it starts 0.36.0 again, which moves the bank back to schema 63.
+What was stored after the update is then only in the safety backup that the
+restore makes. Keep the 0.36.0 program: `doctor` suggests the older one, but
+the daily backup does not run with it.
+
+### Before you run the installer again
+
+`pseudolife-mcp update` leaves your checkout at the release it was installed
+from. Move it to this release first (`git fetch --tags`, then
+`git checkout v0.36.0`): the installer of 0.35.0 would put the 0.35.0 program
+back, with which the daily backup fails. `pseudolife-mcp update --clients-only`
+repairs that.
+
+### Fixed (2027-01-02 — The installer's end names a missing daily backup)
+
+- An install whose daily backup could not be set up, for example on a Linux
+  computer without a per-user systemd, ended with "Done." and exit status 0.
+  The end now lists it with the next steps, and the exit status is 5, as for
+  every other part that still needs you. A daily backup that you switched off
+  is not listed.
+- The installer, `update` and `doctor` called a daily backup on Linux missing
+  when they ran in a login that cannot reach your systemd, as after `su` or
+  `sudo`, although its timer was running. They now say that it could not be
+  checked, and the installer counts it as open only when there is no good
+  backup from the last day.
+- Where the service that asks Claude or Codex for facts does not start, the
+  end now says to sign in to that app if it is signed out. It named only
+  "the reported error", and a warning blamed systemd.
+
+### Fixed (2027-01-02 — A board status a few characters too long is accepted)
+- The `memory_agents` tool now takes a status, or the purpose of a lease, of up
+  to 300 characters. Agents are still told to keep it to 240. Before, a status
+  one character too long was refused and the agent had to send it again.
+
+### Fixed (2027-01-02 — `/memory-status` no longer calls a daemon down that runs on another computer) [#2750]
+
+- On a computer that uses a bank elsewhere, `/memory-status` asked
+  `127.0.0.1:8765` and reported that the daemon is down. It now goes by the
+  memory tools and `pseudolife-mcp doctor`, and asks where the bank runs
+  before it says "down" or names a command that starts the daemon.
+- It asks `/health` at the address in `PSEUDOLIFE_MCP_DAEMON_URL`. Where that is
+  not set, the report names the default address and says that the result
+  counts only for a bank on this computer.
+- Where there is no recent backup, it suggests what the client on the bank's
+  computer has: the daily backup from 0.36.0 on, no longer a cron entry for a
+  script of the checkout.
+- The plugin changes with this, as it does with every release: Codex 0.164 and
+  later ask once for the approval of Pseudolife's hooks again, unless
+  `pseudolife-mcp update` carries it over.
+
+### Fixed (2027-01-02 — Finding a bank and identifying a busy lock) [#2894]
+- When an update finds no bank, its volume message now refers to the Docker
+  engine selected for that update. Backup and restore now mention that a
+  running move can also hold the update lock.
+
+### Fixed (2027-01-01 — An install that cannot work says so before it downloads)
+
+- The modes `claude-only` and `openai-only` need a service of the user's own
+  (`systemd --user`) on Linux. Without one, a first install downloaded 3 GB,
+  ran for four minutes and then ended with an extractor that does not run. The
+  script `install.sh` now looks first and stops with what to do. With the bundled model as
+  the fallback, and on a rerun, it goes on with a warning.
+- The installers warn at the start when Claude Code does not look signed in and
+  the extractor mode uses it.
+- The command that starts the extractor's service by hand works as printed when
+  a path holds a space.
+- A first install no longer warns that Docker's storage could not be checked,
+  right after the installer had checked it.
+
+### Fixed (2027-01-01 — Undoing a dream keeps a value you set later) [#2784]
+- Undoing a dream that had turned a single value into a list no longer replaces a single value set after it. This could happen only on a bank that the retired Python daemon had written.
+
+### Changed (2027-01-01 — The local extractor takes 6.5 GB of disk instead of 17)
+
+- The local extractor (`sidecar` and the `-fallback` modes) no longer builds an
+  image with its 5.3 GB model inside, which Docker stored up to three times. It
+  runs the llama.cpp project's own image, pinned by digest, and downloads the
+  model once into the Docker volume `pseudolife-mcp_pseudolife_extractor_model`.
+  A first install now needs 13 GB of free disk instead of 24, and takes about 11.
+- `pseudolife-mcp update` and the installer move an existing extractor over
+  without downloading the model again: they copy it out of the old image, start
+  the extractor on the new one, ask it for one real extraction, and only then
+  remove the old image. If the new one does not answer, the old one is started
+  again. With less than 7.3 GB free, or with a model of your own in the image,
+  everything stays as it is and the run says so. An image from 0.12.0 or earlier
+  holds an earlier model, so there the current one is downloaded.
+- An updated computer gets its disk space back only when you clear Docker's
+  build cache, which may still hold 10 GB or more from building the old image.
+  The update names the command, `docker builder prune -a`, and leaves it to you,
+  because it clears this computer's whole unused build cache, also what other
+  projects left there. In a test, an installed 0.34.0 took 21 GB before the
+  update, 21 GB after it and 10.5 GB once the cache was cleared.
+- Another model is now two lines in `ops/.env`
+  (`PSEUDOLIFE_EXTRACTOR_MODEL_URL` and `PSEUDOLIFE_EXTRACTOR_MODEL_SHA256`)
+  instead of a `build:` in `docker-compose.override.yml`. Such a `build:` keeps
+  working while the image it built is there. An image of your own that does not
+  start `/app/llama-server` needs its own `entrypoint:` there, because the
+  service sets one now.
+- If a rerun of the installer cannot download another model that you named, the
+  extractor that works stays as it is. Once it runs on the new image, the
+  installer stops and says what to do.
+
+### Fixed (2027-01-01 — The installer's menu, help and written files say what happens)
+
+- `--instructions append` (`-Instructions append`) leaves Claude Code's
+  `CLAUDE.md` alone while the Claude Code plugin is switched on for all
+  projects. Asking for Codex's written instructions used to put the same 9 KB
+  there as well. Where the plugin is off or installed for one project only, its
+  files are gone, your `settings.json` switches Claude Code's hooks off, or
+  `CLAUDE_CODE_PLUGIN_CACHE_DIR` is set, the option writes the file as before.
+- The comment that opens the standing instructions in your file no longer names
+  files of Pseudolife's source code.
+- The menu of agents always lists Google Antigravity, and says so when it was
+  never opened on this computer.
+- `--help` no longer names internal documents, and says that `--no-token` is
+  refused. The hook menu says that it is about Codex. The check before the
+  install no longer ends by pointing back to the Quickstart.
+- A pairing code that is refused, or a missing token file, now names
+  `invite --replace` for a computer that was paired before.
+- The README's costs say how much of the memory each mode uses, and its
+  results no longer lead with a number that was retired.
+
+### Fixed (2027-01-01 — Reinstalling just after Docker shuts down) [#2883]
+- The installer now waits up to 70 seconds for ports 8765 and 5433 to become
+  available when closed connections linger, including on Windows with mirrored
+  WSL networking. A listening service still stops the installation straight away.
+
+### Fixed (2027-01-01 — updates no longer leave one daemon image per release behind)
+
+- `pseudolife-mcp update` removed the daemon's old rollback tags, but the
+  release's own tag still kept each old image on the disk. When the last
+  rollback tag of an image goes, the update now removes that release tag too,
+  unless a container uses the image or it has another name. It does so only
+  once the new daemon is healthy; before, an update whose daemon then failed
+  had already removed older rollback images. An update that first imports a
+  bank of the retired Python daemon still removes rollback tags earlier.
+  Images whose rollback tag an earlier update removed stay; the
+  disk-retention guide shows how to list and remove them (#2887).
+
+### Fixed (2027-01-01 — Messages and help texts name steps that work as printed)
+
+- After a backup that found far fewer rows, the command offered as the way back
+  only rehearsed the restore and left the bank as it was, without saying so. The
+  message now says that it is a rehearsal, and what to check first when dumps of
+  several databases share the folder. (#2750)
+- `doctor`, when a login is missing, names `pseudolife-mcp invite` and
+  `pseudolife-mcp connect`, which also work on a computer that only uses a
+  bank elsewhere. It named the installer with an option that one of its two
+  scripts does not take, and so did the client, which now names the setting.
+- `pseudolife-mcp import`, and a daemon that finds its bank held by another
+  process, name `docker stop pseudolife-mcp-daemon`, which works in any folder.
+- The help texts no longer describe the retired lite and pip tiers, and the
+  Console no longer names deleted evaluation scripts.
+
+### Fixed (2027-01-01 — Google models in T3 Code get the memory tools)
+
+- T3 Code brings its own copy of Google Antigravity. Whoever never opened
+  Antigravity itself got no memory in those sessions, and nothing said so. The
+  installers now find that copy once it has started in T3 Code, and set its
+  entry up as for any other app. (#2752)
+- With that entry, T3 Code writes no thread titles or commit messages with a
+  Google model any more. Whoever used one for them chooses another in T3 Code's
+  settings; the installer says so when it adds the entry.
+- `pseudolife-mcp doctor` and `pseudolife-mcp update` name an Antigravity
+  without a Pseudolife entry, with the command that adds it, and a settings
+  file of T3 Code's own that does not take the entry over.
+- When an update did not finish, `doctor` names that as the error, also when
+  hooks or the extractor are missing as well.
+
+### Fixed (2027-01-01 — Leave room for notes when flattening a bank) [#2850]
+- `migrate-flat` now gives retired bands at least 10,000 places, preserves larger totals and fits every existing note. It reports the count and limit and warns when the bank is full. An already flat bank that fits its limit keeps it.
+
+### Fixed (2027-01-01 — Dreams work beside a proxy setting)
+
+- With a proxy in the memory daemon's environment (`HTTP_PROXY`, `HTTPS_PROXY`
+  or `ALL_PROXY`; Docker can put one into every container), the daemon asked for
+  the model server on your own computer through that proxy, which cannot reach
+  it. Dreams failed until `NO_PROXY` named the server. The daemon now asks a
+  server at `127.0.0.1`, `localhost` or `host.docker.internal`, or the bundled
+  `pseudolife-extractor`, directly. There is nothing to set. The review judges,
+  the dream status and `doctor`'s check of the model server do the same.
+- A model server at any other address is asked by the proxy settings as before.
+- The installer's check of a model server on this computer uses no proxy either.
+- A dream fallback whose name does not exist is now reported also beside a proxy
+  setting, when the daemon asks that name directly: `host.docker.internal`,
+  `pseudolife-extractor` or a name that `NO_PROXY` excludes.
+
+### Fixed (2027-01-01 — Forgetting a note also clears what a dream recorded from it)
+
+- Forgetting a note now clears unsupported values from the affected slots in
+  the record that a dream keeps for its undo. Undo reports when it cannot
+  restore a value and leaves out the text of a contender it declined to
+  restore. Fact history is unchanged.
+
+### Fixed (2027-01-01 — A first install runs the release's PostgreSQL image)
+
+- The installers built PostgreSQL from the checkout, on a base image that moves
+  with its publisher. They now pull the release's own image,
+  `ghcr.io/pseudogiant-xr/pseudolife-pg:18-<version>`, the one every
+  `pseudolife-mcp update` uses, and refuse when they cannot. So a bank starts on
+  the same C library and text sorting it will meet after an update. (#2226)
+- A rerun of the installer keeps the image that PostgreSQL's container runs.
+  Before, it moved a PostgreSQL that an update had put on the release's image
+  back to a local build. A PostgreSQL that an older installer built stays a
+  local build, which a rerun can build again, until the next update. With the
+  container removed (`docker compose down`), a rerun still uses a local build
+  where there is one. An image or a `build:` of your own in
+  `docker-compose.override.yml` stays yours.
+
+### Changed (2027-01-01 — An agent's install asks you first, and the installer says plainly what is missing)
+
+- A first install that runs without a terminal and without a choice, as an agent
+  often starts it, no longer takes the defaults. It changes nothing, prints the
+  questions for you with the flag, disk, memory and privacy of each answer, and
+  exits with status 2. `--yes` (`-Yes`), an `--extractor` (`-Extractor`),
+  `PSEUDOLIFE_UNATTENDED=1`, a client-only install and a rerun go through as
+  before.
+- The installer ends with one list: the apps that are set up, then "Done." or what
+  still needs you. It used to print "Done." after warnings on another stream,
+  also when Codex had no hooks or the daemon could not reach the chosen model.
+  Where Codex hooks are missing, the line says what `--codex-hook-trust yes`
+  allows and that you decide.
+- The exit status says the same: 0 everything is set up, 5 one or more points
+  need you, 2 refused and nothing was changed, 1 failed after something may
+  have changed. Warnings,
+  detected apps and Codex hooks that await approval used to end with 0, and a
+  refusal with 1, so a script that checks for 0 or 1 needs a look.
+- An agent's rerun on the bank's computer keeps your recorded choices. Claude
+  Code hands the address that the installer wrote into its settings on to what
+  it runs, and the installer took that for a new choice and went back to the
+  defaults, the local model among them.
+
+### Fixed (2027-01-01 — A finished update no longer blocks the next one)
+
+- On Linux and macOS, a program that a Docker command left running in the
+  background could keep the update lock after `pseudolife-mcp update` had
+  ended. Every later update, restore, backup and move, also the daily backup,
+  then stopped and said that another one was running ("another pseudolife-mcp
+  update, restore, backup or move is running (pid unknown)" from `update`),
+  until that program ended. An update that this release or a later one starts
+  now frees the lock when it ends; the update that installs this release is
+  still started by the older client. The lock stays held, as before, while a
+  command that was cut off (by its time limit, an interrupt or a kill) is
+  still working, and after a passkey setup that failed or was refused while a
+  newer release's updater ran the update, until the programs it left running
+  have ended.
+
+### Fixed (2027-01-01 — a review judge that keeps failing is no longer asked at every sweep) [#2610]
+
+- A review judge whose model is down or sends answers the daemon refuses was
+  asked again at every sweep, for as long as it failed: a failed or paid call
+  each time, and the same line in the daemon log. After three failures in a row
+  the sweeps now leave it out, first for two sweep intervals (20 minutes by
+  default) and then twice as long after each further failure, up to an hour.
+- `memory_dream(action="status")` says until when (`retry_at` under
+  `judge_failures`). A sweep that asks without an error, or a changed setting,
+  ends it.
+- The other judges are asked in every sweep as before. Where only the model for
+  a second or third opinion fails, and it has another address or key, the judge
+  goes on with its first opinions. Otherwise the whole judge waits.
+
+### Fixed (2027-01-01 — a dream that cannot read your notes no longer counts them as read) [#2503]
+
+- Without a model set up, dreams marked new memories as read although nothing
+  had read them, so a model added later never drew facts from them. New
+  memories now wait until a model has read them. Memories that an earlier
+  version marked as read stay as they are.
+- If only the address or only the model name of the dream model is missing,
+  `memory_dream(action="status")`, `pseudolife-mcp doctor` and the Console now
+  name the missing setting. The next dream after you fill it in in the Console
+  runs, without a restart unless the panel asks for one.
+- A model that answers with no text, with prose or with a refusal no longer
+  uses up your memories one by one. Dreams pause, the status says why and when
+  the next attempt is, and all memories wait. If the same model has read
+  another memory since the daemon started, a memory it keeps failing on is set
+  aside and named after three attempts, as before.
+
+### Fixed (2027-01-01 — a claim without a note waits)
+
+- **A dream that cannot say which note a claim came from no longer overrules a
+  correction you made meanwhile.** A dream reads several notes at once, and the
+  model does not always name the note behind a claim. When you had corrected the
+  fact after the oldest of those notes, the claim could replace your correction.
+  Now your value stays and the claim waits beside it as an open question. An
+  entry you took out of a list waits the same way, and one you added stays.
+
+### Fixed (2026-12-31 — An update that meets a backup no longer blames another update)
+- `pseudolife-mcp update` refused with "another pseudolife-mcp update is running" also when a backup held the lock, such as the daily one. It now says "another pseudolife-mcp update, restore, backup or move is running". (#944)
+- The daily backup job no longer pauses for six hours when a container of the bank is not there as the backup starts, for example while the installer or a stack manager puts a new one in its place. It looks again after an hour. (#944)
+- On a computer where `update` finds no bank, it no longer says that the computer does not run one: another Docker on it may. (#944)
+
+### Added (2026-12-31 — Remove the bank's programs and keep the memory) [#2641]
+- `pseudolife-mcp uninstall` now also works on the computer that runs the bank. It makes one last backup, then removes the containers, their images, the downloaded models and the Tailscale addresses. Your memory stays in its two Docker volumes, and the output says how to open it again. If your `docker` command works on another computer or over a TCP port and there is a bank, it changes nothing: switch to this computer's own Docker first, or remove only the client with `--clients-only`. When Docker fails, it names the cause that Docker gives.
+
+### Added (2026-12-31 — Remove Pseudolife with one command) [#2641]
+- `pseudolife-mcp uninstall` removes Pseudolife from a computer that uses a bank elsewhere: its entries in your apps, its background jobs, its logins and the program itself. It shows what goes and what stays, then asks once. Your own settings stay as they are, and an entry that you changed is kept and named.
+- On the computer that runs the bank, `pseudolife-mcp uninstall --clients-only` does the same and leaves everything in Docker as it is.
+
+### Fixed (2026-12-31 — Undo a failed or interrupted dream) [#2746]
+- A failed dream no longer blocks every earlier undo. Undo the newest run first, then retry the older one by ID. Older failures warn if a change may have gone unrecorded.
+- Each dream change and its undo record now save together. Undo also respects a list entry you confirmed just after the dream added it.
+- A dream or an undo first saves any earlier edit the database had refused. While that still fails, neither changes a fact, and a dream answers `pending_save_failed`.
+
+### Added (2026-12-31 — Pruning Docker no longer deletes the bank)
+
+- After `docker compose down`, `docker volume prune -a` deleted the memory
+  bank, because no container used its volumes any more. The installer and
+  `pseudolife-mcp update` now start a small container,
+  `pseudolife-mcp-keep-volumes`, that keeps both volumes in use. The guide
+  lists what still deletes the bank.
+- `pseudolife-mcp installer keep-volumes off` removes the container, and
+  updates leave it off; `on` starts it again. The volumes stay either way.
+
+### Fixed (2026-12-31 — updates no longer leave one PostgreSQL image per release behind)
+
+- Every update to a newer release left PostgreSQL's previous image on the
+  disk for good. `pseudolife-mcp update` now keeps the last two, or as many
+  as `--keep-rollbacks` says, as it does for the daemon, and removes older
+  ones that no container uses. Rollback tags made by 0.35.0 and earlier do
+  not name their project and stay; the disk-retention guide shows how to
+  list and remove them (#2228).
+- An update that pulls PostgreSQL's image and then has to leave PostgreSQL
+  on the old one removes the unused image again.
+
+### Changed (2026-12-31 — `move` and `backup` name the cause that Docker gives)
+
+- When their first question to Docker fails, `pseudolife-mcp move` (also in its
+  `--json` report) and `pseudolife-mcp backup` name the cause that Docker gives,
+  such as "permission denied", without the address. When no known cause
+  is found, `move` and a `backup` without a named container or database say that
+  `docker version` shows the rest.
+
+### Fixed (2026-12-31 — an interrupted update puts itself right on the next run)
+
+- An update that was cut short (Ctrl+C, a closed window, a power cut) while it replaced the server could leave the server down, and every later `pseudolife-mcp update` refused and named rollback commands that nobody had seen (#2740). Now you run `pseudolife-mcp update` again: it brings the previous server back and starts over, or checks the new server and finishes the update, and says which. The bank and the backup are not touched.
+- If the new server stays unhealthy, the run prints the full commands that bring the previous one back.
+- An update that was cut short while it updated this computer's apps, or whose apps' step failed, was taken for a finished one. The next run now finishes it.
+- `pseudolife-mcp update --check` and `pseudolife-mcp doctor` say when an unfinished update waits. For such a repair the scheduled update starts a server that is down, but never stops one that runs; it leaves that to `pseudolife-mcp update`.
+- This works from this release on. If the update to this release is itself interrupted and the next `pseudolife-mcp update` refuses, run the installer of this release: in your checkout, `git fetch --tags`, `git checkout v0.36.0`, then `ops/install.sh` (Windows: `ops\install.ps1`).
+
+### Fixed (2026-12-31 — Forgetting a note keeps links stated independently) [#2609]
+- A link stated without a recorded note now survives forgetting a note that also supports it, even after merging names. The bank keeps the recorded sources alongside that independent support.
+- Schema v63 adds a flag on links. Older links with recorded notes keep the previous forgetting rule because the upgrade cannot reconstruct earlier support.
+
+### Fixed (2026-12-31 — Forgetting a fact also clears its history and sources)
+- Deleting a personal fact clears matching correction signals, supersession log entries and dream undo records. A new fact in the same slot no longer inherits the old sources or their correction warnings.
+
+### Fixed (2026-12-31 — merging, renaming or pruning episodes says when it could not be saved) [#2486]
+
+- When the database refused part of an episode merge in the Console, the merge still answered success: the source episodes were deleted while their notes kept pointing at them, and after a restart those notes belonged to no episode. A merge now happens completely or not at all. When it fails it says so, and the same merge can be made again.
+- Renaming an episode, and `memory_session_title`, answered success when the notes' copies of the title were not saved, and removing empty episodes answered success when they were still in the database and came back at the next restart. `memory_session_title` answered success also when it opened a new session that was not saved. All of these now answer with an error, and repeating them works. Renaming an episode to the title it already has also repairs notes that kept an old one.
+- Merging a session into one of its own sub-episodes made that episode its own parent, so neither of them counted as a session any more. It now takes the place of the session.
+
+### Fixed (2026-12-31 — A failed Codex launch can clear its pending bell) [#1194]
+- On Linux, a process starting at the same time could keep the doorbell lock held after the client had finished reserving a bell. The client now releases that lock explicitly so it can undo the reservation when the Codex command fails to start. An uncertain launch still leaves the bell pending.
+
+### Fixed (2026-12-31 — `doctor` says when the dreamer or the hooks are missing)
+
+- `pseudolife-mcp doctor` reported `"ok": true` on a machine whose extractor
+  did not answer, and said nothing about a connected agent without
+  Pseudolife's hooks. It now asks the daemon whether a dream could reach an
+  extractor. `ok` is `false`, the exit code is 1 and `recovery` gives the fix
+  if none can be reached, if Codex has neither the plugin nor the folder of
+  the hooks that you allowed or installed, or if the folder of Claude Code's
+  plugin is gone.
+- A machine set up without an extractor or without hooks stays `"ok": true`.
+  Where an agent has no hooks and no choice is recorded, the report also stays
+  ok and names both ways on. Claude Code's hooks have their own line,
+  `claude_code_hooks`. The installer's `--codex-hooks skip` is now recorded as
+  a choice.
+- Where the extractor's host name does not resolve, `doctor`, the stall notice
+  and `/health` now say first to start its container. A stopped extractor
+  container looked like a wrong address, and the only advice was to change it.
+
+### Fixed (2026-12-31 — A Docker that does not answer is told as that) [#2764]
+
+- When Docker was installed but could not be reached (not started, no
+  permission, a context that is gone), several commands read its words as "this
+  computer has no Pseudolife container". `maintainer setup`, `invite`, `lease`,
+  `telemetry report`, `board-audit`, `restore` and the installers could then
+  name the wrong cause, or go on as if nothing were installed. They now say
+  that Docker did not answer and what to do; `maintainer`, `invite` and
+  `restore` do so also where an old lite folder is left on the computer.
+  Only Docker's own "no such container" counts as none. These commands, but not
+  the installers, quote the start of Docker's own message, such as "permission
+  denied".
+- `invite` no longer calls the server's image too old when the container went
+  away while it asked.
+- `pseudolife-mcp update` on a computer whose apps reach the memory server at
+  `127.0.0.1` updated the apps and said nothing about the server when the
+  Docker in use has no container of it. It now adds one line: the server was
+  not updated, and how to update it, in another Docker on this computer or on
+  another computer behind a tunnel. The apps are updated as before. (#2766)
+
+### Fixed (2026-12-31 — a note corrected there and back is found again)
+
+- When you corrected a note and then corrected it back, or saved the old
+  text again, search returned only the replaced copy, marked as
+  superseded, although a current note said the same. `memory_search`,
+  `memory_recall` and the Console's search now return the current note
+  when they find the text by meaning, by its words or by the timeline. The
+  replaced copy can still appear, marked, when a filter leaves the current
+  note out, when its entity slots match and the search by meaning did not
+  find the text, or as a neighbour of a hit.
+  Existing notes need no change.
+
+### Fixed (2026-12-31 — a first install that stopped halfway can be run again on Docker 29)
+
+- If an install stopped after Docker had created PostgreSQL's container but
+  before it was started, every further run of the installer refused on
+  Docker 29 and said that Docker could not report the container's state. It
+  now starts the container and goes on. The same question failed for a
+  PostgreSQL container without a health check (#2867).
+
+### Fixed (2026-12-31 — a correction you make on purpose is stored)
+
+- **Other capitals and shorter values are no longer dropped.** When you or
+  your agent corrected a fact from `docs/manual.md` to `docs/MANUAL.md`, or
+  from "Dana and Robin may deploy" to "Dana may deploy", the answer was
+  `confirmed` and the old text stayed. `memory_fact_set` and the Console's
+  form now store the new text and keep the old one in the history. Only the
+  same text, apart from spaces around it, confirms a fact.
+- **A list entry takes a new spelling.** `memory_set_add` with other capitals
+  changes the entry and answers `member_respelled`, with the old spelling as
+  `replaced`. The list does not grow, and `memory_history` keeps every
+  spelling with its dates.
+- **The answer says what happened.** When a value replaced a longer one that
+  shares most of its words, a `note` says how to put the longer one back. An
+  agent's near-repeat of something you said yourself still does not replace
+  it: it waits as an open question for you, where it was silently dropped
+  before. A fact holds one open question, so the new one takes the place of
+  an older one, and the answer names that.
+- What a dream reads out of a note by itself follows the old rule: another
+  spelling or a shorter form of a fact changes nothing.
+
+### Fixed (2026-12-31 — a correction has the last word)
+
+- **A fact you repeated often can be corrected again.** After four or more
+  confirmations a plain `memory_fact_set` with a new value was only parked as
+  an open question, also when you had stated both. Now it replaces the old
+  value, however often that one was confirmed. An agent still cannot replace
+  what you stated yourself, and a writer who states a low `confidence` still
+  parks. The old value stays in the history.
+- **A dream that reads an older note no longer undoes a later correction.**
+  When you or your agent corrected a fact and a dream then read a note saved
+  before that, the note's old value became current again. Now the note's time
+  decides: an older note changes nothing. The same holds for lists, where an
+  older note could put back an entry somebody had taken out, or take out one
+  somebody had added. A newer note still updates what an agent wrote.
+- `memory_dream(action="runs")` counts such claims as `older_note`. "Last
+  confirmed" of a value somebody wrote now shows the time of the note a dream
+  confirmed it from, not the time of the dream.
+
+### Added (2026-12-30 — Every bank is backed up every day) [#944]
+- The installer, and on an existing install the next `pseudolife-mcp update`, sets up a daily backup in the computer's own scheduler, on Linux, Windows and macOS and without a checkout. A run missed while the computer was off is made up within about an hour. Backups go to `~/.pseudolife-mcp/backups`. One line says so and names the command that switches it off, `pseudolife-mcp backup --unschedule`; it then stays off through later updates, and the backups stay. If something else already backs the bank up, nothing is added. A client left behind by `update --daemon-only` gets the job with `pseudolife-mcp update --clients-only`.
+- On Linux this also lets your background jobs run while you are logged out (`loginctl enable-linger`), and says so. `PSEUDOLIFE_BACKUP_JOB=off` keeps the installer and `update` away from the scheduler, for image builds.
+- The job keeps every backup of the last seven days, before those one a week for four weeks, and before those one every four weeks for about six months, and always the newest eight. Only their age decides. Backups from before this release do not say whose they are, so they stay until you delete them; the update says how many there are and where. Only the copies that `update` itself makes before it deploys still go after seven days, except the newest three. If you keep every backup on purpose, make new ones in a folder of their own (`--out`). A loss that you notice after more than a week can therefore cost the notes written between two kept backups.
+- When there was no good backup for 48 hours, new sessions say so and name the reason, and `pseudolife-mcp doctor` shows it. Both also say when the bank holds far fewer notes, facts or lessons than in the last seven days. `/health` now reports `last_backup` after `pseudolife-mcp backup` too.
+- `pseudolife-mcp backup` without `--keep-days` keeps the same weekly and monthly backups, removes only backups of its own bank, and needs 2 GiB of free disk plus one and a half times the size of the bank instead of 8 GiB.
+- `pseudolife-mcp backup --u` is no longer short for `--user`, because `--unschedule` begins the same way; write `--us` or `--user`.
+
+### Fixed (2026-12-30 — Dreams retry notes after an extractor outage) [#2698]
+- A lone memory now waits for the extractor to recover. Automatic retries back off for up to an hour, and you can run a dream immediately after a repair. A dream that sets aside unreadable notes reports their IDs.
+
+### Added (2026-12-30 — Native ARM64 server images) [#1872]
+- The daemon and PostgreSQL images share one release tag per image across Linux amd64 and arm64. Docker can select a native image on ARM Linux and Apple silicon. Release discovery waits for both architectures of both images.
+- On ARM, the installer and updater check the selected release and the images Docker pulls. For an older release with only amd64 images, use a client-only install to connect to a bank on another computer.
+
+### Fixed (2026-12-30 — a forget, resolve or restore that could not be saved can be repeated) [#2486]
+
+- When the database refused to save `memory_forget` (a fact, a world fact or a lesson), `memory_fact_resolve`, or a `memory_graph_review` restore of a compacted slot, the call answered with an error, but the change stayed in the running daemon. The same call again then found nothing left to do and said so, nothing had been saved, and the old state could come back at the next restart. Such a call now changes nothing until the database has taken it, so repeating it does the work and gives the answer the first one would have given.
+- The record of who forgot or restored a world fact or a lesson, and when, is now saved together with the change.
+- When the connection to the database is lost while it confirms a change, the daemon now reads the bank again before it serves a call on the new connection, also when the interrupted call has not noticed the loss yet. A call that arrived in that moment could otherwise work from old memory and undo the change. A call that was already waiting on the lost connection saves nothing.
+- The guide says what happens when a `memory_store` whose answer was lost is made again: the note is stored a second time.
+
 ## [0.35.0] - 2026-12-31 — Forgetting a note also removes its dated events, a bank holds 10,000 notes, and memory works beside a proxy setting
 
 ### Upgrading Codex hooks
