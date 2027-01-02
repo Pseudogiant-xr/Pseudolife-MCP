@@ -69,6 +69,9 @@ def _texts() -> dict[str, str]:
     for path in sorted((ROOT / "ops").iterdir()):
         if path.suffix in (".sh", ".ps1"):
             found[f"ops/{path.name}"] = _script_text(path.read_text(encoding="utf-8-sig"))
+    # An agent follows the plugin's commands literally.
+    for path in sorted((ROOT / "plugin" / "commands").glob("*.md")):
+        found[path.relative_to(ROOT).as_posix()] = path.read_text(encoding="utf-8")
     # Its comments are its text: a person edits the copy of it.
     found["ops/.env.example"] = (ROOT / "ops" / ".env.example").read_text(encoding="utf-8")
     return found
