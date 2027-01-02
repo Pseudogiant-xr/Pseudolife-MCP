@@ -634,10 +634,54 @@ volumes:
     thread.start()
     try:
         yield repo, env, state_path
+        _nothing_private_in_the_record(env)
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def update_record(env):
+    """The record of this Docker's last update run, or None."""
+    found = list((Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update-engine").glob("update-run-*.json"))
+    assert len(found) <= 1, found
+    return json.loads(found[0].read_text(encoding="utf-8")) if found else None
+
+
+def way_back_text(env):
+    """The record's copy of the way back for people, or None."""
+    found = list((Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update-engine").glob("way-back-*.txt"))
+    assert len(found) <= 1, found
+    return found[0].read_text(encoding="utf-8") if found else None
+
+
+def _strings(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, str):
+        yield value
+
+
+def _nothing_private_in_the_record(env):
+    """After every case: no secret in the record, and no folder or address in
+    the part that may be shown to people."""
+    try:
+        record = update_record(env)
+    except ValueError:
+        return  # a case that damages the file itself
+    if record is None or record.get("format") != 1:
+        return
+    secrets = ("fixture-bearer", "fixture:fixture@")
+    for text in [*_strings(record), way_back_text(env) or ""]:
+        assert not any(secret in text for secret in secrets), text
+    home = env["HOME"]
+    for text in _strings(record["run"]):
+        assert not any(private in text for private in (home, home.replace("\\", "/"), "://127.0.0.1")), text
 
 
 # Since the Python freeze (14 November 2026) the transaction cases run the

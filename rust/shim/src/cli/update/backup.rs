@@ -9,7 +9,7 @@ use std::{
 
 const CONNECTION_FIX: &str = "cannot resolve the daemon's backup connection; set a direct PSEUDOLIFE_MCP_DATABASE_URL in its container environment naming the host, port, user and database on the selected PostgreSQL container's shared network, without PGSERVICE/service or an unmatched PGHOSTADDR/hostaddr, then retry; nothing was deployed";
 
-fn restore_advice(dump: &Path, state: Option<&Path>) -> String {
+pub(super) fn restore_advice(dump: &Path, state: Option<&Path>) -> String {
     let mut command = format!(
         "pseudolife-mcp restore --backup-file {}",
         seams::quote(&dump.to_string_lossy())
@@ -569,6 +569,7 @@ impl Update {
         if backup["state_archive"].is_null() {
             self.warn("state archive could not be made; continuing with the complete SQL dump (the daemon may be stopped)");
         }
+        self.record_backup(&backup);
         Ok(backup)
     }
     pub fn backup(&mut self, repo: Option<&Path>) -> Result<Value> {
@@ -576,6 +577,7 @@ impl Update {
             self.warn("skipping backup (--no-backup)");
             return Ok(json!({}));
         }
+        self.record_step(record::step::BACKUP);
         if let Some(repo) = repo
             && let Some(script) = self.checkout_script(repo, "backup")
         {
@@ -606,6 +608,7 @@ impl Update {
         self.builtin_backup(PG_CONTAINER, DAEMON_CONTAINER, &data_dir().join("backups"))
     }
     pub fn builtin_backup(&mut self, pg: &str, daemon: &str, directory: &Path) -> Result<Value> {
+        self.record_step(record::step::BACKUP);
         // Runtime container settings remain available when the daemon is stopped.
         // The caller's Compose initialization settings cannot identify its bank.
         let running =
@@ -763,9 +766,9 @@ impl Update {
                 removed.len()
             ));
         }
-        Ok(
-            json!({"dump":dump,"state_archive":if state_ok {Some(state)} else {None},"rotated":removed}),
-        )
+        let backup = json!({"dump":dump,"state_archive":if state_ok {Some(state)} else {None},"rotated":removed});
+        self.record_backup(&backup);
+        Ok(backup)
     }
     pub fn project_backup(
         &mut self,
@@ -780,6 +783,7 @@ impl Update {
                 "the checkout backup script is missing; restore ops/backup.sh or ops/backup.ps1 and retry",
             ));
         };
+        self.record_step(record::step::BACKUP);
         let directory = repo.join("data/backups");
         self.disk_backup(&directory, pg, daemon)?;
         let before = snapshot(&directory);
@@ -1243,6 +1247,8 @@ impl Update {
         );
         if code != 0 {
             self.docker_call(&["exec", pg, "rm", "-f", remote]);
+            self.quoted
+                .replace(Some(output_tail(output.trim(), secrets)));
             return Err(UpdateError::new(dump_failure(pg, code, &output, secrets)));
         }
         Ok(())

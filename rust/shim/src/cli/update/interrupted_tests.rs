@@ -359,6 +359,19 @@ impl Host {
     fn calls(&self) -> Vec<String> {
         self.engine.lock().unwrap().calls.clone()
     }
+    /// The repair's record: how it ended, what became of the server, and the
+    /// release that its way back leads back from.
+    fn record(&self) -> (String, String, Option<String>) {
+        let folder = self.data.join("update-engine");
+        let found = files(&folder, "update-run-");
+        let value: Value = serde_json::from_slice(&fs::read(&found[0]).unwrap()).unwrap();
+        assert!(value["run"]["ended_at"].is_i64(), "{value}");
+        let to = value["way_back"]["to"].as_str().map(str::to_owned);
+        // A way back that no longer applies leaves no file either.
+        assert_eq!(files(&folder, "way-back-").len(), usize::from(to.is_some()));
+        let text = |key: &str| value["run"][key].as_str().unwrap().to_owned();
+        (text("outcome"), text("server"), to)
+    }
 }
 
 fn note() -> Note {
@@ -464,6 +477,8 @@ fn every_cut_of_the_daemon_replacement_ends_with_one_running_server() {
             assert!(update.interrupted_clients("9.9.9"), "{cut}");
             assert!(!update.interrupted_clients("9.9.10"), "{cut}");
             assert_eq!(host.notes().len(), 1, "{cut}");
+            let ended = ("unfinished".into(), "accepted".into(), Some("9.9.9".into()));
+            assert_eq!(host.record(), ended, "{cut}");
         } else {
             assert!(
                 steps.contains("release 9.9.8 runs again. The update starts over"),
@@ -471,6 +486,8 @@ fn every_cut_of_the_daemon_replacement_ends_with_one_running_server() {
             );
             assert!(!accepted.exists(), "{cut}");
             assert!(host.notes().is_empty(), "{cut}");
+            let ended = ("undone".into(), "restored".into(), None);
+            assert_eq!(host.record(), ended, "{cut}");
         }
         // The next run after a settled one finds nothing more to do.
         let before = host.calls().len();
@@ -498,6 +515,11 @@ fn every_cut_of_the_postgresql_replacement_ends_with_one_running_server() {
             "{cut}"
         );
         assert!(host.notes().is_empty(), "{cut}");
+        // The daemon never moved: no way back from a release, but
+        // PostgreSQL's own line stays.
+        let (outcome, server, to) = host.record();
+        assert_eq!((outcome.as_str(), server.as_str()), ("undone", "restored"));
+        assert_eq!(to.as_deref(), Some("9.9.8"), "{cut}");
     }
 }
 
@@ -571,6 +593,9 @@ fn a_new_server_that_stays_unhealthy_is_refused_with_the_whole_way_back() {
         assert_eq!(host.names(), [format!("{DAEMON_CONTAINER} running")]);
         assert_eq!(host.notes().len(), 1);
         assert!(host.calls().is_empty());
+        // The new server is in place, so the way back from it is kept.
+        let ended = ("failed".into(), "replacing".into(), Some("9.9.9".into()));
+        assert_eq!(host.record(), ended);
     }
 }
 
@@ -1285,6 +1310,8 @@ fn files_a_cut_left_beside_the_note_go_with_it() {
     let mut left: Vec<_> = fs::read_dir(&folder)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
+        // The run's own record stays.
+        .filter(|name| !name.starts_with("update-run-"))
         .collect();
     left.sort();
     assert_eq!(

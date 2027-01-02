@@ -39,6 +39,8 @@ from .update_transactions_support import (
     _rust_host,
     _postgres_differs,
     pg_stages,
+    update_record,
+    way_back_text,
 )
 
 
@@ -144,6 +146,11 @@ def test_a_killed_update_is_finished_by_the_next_run(tmp_path, cut, unattended):
                  state_path.with_name("rust-health-requested" if cut == "health" else "native-requests.log"))
         activation = _labels(state_path)["org.pseudolife.activation"]
         assert (activation in _accepted(env).read_text()) == (cut == "apps")
+        killed = update_record(env)
+        assert killed["run"]["ended_at"] is None and killed["run"]["outcome"] is None, killed
+        assert killed["run"]["server"] == ("accepted" if cut == "apps" else "replacing"), killed
+        assert killed["run"]["step"] == ("apps" if cut == "apps" else "check"), killed
+        assert (killed["way_back"]["from"], killed["way_back"]["to"]) == ("0.21.0", "0.21.1"), killed
         assert not Path(env["PSEUDOLIFE_SHIM_LAUNCHER"]).exists()
         assert len(_update_notes(env)) == 1
         assert "fixture-bearer" not in _update_notes(env)[0].read_text()
@@ -184,6 +191,157 @@ def test_a_killed_update_is_finished_by_the_next_run(tmp_path, cut, unattended):
         assert activation in _accepted(env).read_text()
         assert Path(env["PSEUDOLIFE_SHIM_LAUNCHER"]).exists(), said
         _no_stray_files(env)
+        finished = update_record(env)
+        assert finished["run"]["outcome"] == "updated" and finished["run"]["exit_code"] == 0, finished
+        assert finished["run"]["id"] != killed["run"]["id"]
+        assert finished["way_back"]["lines"] == killed["way_back"]["lines"], finished
+
+
+def _commands(text):
+    return [line for line in text.splitlines() if line and not line.startswith("#")]
+
+
+def test_an_update_writes_down_what_it_did_and_the_way_back(tmp_path):
+    # Issue #2956: the commands that bring the previous server back were only
+    # on the terminal, and the next night's run that found nothing to do must
+    # not take them away again.
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        _edit(state_path, lambda state: (_rust_host(state, env),
+                                         state.update(target_schema=59, no_board_peer=True)))
+        args = ["--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "1"]
+        assert update_record(env) is None
+        checked = run_arm(repo, env, binary, ["--check", "--tag", "0.21.1", "--json"])
+        assert checked.returncode == 0 and "the commands are in" not in checked.stdout, checked.stdout
+        assert update_record(env) is None
+        first = run_arm(repo, env, binary, args)
+        assert first.returncode == 0, first.stdout + first.stderr
+        record, text = update_record(env), way_back_text(env)
+        run, back = record["run"], record["way_back"]
+        assert record["format"] == 1
+        assert (run["started_by"], run["deploy"], run["from"], run["to"]) == ("command", "release", "0.21.0", "0.21.1")
+        assert [step["name"] for step in run["steps"]] == ["prepare", "backup", "server", "check"], run
+        assert (run["server"], run["outcome"], run["exit_code"]) == ("accepted", "updated", 0), run
+        assert run["started_at"] <= run["ended_at"]
+        backup = json.loads(first.stdout)["rollback"]["backup"]
+        assert run["backup"]["file"] == Path(backup["dump"]).name
+        assert back["schema_moved"] is True
+        # The server's commands, then the bank's restore, each a line to paste.
+        commands = _commands(text)
+        assert commands == [line for line in back["lines"] if not line.startswith("#")]
+        assert "up -d --no-deps" in commands[-2] and commands[-1].startswith("pseudolife-mcp restore "), commands
+        assert Path(backup["dump"]).name in commands[-1]
+        # Both readers name the file, and it is there.
+        checked = run_arm(repo, env, binary, ["--check", "--tag", "0.21.1", "--json"])
+        line = next(s for s in json.loads(checked.stdout)["steps"] if "the commands are in" in s)
+        assert "release 0.21.0 back" in line and Path(line.split("the commands are in ")[1]).is_file(), line
+        doctor = subprocess.run([binary, "doctor"], env=env, cwd=repo, capture_output=True, text=True, timeout=60)
+        assert json.dumps(line)[1:-1] in doctor.stdout, doctor.stdout + doctor.stderr
+
+        # A run that finds nothing to do, and nightly runs that do nothing.
+        again = run_arm(repo, env, binary, args)
+        assert again.returncode in (0, 3), again.stdout + again.stderr
+        idle = update_record(env)
+        assert idle["run"]["outcome"] == "current" and idle["run"]["id"] != run["id"], idle
+        assert idle["way_back"] == back and way_back_text(env) == text
+        _edit(state_path, lambda state: state.update(no_board_peer=False))
+        for tag, code in (("0.21.1", 3), ("0.21.2", 4)):
+            nightly = run_arm(repo, env, binary, ["--unattended", "--tag", tag, "--json", "--health-retries", "1"])
+            assert nightly.returncode == code, nightly.stdout + nightly.stderr
+            assert update_record(env) == idle and way_back_text(env) == text
+
+        # Somebody went back: the commands no longer apply, and nobody says so.
+        _edit(state_path, lambda state: state.update(target_version="0.21.0"))
+        checked = run_arm(repo, env, binary, ["--check", "--tag", "0.21.1", "--json"])
+        assert "the commands are in" not in checked.stdout, checked.stdout
+
+
+@pytest.mark.parametrize("damage", ["folder", "newer-format", "half", "unknown"])
+def test_a_record_that_cannot_be_used_never_changes_what_an_update_does(tmp_path, damage):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        _edit(state_path, lambda state: _rust_host(state, env))
+        name = hashlib.sha256(b"ENGINE:FIXTURE").hexdigest()[:12]
+        path = _accepted(env).with_name(f"update-run-{name}.json")
+        args = ["--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "1"]
+        if damage == "folder":
+            path.mkdir()
+        else:
+            # A file with the access rights that an update gives it.
+            _edit(state_path, lambda state: state.update(failure="pull"))
+            assert run_arm(repo, env, binary, args).returncode != 0
+            assert update_record(env)["run"]["outcome"] == "failed"
+            _edit(state_path, lambda state: state.update(failure="", calls=[]))
+            path.write_text({
+                "newer-format": json.dumps({"format": 2, "seq": [], "run": 7}),
+                "half": '{"format": 1, "seq": 5, "run": {"id": "ab',
+                "unknown": json.dumps({"format": 1, "seq": 5, "new": 1, "run": {"outcome": "new", "new": []},
+                                       "way_back": None}),
+            }[damage])
+        result = run_arm(repo, env, binary, args)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert stages(json.loads(state_path.read_text())) == ["pull", "backup", "tag", "up"]
+        said = [s for s in json.loads(result.stdout)["steps"] if "could not write down" in s]
+        assert len(said) == (damage == "folder"), said
+        if damage == "folder":
+            path.rmdir()
+        else:
+            assert update_record(env)["run"]["outcome"] == "updated"
+
+
+@pytest.mark.parametrize("report", [True, False], ids=["reported", "silent"])
+def test_the_record_is_closed_when_the_newer_releases_updater_did_not(tmp_path, report):
+    # The stand-in knows nothing of the record, like an updater that died.
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path) as (repo, env, state_path):
+        _edit(state_path, lambda state: _rust_host(state, env))
+        _newer_release(env, state_path, code=1, report="default" if report else None)
+        result = run_arm(repo, env, binary, ["--tag", NEWER, "--daemon-only", "--json"])
+        assert result.returncode == 1, result.stdout + result.stderr
+        run = update_record(env)["run"]
+        assert (run["outcome"], run["exit_code"]) == ("failed", 1), run
+        assert f"release {NEWER}'s updater ended with exit 1" in run["message"], run
+        assert run["ended_at"] is not None
+
+
+def test_an_updater_handed_a_run_goes_on_with_its_record(tmp_path):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    for given in ("c" * 32, None, "../not-an-id"):
+        with host(tmp_path / str(len(given or ""))) as (repo, env, state_path):
+            _edit(state_path, lambda state: _rust_host(state, env))
+            with _held_update_lock(env) as holder:
+                env["PSEUDOLIFE_UPDATE_HANDOFF"] = holder
+                if given:
+                    env["PSEUDOLIFE_UPDATE_HANDOFF_RUN"] = given
+                result = run_arm(repo, env, binary, ["--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "1"])
+            assert result.returncode == 0, result.stdout + result.stderr
+            run = update_record(env)["run"]
+            assert run["outcome"] == "updated"
+            assert (run["id"] == given) == (given == "c" * 32), run
+            assert len(run["id"]) == 32
+
+
+def test_a_server_that_fails_its_check_is_written_down_as_replaced(tmp_path):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path, "health") as (repo, env, state_path):
+        _edit(state_path, lambda state: _rust_host(state, env))
+        result = run_arm(repo, env, binary, ["--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "1"])
+        assert result.returncode == 1, result.stdout + result.stderr
+        record = update_record(env)
+        assert (record["run"]["outcome"], record["run"]["server"]) == ("failed", "replacing"), record
+        assert record["run"]["message"].startswith("the daemon failed its expected version"), record
+        assert _commands(way_back_text(env)), record
 
 
 @pytest.mark.skipif(sys.platform not in ("linux", "darwin"), reason="ARM server updates on Linux and macOS")
@@ -2316,7 +2474,8 @@ def _only_probes(state_path):
     """The parent's own Docker calls before a hand-off are read-only probes
     (tier, labels); anything else means this run's code went on."""
     calls = json.loads(state_path.read_text())["calls"]
-    others = [c for c in calls if c[:2] != ["inspect", "-f"]]
+    # Which engine it is names the record's file.
+    others = [c for c in calls if c[:2] != ["inspect", "-f"] and c != ["info", "--format", "{{.ID}}"]]
     assert not others, others
 
 

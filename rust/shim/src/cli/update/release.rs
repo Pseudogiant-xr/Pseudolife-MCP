@@ -1661,6 +1661,9 @@ impl Update {
         // container goes back.
         let settled = self.postgres_settle(&plan, &daemon, false);
         self.interrupted_postgres_ended();
+        if settled.kept && settled.signal == 0 {
+            self.record_accepted(&Value::Null);
+        }
         if !settled.kept || settled.signal != 0 {
             let mut message = if settled.kept {
                 format!(
@@ -2235,6 +2238,7 @@ impl Update {
             None,
             Some(target),
         );
+        let commands = self.rollback_lines.clone();
         if matches!(stage, ReleaseStage::Import(_)) {
             let dump = seams::quote(backups["dump"].as_str().expect("validated bank dump"));
             let state = seams::quote(
@@ -2253,6 +2257,30 @@ impl Update {
         } else {
             self.rollback_lines.extend(self.schema_rollback_note());
         }
+        // After an import the way back is the one from before it.
+        let (from, commands, complete) = match stage {
+            ReleaseStage::Ordinary => (current, commands, false),
+            ReleaseStage::Import(_) => (current, self.rollback_lines.clone(), true),
+            ReleaseStage::AfterImport(import) => (
+                None,
+                import
+                    .recovery
+                    .borrow()
+                    .as_ref()
+                    .map(|recovery| recovery.original.commands.clone())
+                    .unwrap_or_default(),
+                true,
+            ),
+        };
+        self.record_back(record::Back {
+            from: from.map(str::to_owned),
+            to: version.to_owned(),
+            commands,
+            complete,
+            backup: backups.clone(),
+            schema_before: self.schema_before,
+            schema,
+        });
         self.report.rollback = json!({"tag":rollback,"image_id":running_id,"state":"tagged","overlay":rollback_file,"backup":backups});
         let activation = uuid::Uuid::new_v4().simple().to_string();
         let mut service = json!({"image":image});
@@ -2386,6 +2414,7 @@ impl Update {
                 args.extend(["--pull".into(), "never".into()]);
             }
             args.push(DAEMON_SERVICE.into());
+            self.record_replacing(None);
             self.step(format!(
                 "recreating the daemon container on {image} ({})...",
                 if postgres_moved {
@@ -2421,6 +2450,7 @@ impl Update {
                 self.interrupted_accepted();
                 super::kept_bank::opened_again();
             }
+            self.record_accepted(&health);
             if matches!(stage, ReleaseStage::AfterImport(_))
                 && let Err(error) = fs::remove_file(ImportRecovery::pending_path())
                 && error.kind() != std::io::ErrorKind::NotFound
@@ -2491,6 +2521,7 @@ impl Update {
         schema: Option<i64>,
         token: Option<&str>,
     ) -> Result<Value> {
+        self.record_step(record::step::CHECK);
         self.step("waiting for the daemon to report healthy...");
         let mut reason = "/health did not answer".to_owned();
         for attempt in 0..self.o.health_retries {
@@ -2625,7 +2656,7 @@ impl Update {
         provider_env::note_unused(self, std::slice::from_ref(&env_file));
         self.maintainer_context = Some((compose.clone(), env.clone()));
         let ownership = self.ownership_preflight(&running)?;
-        self.backup_around_ownership(ownership.as_ref(), &running, |u| {
+        let backups = self.backup_around_ownership(ownership.as_ref(), &running, |u| {
             if u.o.no_backup {
                 return u.backup(None);
             }
@@ -2728,6 +2759,21 @@ impl Update {
             let unset = provider_env::unset_lines(std::slice::from_ref(&env_file));
             self.rollback_lines.splice(at..at, unset);
         }
+        self.record_back(record::Back {
+            from: before
+                .as_ref()
+                .and_then(|health| health["version"].as_str())
+                .map(str::to_owned),
+            to: checkout_release_version(&repo)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "unknown".into()),
+            commands: self.rollback_lines.clone(),
+            complete: false,
+            backup: backups,
+            schema_before: self.schema_before,
+            schema: None,
+        });
         if !self.rollback_lines.is_empty() {
             self.rollback_lines.extend(self.schema_rollback_note());
         }
@@ -2746,6 +2792,7 @@ impl Update {
             "--build".into(),
             DAEMON_SERVICE.into(),
         ]);
+        self.record_replacing(None);
         self.step("rebuilding the daemon only (Postgres + extractor untouched)...");
         self.step(format!(
             "build stamp: commit {}, dirty={}",
@@ -2765,6 +2812,7 @@ impl Update {
         if code != 0 || state.trim() != "running" {
             return Err(self.rollback_error("the recreated checkout daemon is not running; inspect this project's container logs before retrying"));
         }
+        self.record_accepted(&health);
         self.checkout_post_deploy(
             &repo,
             before.as_ref().and_then(|v| v["hooks_digest"].as_str()),
@@ -3144,6 +3192,7 @@ impl Update {
             return Ok(());
         }
         let detail = out.trim().lines().last().unwrap_or("").trim().to_owned();
+        self.quoted.replace(Some(detail.clone()));
         if code == CHECK_UNSUPPORTED {
             return Err(UpdateError::usage(format!(
                 "the Rust daemon does not support this bank's configuration: {detail}; nothing was deployed"
@@ -3162,6 +3211,7 @@ impl Update {
         self.warn(format!(
             "could not check this bank's configuration against {image} (exit {code}); the health gate checks the new daemon instead"
         ));
+        self.quoted.take();
         Ok(())
     }
     /// Install the pinned models into the daemon's model volume before backup.

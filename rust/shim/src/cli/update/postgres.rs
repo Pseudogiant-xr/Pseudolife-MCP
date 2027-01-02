@@ -1501,6 +1501,7 @@ impl Update {
                 restore: restore.clone(),
             })
             .map_err(|e| UpdateError::new(format!("{}. Nothing was deployed", e.message)))?;
+        self.record_replacing(Some(&restore));
         if !noted {
             self.step(format!(
                 "PostgreSQL rollback overlay: {}; to bring {} back: {restore}",

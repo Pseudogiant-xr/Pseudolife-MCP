@@ -171,7 +171,7 @@ fn read(path: &Path) -> std::io::Result<Read> {
 }
 
 /// The files of an engine folder whose names start with `prefix`.
-fn files(directory: &Path, prefix: &str) -> Vec<PathBuf> {
+pub(super) fn files(directory: &Path, prefix: &str) -> Vec<PathBuf> {
     fs::read_dir(directory)
         .into_iter()
         .flatten()
@@ -213,7 +213,7 @@ pub(super) fn left_behind(directory: &Path) -> bool {
 
 /// How the container of one service stands after the cut.
 #[derive(Debug, PartialEq)]
-enum Standing {
+pub(super) enum Standing {
     /// The one from before the update runs.
     Old,
     /// The replacement runs, under this ID.
@@ -234,7 +234,7 @@ struct Swap<'a> {
 }
 
 impl Update {
-    fn data(&self) -> PathBuf {
+    pub(super) fn data(&self) -> PathBuf {
         #[cfg(test)]
         if let Some(data) = &self.data_override {
             return data.clone();
@@ -242,26 +242,37 @@ impl Update {
         data_dir()
     }
 
-    fn engine_dir(&self) -> PathBuf {
+    pub(super) fn engine_dir(&self) -> PathBuf {
         self.data().join("update-engine")
     }
 
-    fn own_lock(&self) -> Result<UpdateLock> {
+    pub(super) fn own_lock(&self) -> Result<UpdateLock> {
         UpdateLock::acquire_in(&self.data(), self.o.handoff.from.as_deref())
     }
 
-    /// This Docker's note file. `None` when the engine does not say which one
-    /// it is (a socket proxy may refuse `docker info`): then a note could be
-    /// another engine's, so none is written and none is read.
+    /// This Docker engine in the names of its files. `None` when it does not
+    /// say which one it is (a socket proxy may refuse `docker info`): then a
+    /// file could be another engine's, so none is written and none is read.
+    pub(super) fn engine_name(&self) -> Option<&str> {
+        self.engine_name_within(60)
+    }
+
+    /// The same for a caller that cannot wait long for a Docker that hangs.
+    pub(super) fn engine_name_within(&self, seconds: u64) -> Option<&str> {
+        self.docker_engine
+            .get_or_init(|| {
+                let args = ["info", "--format", "{{.ID}}"].map(str::to_owned);
+                let (code, id) = self.command(&args, None, seconds, false);
+                let id = id.trim();
+                (code == 0 && !id.is_empty())
+                    .then(|| format!("{:x}", Sha256::digest(id.as_bytes()))[..12].to_owned())
+            })
+            .as_deref()
+    }
+
+    /// This Docker's note file.
     fn note_path(&self) -> Option<PathBuf> {
-        let engine = self.docker_engine.get_or_init(|| {
-            let (code, id) = self.docker_call(&["info", "--format", "{{.ID}}"]);
-            let id = id.trim();
-            (code == 0 && !id.is_empty())
-                .then(|| format!("{:x}", Sha256::digest(id.as_bytes()))[..12].to_owned())
-        });
-        engine
-            .as_ref()
+        self.engine_name()
             .map(|engine| self.engine_dir().join(format!("{PREFIX}{engine}.json")))
     }
 
@@ -402,15 +413,19 @@ impl Update {
         if self.interrupted.is_none() {
             return;
         }
-        let unsettled = self.report.postgres.as_ref().is_some_and(|report| {
+        if !self.postgres_unsettled() {
+            self.interrupted_clear();
+        }
+    }
+
+    /// The PostgreSQL step may have left one of the two servers down.
+    pub(super) fn postgres_unsettled(&self) -> bool {
+        self.report.postgres.as_ref().is_some_and(|report| {
             report["state"]
                 .as_str()
                 .is_some_and(|state| state.starts_with("restore_"))
                 || matches!(report["daemon"].as_str(), Some("interrupted" | "unhealthy"))
-        });
-        if !unsettled {
-            self.interrupted_clear();
-        }
+        })
     }
 
     /// The new daemon is accepted: the apps are left, or nothing is.
@@ -502,6 +517,11 @@ impl Update {
             self.step(format!(
                 "an unfinished update to {target} waits: run pseudolife-mcp update"
             ));
+            if self.o.check
+                && let Some(line) = self.way_back_line(None)
+            {
+                self.step(line);
+            }
             return Ok(self.o.check);
         }
         self.lock = match self.own_lock() {
@@ -511,6 +531,9 @@ impl Update {
             Err(error) => return Err(error),
         };
         let settled = self.settle_locked(&path);
+        if let Err(error) = &settled {
+            self.record_failed(error);
+        }
         self.lock = None;
         settled.map(|()| false)
     }
@@ -566,6 +589,7 @@ impl Update {
             }
             return Ok(());
         }
+        self.record_settle(&note);
         self.step(format!(
             "an update to {target} did not finish; putting that right first..."
         ));
@@ -608,10 +632,15 @@ impl Update {
                     // Only PostgreSQL was being replaced, at the same release.
                     "the unfinished PostgreSQL step is settled: PostgreSQL and the server answer".into()
                 });
+                self.record_settled(&note, &Standing::Old);
             }
-            Standing::New(server) => self.accept_interrupted(note, &server)?,
+            Standing::New(server) => {
+                self.accept_interrupted(note.clone(), &server)?;
+                self.record_settled(&note, &Standing::New(server));
+            }
             Standing::Other => {
                 self.interrupted_clear();
+                self.record_settled(&note, &Standing::Other);
                 self.step(format!(
                     "the server was replaced since the unfinished update to {target}, so nothing of it is left to finish"
                 ));
@@ -677,6 +706,7 @@ impl Update {
         let Some(token) = self.bearer_of(server)? else {
             return Err(self.no_way_forward(&note, "its server runs without a bearer token"));
         };
+        self.record_step(record::step::CHECK);
         self.step("waiting for the new server to answer...");
         let expected = Some((note.target.as_str(), note.schema));
         let health = match self.passes_inside(server, Some(&token), expected) {
@@ -703,6 +733,7 @@ impl Update {
             "finished the server step of the unfinished update to {}: the new server is healthy",
             note.target
         ));
+        self.record_accepted(&health);
         self.interrupted = Some(note);
         self.interrupted_accepted();
         self.interrupted_sweep(None);

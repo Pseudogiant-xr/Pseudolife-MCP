@@ -229,6 +229,10 @@ else is missing.
 `antigravity` is a note that leaves `ok` alone: Google Antigravity is here, on
 its own or through T3 Code, and has no Pseudolife entry.
 
+`way_back` is a note of the same kind: the file with the commands that bring
+the previous server back, while the release that they lead back from runs or
+the server does not answer.
+
 ## Free items
 
 - The interpreter identity values (declared substitution below).

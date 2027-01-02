@@ -12,6 +12,7 @@ mod options;
 mod ownership;
 pub(crate) mod postgres;
 pub(crate) mod provider_env;
+pub(crate) mod record;
 pub(crate) mod release;
 pub(crate) mod seams;
 #[cfg(unix)]
@@ -412,6 +413,11 @@ pub(crate) struct Update {
     pub(crate) interrupted: Option<interrupted::Note>,
     /// The one line about it was shown.
     interrupted_said: bool,
+    /// What this run writes down about itself (`record`).
+    record: Option<record::Recorder>,
+    /// What a program printed that the error of this run repeats: the record
+    /// keeps it only in plain words.
+    quoted: std::cell::RefCell<Option<String>>,
     /// A hash of the Docker engine's ID, asked once.
     docker_engine: std::cell::OnceCell<Option<String>>,
     /// What release discovery answered this run, asked once.
@@ -750,6 +756,8 @@ impl Update {
             lock: None,
             interrupted: None,
             interrupted_said: false,
+            record: None,
+            quoted: std::cell::RefCell::new(None),
             docker_engine: std::cell::OnceCell::new(),
             discovered: None,
             #[cfg(test)]
@@ -1136,6 +1144,15 @@ impl Update {
             Some(env!("CARGO_PKG_VERSION").into())
         };
         self.report.current = current.clone();
+        let result = self.check_release(current.clone());
+        if tier == "docker"
+            && let Some(line) = self.way_back_line(current.as_deref())
+        {
+            self.step(line);
+        }
+        result
+    }
+    fn check_release(&mut self, current: Option<String>) -> Result<()> {
         let Some(latest) = self.target_version()? else {
             self.step(NO_PUBLISHED_RELEASE);
             self.report.exit_code = 3;
@@ -1159,9 +1176,14 @@ impl Update {
         self.lock = Some(UpdateLock::acquire_borrowing(
             self.o.handoff.from.as_deref(),
         )?);
+        self.record_begin();
         let result = self.update();
         if result.is_ok() {
             self.extractor_model();
+        }
+        match &result {
+            Ok(()) => self.record_done(self.report.exit_code),
+            Err(error) => self.record_failed(error),
         }
         self.lock = None;
         result
@@ -1281,6 +1303,7 @@ impl Update {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| action(self))) {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
+                self.record_failed(&error);
                 self.warn(error.message);
                 for change in self.ownership_changes.clone() {
                     self.warn(format!(
@@ -1470,6 +1493,7 @@ impl Update {
         if self.refused_clients(repo) {
             return;
         }
+        self.record_step(record::step::APPS);
         let own = env!("CARGO_PKG_VERSION");
         // A handed-off run never hands off again; a checkout deploy already
         // runs the checkout's own code.
