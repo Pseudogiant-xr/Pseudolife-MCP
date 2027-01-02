@@ -327,7 +327,30 @@ impl Host {
         engine.health = health;
         engine.refused = refused;
     }
+    /// What an update leaves that is cut off while it replaces a container:
+    /// its record and its note.
     fn note(&self, phase: Phase, postgres: bool) {
+        let mut update = self.update();
+        update.lock = Some(update.own_lock().unwrap());
+        update.record_begin();
+        update.record_back(record::Back {
+            from: Some("9.9.8".into()),
+            to: "9.9.9".into(),
+            commands: vec!["      docker compose THE-WAY-BACK".into()],
+            complete: false,
+            backup: json!({}),
+            bank: None,
+            schema_before: Some(59),
+            schema: Some(60),
+        });
+        update.record_replacing(
+            (phase == Phase::Postgres).then_some("docker compose THE-WAY-BACK-FOR-POSTGRESQL"),
+        );
+        drop(update);
+        self.note_alone(phase, postgres);
+    }
+    /// The same of an updater that kept no record.
+    fn note_alone(&self, phase: Phase, postgres: bool) {
         let mut update = self.update();
         update.interrupted = Some(note());
         if postgres {
@@ -675,10 +698,6 @@ fn a_scheduled_run_never_stops_a_server() {
         let mut update = host.update();
         update.o.unattended = true;
         // What the run that was cut off wrote down stays too.
-        let mut cut = host.update();
-        cut.lock = Some(cut.own_lock().unwrap());
-        cut.record_begin();
-        drop(cut);
         let folder = host.data.join("update-engine");
         let record = files(&folder, "update-run-").remove(0);
         let written = fs::read(&record).unwrap();
@@ -1240,6 +1259,61 @@ fn another_docker_engine_never_reads_this_ones_note() {
 }
 
 #[test]
+fn a_scheduled_repair_that_goes_ahead_is_written_down() {
+    let host = Host::new(vec![
+        (DAEMON_CONTAINER.into(), daemon(OLD, "exited")),
+        (temporary(OLD, DAEMON_CONTAINER), daemon(NEW, "created")),
+    ]);
+    host.note(Phase::Daemon, false);
+    let mut update = host.update();
+    update.o.unattended = true;
+    update.settle_interrupted().unwrap();
+    assert_eq!(host.record(), ("undone".into(), "restored".into(), None));
+}
+
+#[test]
+fn an_update_without_a_record_leaves_no_way_back_to_offer() {
+    let named = |host: &Host, running: Option<&str>| host.update().way_back_line(running);
+    // An earlier update that did keep one.
+    let earlier = |host: &Host| {
+        let mut update = host.update();
+        update.lock = Some(update.own_lock().unwrap());
+        update.record_begin();
+        update.record_back(record::Back {
+            from: Some("9.9.7".into()),
+            to: "9.9.8".into(),
+            commands: vec!["      docker compose BACK-TO-9.9.7".into()],
+            complete: false,
+            backup: json!({}),
+            bank: None,
+            schema_before: None,
+            schema: None,
+        });
+        update.record_replacing(None);
+        update.record_accepted(&Value::Null);
+        update.record_done(0);
+    };
+    // Finished: the older commands lead back from a release that is gone.
+    let host = Host::new(vec![(DAEMON_CONTAINER.into(), daemon(NEW, "running"))]);
+    earlier(&host);
+    assert!(named(&host, Some("9.9.8")).is_some());
+    host.note_alone(Phase::Daemon, false);
+    host.update().settle_interrupted().unwrap();
+    assert_eq!(named(&host, Some("9.9.9")), None);
+    assert_eq!(named(&host, None), None);
+    assert!(files(&host.data.join("update-engine"), "way-back-").is_empty());
+    // Undone: they hold again.
+    let host = Host::new(vec![
+        (DAEMON_CONTAINER.into(), daemon(OLD, "exited")),
+        (temporary(OLD, DAEMON_CONTAINER), daemon(NEW, "created")),
+    ]);
+    earlier(&host);
+    host.note_alone(Phase::Daemon, false);
+    host.update().settle_interrupted().unwrap();
+    assert!(named(&host, Some("9.9.8")).is_some());
+}
+
+#[test]
 fn a_docker_that_did_not_answer_the_record_is_asked_again_for_the_note() {
     let host = Host::new(vec![(DAEMON_CONTAINER.into(), daemon(OLD, "running"))]);
     let mut update = host.update();
@@ -1260,36 +1334,6 @@ fn a_docker_that_did_not_answer_the_record_is_asked_again_for_the_note() {
     update.record_replacing(None);
     let folder = host.data.join("update-engine");
     assert!(files(&folder, "update-run-").is_empty());
-}
-
-#[test]
-fn check_names_the_way_back_only_from_the_server_that_runs() {
-    let host = Host::new(vec![(DAEMON_CONTAINER.into(), daemon(NEW, "running"))]);
-    host.note(Phase::Daemon, false);
-    let mut cut = host.update();
-    cut.lock = Some(cut.own_lock().unwrap());
-    cut.record_settle(&note());
-    drop(cut);
-    for (health, named) in [
-        (
-            (|| Some(json!({"status": "ok", "version": "9.9.8"}))) as fn() -> Option<Value>,
-            false,
-        ),
-        (|| Some(json!({"status": "ok", "version": "9.9.9"})), true),
-        (|| None, true),
-    ] {
-        let mut update = host.update();
-        update.o.check = true;
-        update.health_probe = Some(health);
-        assert!(update.settle_interrupted().unwrap());
-        let steps = update.report.steps;
-        let found = steps.iter().any(|s| s.contains("the commands are in"));
-        assert_eq!(found, named, "{steps:?}");
-    }
-    // Made from the note alone, it says what it does not do.
-    let folder = host.data.join("update-engine");
-    let text = fs::read_to_string(&files(&folder, "way-back-")[0]).unwrap();
-    assert!(text.contains("# The commands here bring back only the server."));
 }
 
 #[test]
@@ -1524,7 +1568,7 @@ fn a_compose_that_outlived_its_updater_holds_the_lock() {
     // Nothing says that this is a leftover Compose: it may be the newer
     // release's updater, which goes on without the one that started it.
     assert!(refused().message.starts_with(LOCK_HELD));
-    host.note(Phase::Daemon, false);
+    host.note_alone(Phase::Daemon, false);
     assert!(refused().message.starts_with(LOCK_HELD));
     // The process that replaced the containers is gone as well.
     let note = host.notes().remove(0);

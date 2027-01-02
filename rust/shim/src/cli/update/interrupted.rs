@@ -524,13 +524,6 @@ impl Update {
             self.step(format!(
                 "an unfinished update to {target} waits: run pseudolife-mcp update"
             ));
-            if self.o.check && self.way_back_line(None).is_some() {
-                let health = self.daemon_health();
-                let running = health.as_ref().and_then(|h| h["version"].as_str());
-                if let Some(line) = self.way_back_line(running) {
-                    self.step(line);
-                }
-            }
             return Ok(self.o.check);
         }
         self.lock = match self.own_lock() {

@@ -194,6 +194,7 @@ def test_a_killed_update_is_finished_by_the_next_run(tmp_path, cut, unattended):
         finished = update_record(env)
         assert finished["run"]["outcome"] == "updated" and finished["run"]["exit_code"] == 0, finished
         assert finished["run"]["id"] != killed["run"]["id"]
+        assert finished["run"]["started_by"] == ("schedule" if unattended else "command"), finished
         assert finished["way_back"]["lines"] == killed["way_back"]["lines"], finished
 
 
@@ -234,6 +235,8 @@ def test_an_update_writes_down_what_it_did_and_the_way_back(tmp_path):
         assert commands == [line for line in back["lines"] if not line.startswith("#")]
         assert "up -d --no-deps" in commands[-2] and commands[-1].startswith("pseudolife-mcp restore "), commands
         assert Path(backup["dump"]).name in commands[-1]
+        # The stand-in's PostgreSQL has a name of its own; the server has the usual one.
+        assert commands[-1].endswith(" --container 'fixture-pg'"), commands
         # Both readers name the file, and it is there.
         checked = run_arm(repo, env, binary, ["--check", "--tag", "0.21.1", "--json"])
         line = next(s for s in json.loads(checked.stdout)["steps"] if "the commands are in" in s)
@@ -268,8 +271,7 @@ def test_the_way_back_of_another_project_restores_that_projects_bank(tmp_path, k
         for name in ("backup.sh", "backup.ps1"):
             (repo / "ops" / name).unlink(missing_ok=True)
         _edit(state_path, lambda state: state.update(target_schema=59))
-        if known:
-            _edit(state_path, lambda state: state["running"].update(Name="/fixture-daemon-1"))
+        _edit(state_path, lambda state: state["running"].update(Name="/fixture-daemon-1" if known else ""))
         result = run_arm(repo, env, binary, ["--checkout", str(repo), "--json", "--no-test-login", "--no-cache-prune"])
         assert result.returncode == 0, result.stdout + result.stderr
         lines = [line for line in way_back_text(env).splitlines() if "restore --backup-file" in line]
@@ -815,7 +817,7 @@ def test_release_rust_imports_legacy_counters_on_python_first(tmp_path, native, 
         pytest.skip("set PSEUDOLIFE_RUST_BINARY")
     with host(tmp_path, failure) as (repo, env, state_path):
         state = json.loads(state_path.read_text())
-        state.update(rust_only_release=True, target_schema=59, list_images=True)
+        state.update(rust_only_release=True, target_schema=59, list_images=True, pg_name="fixture-pg-1")
         state_path.write_text(json.dumps(state))
         result = run_arm(repo, env, binary if native else None,
                          ["--engine", "rust", "--tag", "0.21.1", "--daemon-only", "--json", "--health-retries", "1",
@@ -840,6 +842,12 @@ def test_release_rust_imports_legacy_counters_on_python_first(tmp_path, native, 
             original = Path(rollback["before_import"]["backup"][slot])
             assert original.is_file() and original != Path(rollback["backup"][slot])
             assert original.parent.name == "pre-import"
+        # Printed with --yes; the saved line asks. It names PostgreSQL's
+        # container, whose ID a later update can replace.
+        text = way_back_text(env)
+        assert any(line.startswith("pseudolife-mcp restore --container 'fixture-pg-1' ")
+                   for line in _commands(text)), text
+        assert "--yes" not in text, text
 
 
 @pytest.mark.parametrize("native", [True], ids=["native"])

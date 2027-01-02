@@ -2238,6 +2238,7 @@ impl Update {
             None,
             Some(target),
         );
+        let bank = self.record_bank(pg.as_deref(), &context.running);
         let commands = self.rollback_lines.clone();
         if matches!(stage, ReleaseStage::Import(_)) {
             let dump = seams::quote(backups["dump"].as_str().expect("validated bank dump"));
@@ -2246,13 +2247,15 @@ impl Update {
                     .as_str()
                     .expect("validated state archive"),
             );
-            let pg = seams::quote(
-                pg.as_deref()
-                    .expect("the import required a PostgreSQL backup"),
-            );
+            // By name: a later update can give PostgreSQL another container.
+            let bank = bank.clone().unwrap_or_else(|| {
+                let pg = pg.as_deref();
+                let pg = pg.expect("the import required a PostgreSQL backup");
+                format!(" --container {}", seams::quote(pg))
+            });
             self.rollback_lines.push("      After restoring the original image, restore the bank and state from before the import:".into());
             self.rollback_lines.push(format!(
-                "      pseudolife-mcp restore --container {pg} --backup-file {dump} --state-archive {state} --yes"
+                "      pseudolife-mcp restore{bank} --backup-file {dump} --state-archive {state} --yes"
             ));
         } else {
             self.rollback_lines.extend(self.schema_rollback_note());
@@ -2278,7 +2281,7 @@ impl Update {
             commands,
             complete,
             backup: backups.clone(),
-            bank: Some(String::new()),
+            bank,
             schema_before: self.schema_before,
             schema,
         });
@@ -2761,10 +2764,7 @@ impl Update {
             let unset = provider_env::unset_lines(std::slice::from_ref(&env_file));
             self.rollback_lines.splice(at..at, unset);
         }
-        let bank = pg
-            .as_deref()
-            .and_then(|pg| engine::inspect(self, pg).ok())
-            .and_then(|pg| record::bank_options(&pg, &service_container));
+        let bank = self.record_bank(pg.as_deref(), &service_container);
         self.record_back(record::Back {
             from: before
                 .as_ref()

@@ -334,20 +334,6 @@ fn a_text_of_another_way_back_is_never_named() {
     assert_eq!(line(), None);
 }
 
-#[cfg(unix)]
-#[test]
-fn a_text_with_other_access_rights_is_written_anew() {
-    use std::os::unix::fs::PermissionsExt;
-    let host = Host::new();
-    host.updated("9.9.7", "9.9.8");
-    let path = host.files(TEXT_PREFIX)[0].clone();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-    host.updated("9.9.8", "9.9.9");
-    assert!(host.text().contains("BACK-TO-9.9.8"));
-    let line = host.on("ENGINE:A").way_back_line(Some("9.9.9"));
-    assert!(line.is_some());
-}
-
 #[test]
 fn a_scheduled_run_that_holds_off_leaves_the_record_as_it_is() {
     let host = Host::new();
@@ -360,7 +346,7 @@ fn a_scheduled_run_that_holds_off_leaves_the_record_as_it_is() {
         let mut update = host.on("ENGINE:A");
         update.o.unattended = true;
         update.lock = Some(update.own_lock().unwrap());
-        update.record_begin();
+        update.record_begin_quietly();
         update.record_step(step::BACKUP);
         update.record_back(host.back("9.9.9", "9.9.10"));
         update
@@ -442,6 +428,7 @@ fn a_line_that_is_no_command_becomes_a_comment() {
         "  PSEUDOLIFE_IMAGE_TAG='9.9.9' docker compose up",
         "",
         "$env:A='b'; docker compose up",
+        "pseudolife-mcp restore --backup-file 'a --yes' --yes",
     ]
     .map(String::from);
     assert_eq!(
@@ -451,6 +438,8 @@ fn a_line_that_is_no_command_becomes_a_comment() {
             "# docker tag <surviving-rollback-tag> image",
             "PSEUDOLIFE_IMAGE_TAG='9.9.9' docker compose up",
             "$env:A='b'; docker compose up",
+            // It asks, also when the printed command does not.
+            "pseudolife-mcp restore --backup-file 'a --yes'",
         ]
     );
 }

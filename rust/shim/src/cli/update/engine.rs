@@ -1366,9 +1366,7 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
             (old == "python").then_some(selected.as_path()),
             None,
         );
-        let bank = inspect(u, &pg)
-            .ok()
-            .and_then(|pg| super::record::bank_options(&pg, &running));
+        let bank = u.record_bank(Some(&pg), &running);
         u.record_back(super::record::Back {
             from: Some(running_version.to_owned()),
             to: version.clone(),

@@ -185,7 +185,7 @@ elif a[:1]==["inspect"]:
   elif "|" in f: out=s["running"]["Image"]+"|"+s["running"]["Config"]["Image"]
   elif f=="{{json .}}":out=json.dumps(s["running"])
   else: out=s["running"]["Id"]
- else: out=json.dumps([s["running"]] if a[-1]!="fixture-pg" else [{"Name":"/fixture-pg","NetworkSettings":{"Networks":{"fixture":{"Aliases":["pseudolife-pg"],"IPAddress":s.get("pg_address","")}}}}])
+ else: out=json.dumps([s["running"]] if a[-1]!="fixture-pg" else [{"Name":"/"+s.get("pg_name","fixture-pg"),"NetworkSettings":{"Networks":{"fixture":{"Aliases":["pseudolife-pg"],"IPAddress":s.get("pg_address","")}}}}])
 elif a[:2]==["image","inspect"] and a[-1] in s.get("orphaned",[]):code=1;out="Error: No such image: "+a[-1]
 elif a[:1] in (["run"],["create"]) and any(v in s.get("orphaned",[]) for v in a):
  # The containerd image store: an ID no name refers to any more no longer resolves.
@@ -470,7 +470,7 @@ volumes:
     state = {"calls": [], "deployed": False, "failure": failure, "images": {"pseudolife-daemon:0.21.0": "sha256:validated"},
              "rust_published": True,
              "volume_inspections": {"fixture-state": [{"Name": "fixture-state"}]},
-             "running": {"Id": "fixture-daemon", "Image": "sha256:validated", "State": {"Running": True},
+             "running": {"Id": "fixture-daemon", "Name": "/pseudolife-mcp-daemon", "Image": "sha256:validated", "State": {"Running": True},
                          "NetworkSettings": {"Networks": {"fixture": {"Aliases": ["pseudolife-pg"]}}},
                          "Mounts": [{"Destination": "/data", "Name": "fixture-state", "Type": "volume", "RW": True}],
                          "Config": {"Image": "pseudolife-daemon:0.21.0", "Labels": None,

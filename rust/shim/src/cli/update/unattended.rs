@@ -603,7 +603,7 @@ fn run_inner(
         update.step("held off: updates.unattended_daemon is off after taking the update lock; nothing was changed");
         return Ok(4);
     }
-    update.record_begin();
+    update.record_begin_quietly();
     update.step(format!(
         "checking release {latest} for unattended update: no session is active on the board{}",
         if board.idle > 0 {

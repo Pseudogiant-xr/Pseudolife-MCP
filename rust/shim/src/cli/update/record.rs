@@ -14,9 +14,9 @@
 //!   copy of what the record holds.
 //!
 //! The run that holds the update lock writes it, before each step; a scheduled
-//! run from its first replacement on. So a run whose `ended_at` is null while
-//! the lock is free was cut off. A record that
-//! cannot be written costs one line and never changes what the update does,
+//! run that may still hold off, from its first replacement on. So a run whose
+//! `ended_at` is null while the lock is free was cut off. A record that cannot
+//! be written costs one line and never changes what the update does,
 //! and no repair reads it: that is the note's part.
 //!
 //! **The format is a contract between releases:** an older updater starts a
@@ -229,6 +229,11 @@ fn shell_lines(printed: &[String]) -> Vec<String> {
         .iter()
         .map(|line| line.trim())
         .filter(|line| !line.is_empty())
+        // Replacing the bank is asked about when the line is run.
+        .map(|line| match line.strip_suffix(" --yes") {
+            Some(restore) if restore.starts_with("pseudolife-mcp restore ") => restore,
+            _ => line,
+        })
         .map(|line| {
             // `<dump>` and the like stand for something else.
             if COMMANDS.iter().any(|start| line.starts_with(start)) && !line.contains(" <") {
@@ -311,6 +316,11 @@ impl WayBack {
         self
     }
 
+    /// There is nothing to run.
+    fn is_empty(&self) -> bool {
+        self.lines.is_empty() && self.postgres.is_empty()
+    }
+
     /// What ties the text to the record: a write that failed or was cut off
     /// can leave the text of another way back. A later release computes it
     /// the same way.
@@ -383,7 +393,7 @@ impl WayBack {
 
 /// The options that lead `restore` to the bank of these two containers, which
 /// Docker answers with their names: an ID is another one after the update.
-pub(super) fn bank_options(postgres: &Value, daemon: &Value) -> Option<String> {
+fn bank_options(postgres: &Value, daemon: &Value) -> Option<String> {
     let mut options = String::new();
     for (container, option, own) in [
         (postgres, "--container", PG_CONTAINER),
@@ -519,6 +529,11 @@ pub(crate) fn way_back(running: Option<&str>) -> Option<String> {
 }
 
 impl Update {
+    /// [`Back::bank`] of the containers that this run backs up.
+    pub(super) fn record_bank(&self, postgres: Option<&str>, daemon: &Value) -> Option<String> {
+        bank_options(&engine::inspect(self, postgres?).ok()?, daemon)
+    }
+
     /// The record and the text beside it. `None` when the engine does not say
     /// which one it is: the file could then be another engine's. The note's
     /// own warning names that.
@@ -538,7 +553,10 @@ impl Update {
         let (path, text) = self.record_paths()?;
         let way = load(&path)?.way_back?;
         let to = way.to.as_deref();
-        if running.is_some_and(|running| to != Some(running)) || !replaceable(&text) {
+        if running.is_some_and(|running| to != Some(running))
+            || way.is_empty()
+            || !replaceable(&text)
+        {
             return None;
         }
         let written = crate::board::state::read(&text, LIMIT).ok()?;
@@ -576,20 +594,16 @@ impl Update {
         record.seq += 1;
         if let Some((path, text)) = self.record_paths() {
             // The text first: the record is what names it.
-            let mut written = record.way_back.as_ref().is_none_or(|way| {
+            let shown = record.way_back.as_ref().filter(|way| !way.is_empty());
+            let mut written = shown.is_none_or(|way| {
                 let wanted = way.text();
                 let same = replaceable(&text)
                     && crate::board::state::read(&text, LIMIT)
                         .is_ok_and(|found| found == wanted.as_bytes());
-                // A copy with other access rights is not replaced, but it is
-                // only a copy.
                 same || write(&text, wanted.as_bytes())
-                    || (replaceable(&text)
-                        && fs::remove_file(&text).is_ok()
-                        && write(&text, wanted.as_bytes()))
             });
-            if recorder.replaced && record.way_back.is_none() && replaceable(&text) {
-                // What it leads back from was undone.
+            if recorder.replaced && shown.is_none() && replaceable(&text) {
+                // What it leads back from was undone, or nobody wrote it down.
                 let _ = fs::remove_file(&text);
             }
             let body = json!({
@@ -627,6 +641,15 @@ impl Update {
     /// This run has the update lock and begins, or goes on after a time
     /// without the lock in which another run may have written its own record.
     pub(super) fn record_begin(&mut self) {
+        self.record_open(false);
+    }
+
+    /// The same for a scheduled run that may still hold off.
+    pub(super) fn record_begin_quietly(&mut self) {
+        self.record_open(self.o.unattended);
+    }
+
+    fn record_open(&mut self, quiet: bool) {
         // The apps' step that an updater hands on is that updater's own run.
         if self.o.clients_only && self.o.handoff.from.is_some() {
             return;
@@ -676,7 +699,7 @@ impl Update {
             back: None,
             replaced: false,
             warned,
-            quiet: self.o.unattended,
+            quiet,
         });
         self.record_step(step::PREPARE);
     }
@@ -800,7 +823,7 @@ impl Update {
 
     /// This run begins with what an interrupted one left.
     pub(super) fn record_settle(&mut self, note: &interrupted::Note) {
-        self.record_begin();
+        self.record_begin_quietly();
         self.record_with(|recorder| {
             recorder.replaced = true;
             let run = &mut recorder.record.run;
@@ -811,25 +834,14 @@ impl Update {
             if recorder.record.way_back.as_ref().is_some_and(of_note) {
                 return;
             }
-            // The updater that was cut off kept no record of its own.
-            let postgres_only = note.phase == interrupted::Phase::Postgres;
-            let schema_moved = note.schema_before.zip(note.schema).map(|(a, b)| b > a);
-            let mut lines = vec![];
-            if !postgres_only {
-                if schema_moved != Some(false) {
-                    lines.push("# The commands here bring back only the server. If it then says that the bank's schema is newer than its own, also restore the backup that is named below, with pseudolife-mcp restore.".into());
-                }
-                lines.extend(shell_lines(&note.go_back));
-            }
-            let swap = note.postgres.as_ref().filter(|_| postgres_only);
+            // The updater that was cut off kept no record of its own, so there
+            // are no commands to offer. What was there before it waits, in case
+            // the update is undone.
             recorder.record.way_back = Some(WayBack {
                 run: run.id.clone(),
                 from: note.previous.clone(),
                 to: Some(note.target.clone()),
                 at: now(),
-                schema_moved,
-                lines,
-                postgres: swap.map(|swap| swap.restore.clone()).into_iter().collect(),
                 earlier: recorder.record.way_back.take().map(|mut way| {
                     way.earlier = None;
                     Box::new(way)
