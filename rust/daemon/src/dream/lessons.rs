@@ -393,7 +393,7 @@ pub async fn synthesize_lessons(
     let cap = (m.lessons_synthesis_max_signals != 0).then_some(m.lessons_synthesis_max_signals);
     let state = &ready.dream_run;
     let signals = {
-        let _ws = ready.write.lock().await;
+        let _ws = super::stages::step_lock(svc, ready).await?;
         crate::txn::run(ready.storage.client(), |c| async move {
             c.execute(
                 "DELETE FROM outcome_signals WHERE created_at < $1",

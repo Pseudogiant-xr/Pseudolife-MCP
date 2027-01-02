@@ -936,8 +936,8 @@ async fn gone(bank: &Bank, pid: i32) {
 }
 
 /// A call of [`Pair`]: a tool, `memory_store` with facts promoted, `fold`,
-/// the dream's merge of two world facts that say the same, or `lesson`, the
-/// lesson the dream draws from an outcome.
+/// the dream's merge of two world facts that say the same, or a
+/// [`dream_step`].
 struct Ask {
     tool: &'static str,
     args: Value,
@@ -965,28 +965,7 @@ impl Ask {
                     false => Err(lost("not folded".into())),
                 }
             }
-            "lesson" => {
-                let ready = service.ensure_init_inner().await.map_err(lost)?;
-                let (service, writes) = (service.clone(), ready.writes.clone());
-                let lesson = json!({"task": "Run the press", "aspect": "order", "polarity": "+",
-                                    "lesson": "paper before ink", "about": "the press",
-                                    "outcome": "success", "confidence": 0.8});
-                let model = crate::dream::run::preimage_tests::storable_claims::model(
-                    json!({"claims": []}),
-                    json!({"lessons": [lesson]}),
-                );
-                let write = async move {
-                    let mut memory = service.config.memory.clone();
-                    memory.lessons_synthesis_max_signals = 1;
-                    let caller = Default::default();
-                    crate::dream::lessons::synthesize_lessons(
-                        &service, &memory, &ready, &caller, "fixture", &model,
-                    )
-                    .await
-                };
-                writes.spawn(write).await.unwrap()
-            }
-            "outcomes" | "digest" => reads_the_session(bank, self.tool, || ()).await,
+            "outcomes" | "digest" | "lesson" => dream_step(bank, self.tool, || ()).await,
             tool => try_call(&bank.app, tool, self.args.clone()).await,
         }
     }
@@ -1014,10 +993,10 @@ fn lost(why: String) -> ToolError {
     crate::fact_set::internal(why)
 }
 
-/// The dream's step that has a model read a closed session from memory and
-/// saves what it makes of it: an outcome, or a digest. The model says
+/// The dream's step that saves an outcome or a digest a model made of a
+/// closed session, or a lesson it drew from an outcome. The model says
 /// whether it read [`NOTE`]; `asked` runs before each of its answers.
-async fn reads_the_session(
+async fn dream_step(
     bank: &Bank,
     step: &'static str,
     asked: impl Fn() + Send + 'static,
@@ -1033,15 +1012,29 @@ async fn reads_the_session(
             false => "Only the press was read.",
         };
         let outcome = json!({"task": "Clean the press", "outcome": "success", "detail": read});
-        (200, json!({"outcomes": [outcome], "digest": read}))
+        let lesson = json!({"task": "Run the press", "aspect": "order", "polarity": "+",
+                            "lesson": "paper before ink", "about": "the press",
+                            "outcome": "success", "confidence": 0.8});
+        (
+            200,
+            json!({"outcomes": [outcome], "digest": read, "lessons": [lesson]}),
+        )
     });
     let writes = ready.writes.clone();
     let run = async move {
         let mut cfg = service.runtime_config().dream.clone();
         cfg.digest_enabled = true;
+        let mut memory = service.config.memory.clone();
+        memory.lessons_synthesis_max_signals = 1;
         match step {
             "digest" => generate_digests_stage(&service, &cfg, &ready, &model).await,
-            _ => infer_outcomes_stage(&service, &ready, &model).await,
+            "outcomes" => infer_outcomes_stage(&service, &ready, &model).await,
+            "lesson" => {
+                let caller = Default::default();
+                let synthesis = crate::dream::lessons::synthesize_lessons;
+                synthesis(&service, &memory, &ready, &caller, "fixture", &model).await
+            }
+            other => unreachable!("{other}"),
         }
     };
     writes.spawn(run).await.unwrap()
@@ -1370,9 +1363,8 @@ async fn db_a_call_during_a_lost_commit_answer_never_works_from_old_memory() {
     let _flag = crate::txn::tests::TESTS.lock().await;
     let (door, through) = Door::before(&dsn).await;
     let mut failed = Vec::new();
-    // A dream's lesson reads the database first, and fails there. The first
-    // COMMIT of an undo saves no fact.
-    let cut = |p: &&Pair| p.second.tool != "lesson" && !p.first.undoes();
+    // The first COMMIT of an undo saves no fact.
+    let cut = |p: &&Pair| !p.first.undoes();
     for pair in pairs().iter().filter(cut) {
         // One after the other, undisturbed.
         let bank = pair.bank(&dsn, &model).await;
@@ -1545,56 +1537,55 @@ async fn db_a_call_behind_a_landed_save_works_from_what_it_saved() {
 }
 
 /// A forget is cut off after its COMMIT while the model writes a digest from
-/// the forgotten note, and no other call comes. The digest is not saved, and
-/// when the bank cannot be read the dream says so. The next dream writes one
-/// without the note.
+/// the forgotten note, or a lesson at the forgotten lesson's place, and no
+/// other call comes. The step reads the bank again before it saves: a digest
+/// waits for the next dream, a lesson is saved as after the forget. When the
+/// bank cannot be read the step saves nothing and says so, and the next
+/// dream does its work.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn db_a_digest_is_not_saved_from_a_note_forgotten_meanwhile() {
+async fn db_a_dream_sees_a_forget_cut_off_while_its_model_answers() {
     let dsn = test_dsn();
     let model = fixture_model();
     let _guard = DB.lock().await;
     let _flag = crate::txn::tests::TESTS.lock().await;
-    let pairs = pairs();
-    let pair = pairs.iter().find(|p| p.second.tool == "digest").unwrap();
-    let digests = async |bank: &Bank| {
-        let mut rows = rows_and_notes(bank).await;
-        rows.retain(|r| r.contains("Session digest"));
-        rows
-    };
-    for unreadable in [false, true] {
+    let steps = |p: &&Pair| matches!(p.second.tool, "digest" | "lesson");
+    for pair in pairs().iter().filter(steps) {
         let bank = pair.bank(&dsn, &model).await;
-        let (asked, mut waits) = tokio::sync::mpsc::unbounded_channel();
-        let (answer, answers) = std::sync::mpsc::channel::<()>();
-        let mut digest = Box::pin(reads_the_session(&bank, "digest", move || {
-            let _ = asked.send(());
-            let _ = answers.recv();
-        }));
-        tokio::select! {
-            _ = waits.recv() => {}
-            out = &mut digest => panic!("the model was not asked: {out:?}"),
-        }
-        crate::txn::lost_answer::arm(1);
-        pair.first.ask(&bank).await.unwrap_err();
-        let fails = &bank.shadow.service.reread_fails;
-        fails.store(unreadable, Ordering::SeqCst);
-        drop(answer);
-        let out = digest.await;
-        assert_eq!(unconfirmed(&out), unreadable, "{out:?}");
-        let none: [String; 0] = [];
-        assert_eq!(digests(&bank).await, none, "{out:?}");
-        // A refused dream leaves memory to the next call that reads the bank.
-        if !unreadable {
-            memory_is_the_bank(&bank).await.unwrap();
-        }
+        pair.first.ask(&bank).await.unwrap();
+        let between = rows_and_notes(&bank).await;
         pair.second.ask(&bank).await.unwrap();
-        let saved = digests(&bank).await;
-        assert!(
-            matches!(&saved[..], [d] if d.contains("Only the press was read.")),
-            "{saved:?}"
-        );
-        memory_is_the_bank(&bank).await.unwrap();
+        let after = rows_and_notes(&bank).await;
         bank.close().await;
+
+        for unreadable in [false, true] {
+            let at = format!("{}, the bank unreadable: {unreadable}", pair.name);
+            let bank = pair.bank(&dsn, &model).await;
+            let (asked, mut waits) = tokio::sync::mpsc::unbounded_channel();
+            let (answer, answers) = std::sync::mpsc::channel::<()>();
+            let mut step = Box::pin(dream_step(&bank, pair.second.tool, move || {
+                let _ = asked.send(());
+                let _ = answers.recv();
+            }));
+            tokio::select! {
+                _ = waits.recv() => {}
+                out = &mut step => panic!("{at}: the model was not asked: {out:?}"),
+            }
+            crate::txn::lost_answer::arm(1);
+            pair.first.ask(&bank).await.unwrap_err();
+            let fails = &bank.shadow.service.reread_fails;
+            fails.store(unreadable, Ordering::SeqCst);
+            drop(answer);
+            let out = step.await;
+            assert_eq!(unconfirmed(&out), unreadable, "{at}: {out:?}");
+            if unreadable || pair.second.tool == "digest" {
+                assert_eq!(rows_and_notes(&bank).await, between, "{at}: {out:?}");
+                pair.second.ask(&bank).await.unwrap();
+            }
+            assert_eq!(rows_and_notes(&bank).await, after, "{at}: {out:?}");
+            memory_is_the_bank(&bank).await.unwrap();
+            bank.close().await;
+        }
     }
 }
 
