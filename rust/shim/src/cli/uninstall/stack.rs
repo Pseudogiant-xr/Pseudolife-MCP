@@ -8,7 +8,7 @@
 //! volume of downloaded files that our own Compose files declare, and only
 //! while the volumes that hold the memory are known and it is none of them.
 //! Those two are `external` to Compose, so they never carry its labels.
-use super::files::{containers, docker};
+use super::files::{cause, containers, docker};
 use super::{Machine, Plan};
 use crate::cli::update::{
     DAEMON_CONTAINER, automatic_rollback, checkout_release_version, connection_fields, engine,
@@ -371,7 +371,7 @@ fn inspect(names: &[String]) -> Result<Vec<Value>, String> {
     words.extend(names.iter().map(String::as_str));
     let (code, said) = docker(&words, None);
     if code != 0 {
-        return Err(said.lines().next().unwrap_or_default().trim().to_owned());
+        return Err(cause(&said));
     }
     serde_json::from_str(&said).map_err(|_| "Docker's answer could not be read".into())
 }
@@ -616,8 +616,31 @@ fn password(containers: &[Value]) -> Result<(String, String, bool), String> {
     } else {
         Err(format!(
             "the bank did not accept the password that its server uses ({})",
-            last(&said)
+            not_let_in(postgres, &said)
         ))
+    }
+}
+
+/// Why PostgreSQL did not let `psql` in, which `said` this: the state of its
+/// container, a reason of its own that is known here, or what Docker gives.
+fn not_let_in(postgres: &Value, said: &str) -> String {
+    const KNOWN: [&str; 4] = [
+        "password authentication failed",
+        "the database system is starting up",
+        "the database system is shutting down",
+        "Connection refused",
+    ];
+    for (state, shown) in [("Restarting", "restarting"), ("Paused", "paused")] {
+        if postgres["State"][state] == true {
+            return format!("its container is {shown}");
+        }
+    }
+    if let Some(known) = KNOWN.iter().find(|known| said.contains(**known)) {
+        (*known).into()
+    } else if said.contains("psql: ") {
+        format!("docker logs {} shows why", name(postgres))
+    } else {
+        cause(said)
     }
 }
 
@@ -927,7 +950,7 @@ fn list(words: &[&str]) -> Result<Vec<String>, String> {
             .filter(|line| !line.is_empty())
             .map(str::to_owned)
             .collect()),
-        (_, said) => Err(format!("Docker did not answer: {}", last(&said))),
+        (_, said) => Err(format!("Docker did not answer: {}", cause(&said))),
     }
 }
 
@@ -998,7 +1021,7 @@ fn images(record: &Record, needed: Option<&str>, going: &[String]) -> Result<Vec
                 found.push(name.clone());
             }
         } else if !said.to_lowercase().contains("no such") {
-            return Err(format!("Docker did not answer: {}", last(&said)));
+            return Err(format!("Docker did not answer: {}", cause(&said)));
         }
     }
     if let Some(state) = &record.state {
@@ -1055,7 +1078,7 @@ fn remove_models(record: &Record) -> Result<(), String> {
         if code != 0 {
             return Err(format!(
                 "the volume {name} could not be removed ({}). It holds only downloaded models; see what uses it with: docker ps --all --filter volume={name}",
-                last(&said)
+                cause(&said)
             ));
         }
         crate::fault::point();
@@ -1113,16 +1136,12 @@ fn remove_keepers(machine: &Machine) -> Result<(), String> {
         let (code, said) = docker(&["rm", "--force", &name], None);
         if code != 0 {
             return Err(format!(
-                "Docker could not remove the container {name} ({})",
-                last(&said)
+                "Docker could not remove the container {name} ({}). To see why, run: docker rm --force {name}",
+                cause(&said)
             ));
         }
     }
     Ok(())
-}
-
-fn last(said: &str) -> &str {
-    said.lines().last().unwrap_or_default().trim()
 }
 
 fn names(containers: &[Value]) -> Vec<String> {
@@ -1203,9 +1222,10 @@ fn take_away(names: &[String]) -> Result<(), String> {
         let (code, said) = docker(&words, None);
         if code != 0 {
             return Err(format!(
-                "Docker could not {} the containers ({})",
+                "Docker could not {0} the containers ({1}). To see why, run: docker {0} {2}",
                 verb[0],
-                last(&said)
+                cause(&said),
+                names.join(" ")
             ));
         }
         crate::fault::point();
@@ -1359,8 +1379,8 @@ fn look<'a>(machine: &'a Machine, plan: &mut Plan<'a>, running: &[String]) -> Re
                 let (code, said) = docker(&["network", "rm", &name], None);
                 if code != 0 {
                     return Err(format!(
-                        "the network {name} could not be removed ({})",
-                        last(&said)
+                        "the network {name} could not be removed ({}). See what uses it with: docker network inspect {name}",
+                        cause(&said)
                     ));
                 }
             }

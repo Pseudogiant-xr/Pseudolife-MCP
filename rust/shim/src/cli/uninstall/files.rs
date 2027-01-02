@@ -55,6 +55,24 @@ pub(super) fn docker(
     crate::cli::update::run_cli(&argv, environment, longest, false)
 }
 
+/// The cause that Docker gives for a failure, in plain words.
+pub(super) fn cause(said: &str) -> String {
+    use crate::pg::resolution::{plain_cause, plain_words};
+    // What the engine answered is about one thing that it has, and `docker
+    // version` shows nothing of that, unless it does not take this client.
+    let answered = said.lines().any(|line| {
+        line.trim_start()
+            .strip_prefix("Error response from daemon: ")
+            .is_some_and(|rest| !rest.starts_with("client version"))
+    });
+    let words = if answered {
+        plain_words(said)
+    } else {
+        plain_cause(said)
+    };
+    words.unwrap_or_else(|| "docker version shows why".into())
+}
+
 /// Which of our containers Docker has here, running or not; nothing where
 /// there is no Docker, as far as this shell can find it.
 pub(super) fn containers() -> Result<Option<Vec<String>>, String> {
@@ -76,7 +94,7 @@ pub(super) fn containers() -> Result<Option<Vec<String>>, String> {
     if said.contains(crate::cli::update::seams::MISSING) {
         return Ok(None);
     }
-    Err(said.lines().next().unwrap_or_default().trim().to_owned())
+    Err(cause(&said))
 }
 
 /// Why nobody can say that the Docker in use is this computer's own. Another
@@ -88,17 +106,15 @@ pub(super) fn docker_elsewhere() -> Option<String> {
         &["context", "inspect", "-f", "{{.Endpoints.docker.Host}}"],
         None,
     );
-    let endpoint = said.trim();
-    match crate::cli::entries::own_bank::on_this_machine(endpoint).filter(|_| code == 0) {
-        Some(true) => None,
-        Some(false) => Some(format!(
-            "works at {endpoint}, which can be another computer"
-        )),
-        None => Some(format!(
-            "does not say that it works on this computer (docker context inspect: {})",
-            said.lines().last().unwrap_or_default().trim()
-        )),
+    if code != 0 {
+        return Some(format!("does not say where it works ({})", cause(&said)));
     }
+    let endpoint = said.trim();
+    if endpoint.is_empty() {
+        return Some("does not say where it works".into());
+    }
+    (crate::cli::entries::own_bank::on_this_machine(endpoint) != Some(true))
+        .then(|| "works at another address than this computer's own socket or pipe".into())
 }
 
 pub(super) const GROUP: &str = "Files";

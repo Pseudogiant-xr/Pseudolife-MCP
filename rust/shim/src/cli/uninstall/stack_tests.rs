@@ -2,6 +2,29 @@
 use super::*;
 use serde_json::json;
 
+/// `docker version` shows more only of a Docker that did not take the command.
+#[test]
+fn the_cause_that_docker_gives_comes_with_a_way_to_the_rest() {
+    for (said, told) in [
+        (
+            "Error response from daemon: remove a_b: volume is in use - [1]",
+            "Error response from daemon: remove ...",
+        ),
+        (
+            "Error response from daemon: client version 1.43 is too old. Minimum supported API version is 1.44",
+            "Error response from daemon: client version ...; docker version shows the rest",
+        ),
+        (
+            "WARNING: x\nCannot connect to the Docker daemon at unix:///x.sock. Is the docker daemon running?",
+            "Cannot connect to the Docker daemon at ...; docker version shows the rest",
+        ),
+        ("command timed out", "command timed out"),
+        ("", "docker version shows why"),
+    ] {
+        assert_eq!(cause(said), told, "{said}");
+    }
+}
+
 /// The volumes that a Compose file declares, each with whether it is external.
 fn declared(text: &str) -> Vec<(String, bool)> {
     let mut found: Vec<(String, bool)> = Vec::new();

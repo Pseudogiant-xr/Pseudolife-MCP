@@ -3385,26 +3385,15 @@ fn only_looked(home: &Home) {
 #[test]
 fn a_bank_in_the_docker_of_another_computer_stays_whole() {
     let recorded = ".pseudolife-mcp/update-engine/docker-compose.release-accepted.json";
+    let another = "works at another address than this computer's own socket or pipe";
     for (endpoint, said) in [
-        (
-            "tcp://192.0.2.7:2375",
-            "works at tcp://192.0.2.7:2375, which can be another computer",
-        ),
-        ("ssh://someone@box.invalid", "which can be another computer"),
+        ("tcp://192.0.2.7:2375", another),
+        ("ssh://someone@box.invalid", another),
         // It can be a tunnel.
-        (
-            "tcp://127.0.0.1:2375",
-            "does not say that it works on this computer",
-        ),
-        (
-            "tcp://localhost:2375",
-            "does not say that it works on this computer",
-        ),
-        (
-            "npipe:////box/pipe/docker_engine",
-            "does not say that it works on this computer",
-        ),
-        ("", "does not say that it works on this computer"),
+        ("tcp://127.0.0.1:2375", another),
+        ("tcp://localhost:2375", another),
+        ("npipe:////box/pipe/docker_engine", another),
+        ("", "does not say where it works"),
     ] {
         for installed in [true, false] {
             let home = Home::with_a_bank();
@@ -3436,6 +3425,198 @@ fn a_bank_in_the_docker_of_another_computer_stays_whole() {
     }
 }
 
+/// A message names the cause in plain words.
+#[cfg(unix)]
+fn in_plain_words(text: &str) {
+    for part in ["someone", "pw1", "192.0.2.1", "docker.sock"] {
+        assert!(!text.contains(part), "{part}: {text}");
+    }
+}
+
+/// The docker program fails from its `$from`th call on with the line in
+/// `things/said`.
+#[cfg(unix)]
+fn failing_docker() -> String {
+    DOCKER.replace(
+        "case \"$1 $2\" in\n",
+        "n=$(($(cat \"$s/calls\" 2>/dev/null || echo 0) + 1)); echo $n > \"$s/calls\"\n[ $n -lt \"$(cat \"$s/from\")\" ] || { cat \"$s/said\" >&2; exit 1; }\ncase \"$1 $2\" in\n",
+    )
+}
+
+/// What Docker 29.10 prints, and the cause in it.
+#[cfg(unix)]
+const SAID: [(&str, &str); 4] = [
+    (
+        "failed to connect to the docker API at tcp://tcp:2375//someone:pw1@192.0.2.1:2375: lookup tcp on 192.0.2.1:53: no such host",
+        "failed to connect to the docker API at ...: no such host",
+    ),
+    (
+        "\nFailed to initialize: unable to resolve docker endpoint: invalid bind address format: http://someone:pw1@192.0.2.1:1",
+        "invalid bind address format: ...; docker version shows the rest",
+    ),
+    (
+        "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock",
+        "permission denied while trying to connect to the docker API at ...",
+    ),
+    (
+        "tcp//someone:pw1@192.0.2.1:2375",
+        "docker version shows why",
+    ),
+];
+
+#[cfg(unix)]
+#[test]
+fn uninstall_names_the_cause_that_docker_gives() {
+    for (said, cause) in SAID {
+        // The list of containers, and the question where Docker is.
+        for from in ["1", "2"] {
+            let home = Home::with_a_bank();
+            home.docker(&failing_docker());
+            home.write("stand-in/things/said", said);
+            home.write("stand-in/things/from", from);
+            for (arguments, code) in [
+                (&["--dry-run"][..], 2),
+                (&["--yes"], 2),
+                (&["--dry-run", "--clients-only"], 0),
+                (&["--yes", "--clients-only"], 0),
+            ] {
+                home.write("stand-in/things/calls", "0");
+                let (ended, text) = home.run(arguments);
+                assert_eq!(ended, code, "{said} {from} {arguments:?}: {text}");
+                assert!(text.contains(cause), "{said} {from} {arguments:?}: {text}");
+                in_plain_words(&text);
+            }
+        }
+    }
+    // No record of a bank, and an app that names this computer's own address.
+    let home = Home::new();
+    home.install();
+    home.change(".claude.json", "bank.example.com", "127.0.0.1");
+    home.docker(&failing_docker());
+    home.write("stand-in/things/said", SAID[0].0);
+    home.write("stand-in/things/from", "1");
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains(SAID[0].1), "{text}");
+    in_plain_words(&text);
+}
+
+/// Docker can go away at any call, and each has words of its own about that.
+#[cfg(unix)]
+#[test]
+fn a_docker_that_goes_away_at_any_call_is_told_in_plain_words() {
+    let run = |from: usize| {
+        let home = Home::with_a_bank();
+        home.docker(&failing_docker());
+        home.write("stand-in/things/said", SAID[0].0);
+        home.write("stand-in/things/from", &from.to_string());
+        let (code, text) = home.run(&["--yes"]);
+        let calls: usize = home.read("stand-in/things/calls").trim().parse().unwrap();
+        (code, text, calls)
+    };
+    let (code, text, calls) = run(usize::from(u16::MAX));
+    assert_eq!(code, 0, "{text}");
+    assert!(calls > 20, "{calls}");
+    // Each run is a process of its own, so four can go at a time.
+    let some = |first: usize| {
+        (first..=calls)
+            .step_by(4)
+            .filter(|from| {
+                let (_, text, _) = run(*from);
+                in_plain_words(&text);
+                text.contains(SAID[0].1)
+            })
+            .count()
+    };
+    let named: usize = std::thread::scope(|scope| {
+        let all: Vec<_> = (1..=4)
+            .map(|first| scope.spawn(move || some(first)))
+            .collect();
+        all.into_iter().map(|part| part.join().unwrap()).sum()
+    });
+    assert!(named > calls / 2, "{named} of {calls}");
+}
+
+/// Docker at another address is refused, and the message says why.
+#[cfg(unix)]
+#[test]
+fn a_docker_at_another_address_is_told_in_plain_words() {
+    for endpoint in [
+        "tcp://tcp:2375//someone:pw1@192.0.2.1:2375",
+        "ssh://someone:pw1@192.0.2.1",
+        "tcp//someone:pw1@192.0.2.1:2375",
+    ] {
+        let home = Home::with_a_bank();
+        home.write("stand-in/things/endpoint", endpoint);
+        for (arguments, code) in [
+            (&["--dry-run"][..], 2),
+            (&["--yes"], 2),
+            (&["--dry-run", "--clients-only"], 0),
+            (&["--yes", "--clients-only"], 0),
+        ] {
+            let (ended, text) = home.run(arguments);
+            assert_eq!(ended, code, "{endpoint} {arguments:?}: {text}");
+            assert!(
+                text.contains("works at another address than this computer's own socket or pipe"),
+                "{endpoint} {arguments:?}: {text}"
+            );
+            in_plain_words(&text);
+        }
+    }
+}
+
+/// Why PostgreSQL did not let the command in: its known reasons and the two
+/// states of its container are named.
+#[cfg(unix)]
+#[test]
+fn a_bank_that_does_not_open_is_told_in_plain_words() {
+    let failed = "psql: error: connection to server at \"192.0.2.1\", port 5432 failed: ";
+    for (said, state, cause) in [
+        (
+            format!("{failed}FATAL:  password authentication failed for user \"someone\""),
+            "",
+            "(password authentication failed)",
+        ),
+        (
+            format!("{failed}FATAL:  the database system is shutting down"),
+            "",
+            "(the database system is shutting down)",
+        ),
+        (
+            format!("{failed}someone:pw1"),
+            "",
+            "(docker logs pseudolife-mcp-postgres shows why)",
+        ),
+        (
+            "Error response from daemon: Container 192.0.2.1 is restarting".into(),
+            "Restarting",
+            "(its container is restarting)",
+        ),
+        (
+            "Error response from daemon: container someone is paused".into(),
+            "Paused",
+            "(its container is paused)",
+        ),
+        (SAID[0].0.into(), "", SAID[0].1),
+    ] {
+        let home = Home::with_a_bank();
+        home.write("stand-in/things/said", &said);
+        if !state.is_empty() {
+            home.change(
+                "stand-in/things/c/pseudolife-mcp-postgres",
+                "\"Running\":true",
+                &format!("\"Running\":true,\"{state}\":true"),
+            );
+        }
+        home.docker(&DOCKER.replace(
+            "\"exec -e\") ",
+            "\"exec -e\") cat \"$s/said\" >&2; exit 2; ",
+        ));
+        refuses_what_is_in_docker(&home, cause);
+        in_plain_words(&home.run(&["--dry-run"]).1);
+    }
+}
+
 /// An answer with an error is none, whatever it says.
 #[cfg(unix)]
 #[test]
@@ -3445,7 +3626,7 @@ fn a_docker_that_fails_to_say_where_it_is_stops_it_first() {
         "\"context inspect\") ",
         "\"context inspect\") echo unix:///var/run/docker.sock; exit 1; ",
     ));
-    refuses_what_is_in_docker(&home, "does not say that it works on this computer");
+    refuses_what_is_in_docker(&home, "does not say where it works");
 }
 
 /// The question can wait for long. Docker is asked again before the last
@@ -3458,7 +3639,7 @@ fn a_docker_that_was_switched_after_the_list_gets_no_backup() {
         "\"context inspect\") ",
         "\"context inspect\") [ ! -e \"$s/asked\" ] || { echo tcp://192.0.2.7:2375; exit 0; }; touch \"$s/asked\"; ",
     ));
-    refuses_what_is_in_docker(&home, "which can be another computer");
+    refuses_what_is_in_docker(&home, "can be another computer's");
     assert!(!home.read("stand-in/things/log").contains("last-backup"));
 }
 
@@ -3522,7 +3703,7 @@ fn a_docker_elsewhere_does_not_prove_that_the_bank_is_gone() {
         let before = (in_docker(&home), home.files());
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 2, "{noted}: {text}");
-        assert!(text.contains("which can be another computer"), "{text}");
+        assert!(text.contains("can be another computer's"), "{text}");
         assert!(before == (in_docker(&home), home.files()), "{text}");
         only_looked(&home);
     }
