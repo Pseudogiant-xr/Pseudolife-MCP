@@ -1,8 +1,8 @@
-<!-- i18n-sync: v21 -->
+<!-- i18n-sync: v22 -->
 
 # Pseudolife-MCP
 
-[README original em inglês](../../README.md) — sincronizado: v21 (2026-12-28)
+[README original em inglês](../../README.md) — sincronizado: v22 (2026-12-31)
 
 **Uma única memória de longo prazo que todos os seus agentes de programação compartilham, no seu próprio computador.**
 
@@ -102,8 +102,8 @@ Se um passo falhar: [Troubleshooting](../guide/troubleshooting.md).
 
 ## Como remover
 
-A remoção é manual, e nada nela apaga a sua memória a menos que você
-mande. A ordem dos passos importa:
+`pseudolife-mcp uninstall` mostra o que sai e o que fica, e pergunta uma
+única vez. A sua memória fica:
 [Remove Pseudolife](../guide/install-and-move.md#remove-pseudolife).
 
 ## Documentação (inglês)

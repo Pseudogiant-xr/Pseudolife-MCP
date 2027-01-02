@@ -1,8 +1,8 @@
-<!-- i18n-sync: v21 -->
+<!-- i18n-sync: v22 -->
 
 # Pseudolife-MCP
 
-[영어 원본 README](../../README.md)와 동기화된 버전: v21 (2026-12-28)
+[영어 원본 README](../../README.md)와 동기화된 버전: v22 (2026-12-31)
 
 **모든 코딩 에이전트가 함께 쓰는 하나의 장기 메모리, 내 컴퓨터에서.**
 
@@ -101,8 +101,8 @@ pseudolife-mcp doctor
 
 ## 제거하는 방법
 
-제거는 직접 손으로 하며, 사용자가 지시하지 않는 한 그 어떤 단계도 메모리를
-삭제하지 않습니다. 단계의 순서가 중요합니다:
+`pseudolife-mcp uninstall`은 무엇을 제거하고 무엇을 남기는지 보여 주고 한 번만
+묻습니다. 메모리는 그대로 남습니다:
 [Remove Pseudolife](../guide/install-and-move.md#remove-pseudolife).
 
 ## 문서 (영어)

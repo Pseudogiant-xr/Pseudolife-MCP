@@ -1,7 +1,8 @@
 //! Pseudolife's own folder: logins, records and logs go; whatever holds
 //! memory, and whatever this list does not know, stays and is named.
-use super::apps::{link_to, not_through_links, remove_empty, remove_folder};
+use super::apps::{holds_data, link_to, near_data, not_through_links, remove_empty, remove_folder};
 use super::{Machine, Plan};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The containers of a bank that runs on this computer.
@@ -33,13 +34,48 @@ fn ours(line: &str) -> Option<&str> {
     .then_some(name)
 }
 
-/// Which of our containers Docker has here, running or not. A computer
-/// without Docker has none.
-pub(super) fn containers() -> Result<Vec<String>, String> {
-    let docker = std::env::var("PSEUDOLIFE_DOCKER")
+/// Runs Docker and gives its exit code and what it said.
+pub(super) fn docker(
+    words: &[&str],
+    environment: Option<&BTreeMap<String, String>>,
+) -> (i32, String) {
+    let program = std::env::var("PSEUDOLIFE_DOCKER")
         .ok()
         .filter(|docker| !docker.is_empty())
         .unwrap_or_else(|| "docker".into());
+    let argv: Vec<String> = std::iter::once(program)
+        .chain(words.iter().map(|word| (*word).to_owned()))
+        .collect();
+    // Postgres can take a minute to end by itself.
+    let longest = if words.first() == Some(&"stop") {
+        240
+    } else {
+        60
+    };
+    crate::cli::update::run_cli(&argv, environment, longest, false)
+}
+
+/// The cause that Docker gives for a failure, in plain words.
+pub(super) fn cause(said: &str) -> String {
+    use crate::pg::resolution::{plain_cause, plain_words};
+    // What the engine answered is about one thing that it has, and `docker
+    // version` shows nothing of that, unless it does not take this client.
+    let answered = said.lines().any(|line| {
+        line.trim_start()
+            .strip_prefix("Error response from daemon: ")
+            .is_some_and(|rest| !rest.starts_with("client version"))
+    });
+    let words = if answered {
+        plain_words(said)
+    } else {
+        plain_cause(said)
+    };
+    words.unwrap_or_else(|| "docker version shows why".into())
+}
+
+/// Which of our containers Docker has here, running or not; nothing where
+/// there is no Docker, as far as this shell can find it.
+pub(super) fn containers() -> Result<Option<Vec<String>>, String> {
     let format = [
         "com.docker.compose.project",
         "com.docker.compose.service",
@@ -49,16 +85,39 @@ pub(super) fn containers() -> Result<Vec<String>, String> {
     .fold(String::from("{{.Names}}"), |format, label| {
         format!("{format}\t{{{{.Label \"{label}\"}}}}")
     });
-    let argv = [&docker, "ps", "--all", "--format", &format].map(str::to_owned);
-    let (code, said) = crate::cli::update::run_cli(&argv, None, 30, false);
+    let (code, said) = docker(&["ps", "--all", "--format", &format], None);
     if code == 0 {
-        return Ok(said.lines().filter_map(ours).map(str::to_owned).collect());
+        return Ok(Some(
+            said.lines().filter_map(ours).map(str::to_owned).collect(),
+        ));
     }
     if said.contains(crate::cli::update::seams::MISSING) {
-        return Ok(Vec::new());
+        return Ok(None);
     }
-    Err(said.lines().next().unwrap_or_default().trim().to_owned())
+    Err(cause(&said))
 }
+
+/// Why nobody can say that the Docker in use is this computer's own. Another
+/// computer's has containers and volumes of the same names as ours. The rule
+/// is that of the installers: a socket or a pipe is taken for ours, and a port,
+/// which can be a tunnel, is not.
+pub(super) fn docker_elsewhere() -> Option<String> {
+    let (code, said) = docker(
+        &["context", "inspect", "-f", "{{.Endpoints.docker.Host}}"],
+        None,
+    );
+    if code != 0 {
+        return Some(format!("does not say where it works ({})", cause(&said)));
+    }
+    let endpoint = said.trim();
+    if endpoint.is_empty() {
+        return Some("does not say where it works".into());
+    }
+    (crate::cli::entries::own_bank::on_this_machine(endpoint) != Some(true))
+        .then(|| "works at another address than this computer's own socket or pipe".into())
+}
+
+pub(super) const GROUP: &str = "Files";
 
 /// What a name in Pseudolife's folder is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +130,10 @@ enum Item {
     Bank,
     /// The user made it a link, so what is behind it can be theirs.
     Link,
+    /// The records of the bank's programs in Docker; they go with those.
+    Stack,
+    /// What opens a bank again whose programs are gone.
+    Kept,
     Unknown,
 }
 
@@ -92,10 +155,13 @@ fn item(name: &str) -> Item {
         | "unattended-update.log"
         | "unattended-attended-releases"
         | "extractor-shims.env" => Item::Working,
-        "backups" | "documents" | "moves" | "update-engine" | "compose" | "embedded_pg"
-        | "ownership-repair" => Item::Bank,
+        "backups" | "documents" | "moves" | "embedded_pg" | "ownership-repair" => Item::Bank,
+        "update-engine" | "compose" | "extractor-move" => Item::Stack,
         // Whether the bank has its daily backup and its volumes are kept.
-        _ if name.starts_with("backup-job.") || name.starts_with("keep-volumes.") => Item::Bank,
+        _ if name.starts_with("backup-job.") || name.starts_with("keep-volumes.") => Item::Stack,
+        // Whose the backups in `backups` are.
+        "backup-computer.json" => Item::Bank,
+        "kept-bank" => Item::Kept,
         _ if name.ends_with(".token") => Item::Login,
         _ if name.starts_with("extractor-shims.env.")
             || name.starts_with(".extractor-shims.env.")
@@ -110,12 +176,10 @@ fn item(name: &str) -> Item {
 
 /// What is in our own folder, by name.
 fn found(machine: &Machine) -> Vec<(PathBuf, Item)> {
-    if machine.own_is_link() {
+    // In the folder that the variable names, nothing of ours is looked for.
+    if machine.own_is_link() || near_data(&machine.own()) && !holds_data(&machine.own()) {
         return Vec::new();
     }
-    let theirs = machine
-        .elsewhere()
-        .and_then(|folder| std::fs::canonicalize(folder).ok());
     let mut found: Vec<_> = std::fs::read_dir(machine.own())
         .into_iter()
         .flatten()
@@ -128,10 +192,12 @@ fn found(machine: &Machine) -> Vec<(PathBuf, Item)> {
                 item => item,
             };
             // The user's folder can be below ours.
-            let holds = theirs.as_ref().is_some_and(|theirs| {
-                std::fs::canonicalize(entry.path()).is_ok_and(|path| theirs.starts_with(path))
-            });
-            Some((entry.path(), if holds { Item::Unknown } else { item }))
+            let item = if near_data(&entry.path()) {
+                Item::Unknown
+            } else {
+                item
+            };
+            Some((entry.path(), item))
         })
         .collect();
     found.sort_by(|a, b| a.0.cmp(&b.0));
@@ -140,7 +206,7 @@ fn found(machine: &Machine) -> Vec<(PathBuf, Item)> {
 
 /// The folder for caches, and where in it the extractors note the settings
 /// they run with.
-fn settings_notes() -> Option<(PathBuf, PathBuf)> {
+pub(super) fn settings_notes() -> Option<(PathBuf, PathBuf)> {
     // Windows itself answers with the signed-in user's folder, also where the
     // environment names another one, as it does in tests.
     let named = std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows));
@@ -152,8 +218,9 @@ fn settings_notes() -> Option<(PathBuf, PathBuf)> {
     Some((cache, notes))
 }
 
-pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
-    const GROUP: &str = "Files";
+/// `bank`: this computer has one of its own. `stack`: its programs go, and
+/// their records with them.
+pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>, bank: bool, stack: bool) {
     let all = found(machine);
     let shown = machine.shown(&machine.own());
     if all
@@ -166,7 +233,9 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
         ));
     }
     let mut remove = |what: String, wanted: Item| {
-        if all.iter().any(|(_, item)| *item == wanted) {
+        let goes: Vec<_> = all.iter().filter(|(_, item)| *item == wanted).collect();
+        if !goes.is_empty() {
+            super::backups::stop(plan, goes.into_iter().map(|(path, _)| path));
             plan.step(GROUP, what, move || {
                 for (path, item) in found(machine) {
                     if item == wanted {
@@ -180,11 +249,15 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
     };
     remove(format!("logs and records in {shown}"), Item::Working);
     remove(format!("this computer's logins in {shown}"), Item::Login);
+    if stack {
+        remove(format!("the bank's update records in {shown}"), Item::Stack);
+    }
     let notes = settings_notes().and_then(|(cache, notes)| {
         let mut mine = not_through_links(machine, plan, GROUP, &cache, vec![notes]);
         Some((cache, mine.pop()?))
     });
     if let Some((cache, notes)) = notes {
+        super::backups::stop(plan, [&notes]);
         plan.step(
             GROUP,
             format!("records in {}", machine.shown(&notes)),
@@ -198,7 +271,7 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             },
         );
     }
-    if all.iter().any(|(_, item)| *item == Item::Login) {
+    if !bank && all.iter().any(|(_, item)| *item == Item::Login) {
         plan.notes.push(
             "The bank itself is not touched. To use it from this computer again, you need a new pairing code: run pseudolife-mcp invite on the bank's computer.".into(),
         );
@@ -210,7 +283,12 @@ pub(super) fn add<'a>(machine: &'a Machine, plan: &mut Plan<'a>) {
             .collect::<Vec<_>>()
     };
     for path in list(Item::Bank) {
-        plan.stays(GROUP, format!("{path} (it belongs to a memory bank)"));
+        plan.stays("Your memory", path);
+    }
+    if !stack {
+        for path in list(Item::Stack) {
+            plan.stays(GROUP, format!("{path} (it belongs to a memory bank)"));
+        }
     }
     let unknown = list(Item::Unknown);
     if !unknown.is_empty() {

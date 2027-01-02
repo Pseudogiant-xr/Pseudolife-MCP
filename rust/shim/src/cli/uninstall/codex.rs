@@ -553,8 +553,7 @@ fn market_stays(config: &Path) -> bool {
 /// `<Codex home>/pseudolife` and the plugin's copies.
 fn folder_plan<'a>(machine: &'a Machine, plan: &mut Plan<'a>, home: &Path) {
     let own = home.join("pseudolife");
-    let own_is_ours =
-        !apps::not_through_links(machine, plan, GROUP, home, vec![own.clone()]).is_empty();
+    let own_is_ours = !apps::removable(machine, plan, GROUP, home, vec![own.clone()]).is_empty();
     let names: Vec<String> = std::fs::read_dir(&own)
         .into_iter()
         .flatten()
@@ -588,8 +587,8 @@ fn folder_plan<'a>(machine: &'a Machine, plan: &mut Plan<'a>, home: &Path) {
         paths.extend(came);
     }
     let mine = mine.iter().map(|name| own.join(name)).collect();
-    let mine = apps::not_through_links(machine, plan, GROUP, home, mine);
-    let mut paths = apps::not_through_links(machine, plan, GROUP, home, paths);
+    let mine = apps::removable(machine, plan, GROUP, home, mine);
+    let mut paths = apps::removable(machine, plan, GROUP, home, paths);
     let mut shown: Vec<String> = paths.iter().map(|path| machine.shown(path)).collect();
     let empty = std::fs::read_dir(&own).is_ok_and(|mut names| names.next().is_none());
     if own_is_ours && (!mine.is_empty() || empty || own.join(LOCK_NAME).exists()) {

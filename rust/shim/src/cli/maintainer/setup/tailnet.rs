@@ -199,6 +199,76 @@ fn truthy(v: &Value) -> bool {
         Value::Number(v) => v.as_f64() != Some(0.0),
     }
 }
+/// The HTTPS ports of this computer's tailnet name that lead to `port`: with
+/// `true` as this command set them up, with `false` where the user has set
+/// something else on them, too.
+fn served(config: &Value, port: u16) -> Vec<(u16, bool)> {
+    config["Web"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(address, site)| {
+            let (dns, https) = address.rsplit_once(':')?;
+            let https = https.parse().ok()?;
+            let ours = state(config, https, dns, port).0 == "ours";
+            let leads_here = site["Handlers"]["/"]["Proxy"] == format!("http://127.0.0.1:{port}");
+            (ours || leads_here).then_some((https, ours))
+        })
+        .collect()
+}
+async fn serves_here(port: u16) -> Result<Option<(Tailnet, Vec<(u16, bool)>)>> {
+    let Some(binary) = system::tailscale()? else {
+        return Ok(None);
+    };
+    let ts = Tailnet {
+        binary,
+        dns: String::new(),
+        certs: Vec::new(),
+    };
+    let ports = served(&configuration(&ts).await?, port);
+    Ok(Some((ts, ports)))
+}
+fn blocking<T>(work: impl Future<Output = Result<T>>) -> std::result::Result<T, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?
+        .block_on(work)
+        .map_err(|error| error.to_string())
+}
+/// Where Tailscale serves the Console on this computer's `port` ([`served`]).
+pub(crate) fn console_serves(port: u16) -> std::result::Result<Vec<(u16, bool)>, String> {
+    Ok(blocking(serves_here(port))?.map_or_else(Vec::new, |(_, ports)| ports))
+}
+/// Takes the serve on port `https` back off when it still is this command's.
+pub(crate) fn remove_console_serve(https: u16, port: u16) -> std::result::Result<(), String> {
+    blocking(async {
+        let Some((ts, ports)) = serves_here(port).await? else {
+            return Ok(());
+        };
+        if !ports.contains(&(https, true)) {
+            return Ok(());
+        }
+        let option = format!("--https={https}");
+        let output = call(&ts.binary, &["serve", &option, "off"]).await;
+        let left = served(&configuration(&ts).await?, port);
+        if !left.contains(&(https, true)) {
+            return Ok(());
+        }
+        Err(Error::refused(if refused_for_this_user(&output) {
+            format!(
+                "tailscale refused the change for this user ({}): {}",
+                output.detail(),
+                permission_fix(std::env::consts::OS)
+            )
+        } else {
+            format!(
+                "tailscale did not take the Console's address back ({}). Run `tailscale serve --https={https} off` yourself to see why",
+                output.detail()
+            )
+        }))
+    })
+}
 pub(super) async fn off(ts: &Tailnet, https: u16) -> bool {
     call(&ts.binary, &["serve", &format!("--https={https}"), "off"])
         .await
@@ -225,6 +295,18 @@ pub(crate) fn permission_fix(os: &str) -> &'static str {
         }
     }
 }
+/// Wordings of a refused change. "must be root/admin" is matched only so a
+/// refusal worded that way is still recognised as a permission one: it
+/// appears in the line only as Tailscale's own quoted detail, and the fix
+/// given after it names no root step, because forwarding a port needs none
+/// (see [`permission_fix`]).
+fn refused_for_this_user(output: &system::Output) -> bool {
+    let permission = regex::Regex::new(
+        r"(?i)access denied|permission denied|not permitted|--operator\b|unauthori[sz]ed|must be (?:root|admin)",
+    )
+    .unwrap();
+    output.code != 0 && permission.is_match(&output.err)
+}
 pub(super) async fn serve(ts: &Tailnet, https: u16, port: u16) -> Result<()> {
     let output = call(
         &ts.binary,
@@ -236,16 +318,7 @@ pub(super) async fn serve(ts: &Tailnet, https: u16, port: u16) -> Result<()> {
         ],
     )
     .await;
-    // Wordings of a refused change. "must be root/admin" is matched only so
-    // a refusal worded that way is still recognised as a permission one: it
-    // appears in the line only as Tailscale's own quoted detail, and the fix
-    // given after it names no root step, because forwarding a port needs
-    // none (see `permission_fix`).
-    let permission = regex::Regex::new(
-        r"(?i)access denied|permission denied|not permitted|--operator\b|unauthori[sz]ed|must be (?:root|admin)",
-    )
-    .unwrap();
-    if output.code != 0 && permission.is_match(&output.err) {
+    if refused_for_this_user(&output) {
         return Err(Error::refused(format!(
             "tailscale refused the change for this user ({}): {}",
             output.detail(),
@@ -334,5 +407,20 @@ mod tests {
             "foreign"
         );
         assert_eq!(state(&json!({}), 8443, "node.invalid", 8765).0, "none");
+    }
+    #[test]
+    fn a_serve_that_leads_to_the_console_is_found_by_where_it_leads() {
+        let site = |proxy: &str| json!({"Handlers":{"/":{"Proxy":proxy}}});
+        let mut config = json!({
+            "TCP": {"443":{"HTTPS":true}, "8443":{"HTTPS":true}, "9443":{"HTTPS":true}},
+            "Web": {
+                "node.invalid:443": site("http://127.0.0.1:3000"),
+                "node.invalid:8443": site("http://127.0.0.1:8765"),
+                "node.invalid:9443": site("http://127.0.0.1:8765"),
+            },
+        });
+        config["Web"]["node.invalid:9443"]["Handlers"]["/mine"] = json!({"Text":"mine"});
+        assert_eq!(served(&config, 8765), [(8443, true), (9443, false)]);
+        assert!(served(&json!({}), 8765).is_empty());
     }
 }

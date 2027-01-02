@@ -6,15 +6,22 @@ fn what_holds_memory_and_what_nobody_knows_stays() {
         "backups",
         "documents",
         "embedded_pg",
+        "moves",
+        "ownership-repair",
+    ] {
+        assert_eq!(item(name), Item::Bank, "{name}");
+    }
+    for name in [
         "compose",
         "update-engine",
-        "moves",
+        "extractor-move",
         "backup-job.json",
         "backup-job.lock",
         "keep-volumes.off",
     ] {
-        assert_eq!(item(name), Item::Bank, "{name}");
+        assert_eq!(item(name), Item::Stack, "{name}");
     }
+    assert_eq!(item("kept-bank"), Item::Kept);
     for name in [
         "notes.txt",
         "token",

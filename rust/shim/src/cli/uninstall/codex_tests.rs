@@ -1,7 +1,7 @@
 use super::*;
 
 fn whose(text: &str) -> Entry {
-    let machine = crate::cli::uninstall::background::tests::machine();
+    let machine = crate::cli::uninstall::background::test_machine();
     let program = serde_json::json!(machine.layout.launcher).to_string();
     let text = text.replace("\"/p\"", &program);
     entry(&machine, &cut::toml(&text).unwrap())

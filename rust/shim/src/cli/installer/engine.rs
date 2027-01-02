@@ -32,7 +32,7 @@ use crate::cli::update::engine::{
 use crate::cli::update::images::{ArmImages, PG_IMAGE};
 use crate::cli::update::postgres::PG_SERVICE;
 use crate::cli::update::{
-    DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, data_dir, truthy,
+    DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, data_dir, kept_bank, truthy,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -191,12 +191,38 @@ fn recorded() -> Option<Value> {
     selection(&release_accepted()).ok().flatten()
 }
 
+/// The release that `uninstall` noted beside the notes about the bank's
+/// volumes: as long as the bank is there, it is opened again with that one.
+fn kept_selection() -> Option<Value> {
+    let kept = selection(&kept_bank::engine()).ok().flatten()?;
+    let volume = kept_bank::volume()?;
+    let there = docker(&["volume", "inspect", &volume], true, 60).ok()?;
+    (there.code == 0).then_some(kept)
+}
+
+/// The later one of the two, with its file. Both can be there: an uninstall
+/// leaves the accepted selection in a data folder of the user's own, and
+/// another bank can have been set up since.
+fn selected_before() -> Option<(Value, PathBuf)> {
+    let live = recorded().map(|live| (live, release_accepted()));
+    let kept = kept_selection().map(|kept| (kept, kept_bank::engine()));
+    [live, kept]
+        .into_iter()
+        .flatten()
+        .max_by_key(|(_, file)| mtime_ns(file))
+}
+
 /// The accepted release selection matching the running container.
 fn accepted(found: &Map<String, Value>) -> Option<Value> {
+    recorded()
+        .and_then(|live| matching(found, live))
+        .or_else(|| matching(found, kept_selection()?))
+}
+
+fn matching(found: &Map<String, Value>, selected: Value) -> Option<Value> {
     if !truthy(label(found, RELEASE_LABEL)) {
         return None;
     }
-    let selected = recorded()?;
     let theirs = &selected["labels"];
     (theirs[ENGINE_LABEL] == *label(found, ENGINE_LABEL)
         && truthy(label(found, ACTIVATION_LABEL))
@@ -207,11 +233,15 @@ fn accepted(found: &Map<String, Value>) -> Option<Value> {
 
 /// The accepted release-mode Rust selection, read without a container.
 fn accepted_release() -> Option<Value> {
-    recorded().filter(|selected| {
-        selected["labels"][ENGINE_LABEL] == "rust"
-            && truthy(&selected["labels"][RELEASE_LABEL])
-            && truthy(&selected["image"])
-    })
+    selected_before()
+        .map(|(selected, _)| selected)
+        .filter(starts_a_release)
+}
+
+fn starts_a_release(selected: &Value) -> bool {
+    selected["labels"][ENGINE_LABEL] == "rust"
+        && truthy(&selected["labels"][RELEASE_LABEL])
+        && truthy(&selected["image"])
 }
 
 fn mtime_ns(path: &Path) -> Option<i128> {
@@ -226,20 +256,18 @@ fn detect(repo: Option<&Path>) -> Result<&'static str> {
     let Some(found) = labels()? else {
         // `docker compose down` removes the container, not the selection. A
         // checkout-mode selection made after it supersedes it.
-        let release = accepted_release();
-        // A release-mode switch back to Python leaves a python record: it counts too.
-        let record = recorded();
-        let mut newest = if record.is_some() {
-            mtime_ns(&release_accepted()).unwrap_or(-1)
-        } else {
-            -1
-        };
-        let mut choice = if release.is_some() {
-            "rust"
-        } else if record.is_some() {
-            "python"
-        } else {
-            "none"
+        let (mut newest, mut choice) = match selected_before() {
+            None => (-1, "none"),
+            Some((selected, file)) => (
+                mtime_ns(&file).unwrap_or(-1),
+                if starts_a_release(&selected) {
+                    "rust"
+                } else {
+                    // A release-mode switch back to Python leaves a python
+                    // record: it counts too.
+                    "python"
+                },
+            ),
         };
         for (name, engine) in [(PYTHON_ACCEPTED, "python"), (SELECTION, "rust-checkout")] {
             if let Some(path) = repo.map(|r| r.join(name))
@@ -614,6 +642,12 @@ fn provision(image: &str, arm: Option<&ArmImages>) -> Result<()> {
     if let Some(images) = arm {
         verify(images, image)?;
     }
+    provision_models(image)
+}
+
+/// Downloads the daemon's models into their volume, where they are missing:
+/// a daemon that does it at its first start is not ready in time.
+fn provision_models(image: &str) -> Result<()> {
     let volume = format!("{PROJECT}_{MODELS_VOLUME}");
     if docker(&["volume", "inspect", &volume], true, 60)?.code != 0 {
         // Created the way Compose would, so `up` adopts it quietly.
@@ -769,6 +803,10 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
                 return Err(refusal(BAD_OVERLAY));
             }
             ensure_accepted_image(images, &image)?;
+        }
+        // No container: an uninstall removed the models with it.
+        if found.is_none() {
+            provision_models(&image)?;
         }
         documents_folder(&image)?;
         return written(&image, version, &labels, arm.as_ref());
@@ -1042,7 +1080,9 @@ fn accept() -> Result<&'static str> {
     {
         return Ok("not-applicable");
     }
-    if accepted(&found).is_some() {
+    // Only what is recorded in its own place: the kept copy goes below.
+    if recorded().is_some_and(|selected| matching(&found, selected).is_some()) {
+        kept_bank::opened_again();
         return Ok("unchanged");
     }
     let service = read_overlay().ok_or_else(|| refusal(BAD_OVERLAY))?;
@@ -1102,6 +1142,7 @@ fn accept() -> Result<&'static str> {
         .map_err(|_| refusal(BAD_OVERLAY))?;
     crate::cli::update::engine::write_overlay(&path, &service)
         .map_err(|e| refusal(format!("{e}.{unrecorded}")))?;
+    kept_bank::opened_again();
     Ok("accepted")
 }
 
