@@ -323,6 +323,74 @@ async fn texts_are_asked_for_only_for_a_newer_release_and_every_six_hours_at_mos
     assert_eq!(asked, [0, 2 * 3600]);
 }
 
+/// A release that is withdrawn brings the one before it back: its texts were
+/// asked for less than six hours ago, and that still counts.
+#[tokio::test(start_paused = true)]
+async fn a_withdrawn_release_does_not_restart_the_pause_of_the_one_before() {
+    let check = ReleaseCheck::default();
+    let latest = |n| found(if n == 2 { "0.36.0" } else { "0.35.0" });
+    let (_, asked) = run(&check, 3600.0, 7 * 3600 - 1, latest, |_| None).await;
+    assert_eq!(asked, [0, 3600, 6 * 3600]);
+}
+
+/// The questions that GitHub still allows this address are kept for the
+/// release itself, and for an update that somebody starts.
+#[tokio::test(start_paused = true)]
+async fn the_last_questions_of_the_hour_are_not_spent_on_texts() {
+    let client = crate::http_client::builder().build().unwrap();
+    let mut release = release("0.35.0", 30, "");
+    release["assets"] = json!([]);
+    for (left, few) in [
+        (Some("0"), true),
+        (Some("9"), true),
+        (Some("10"), false),
+        (Some("59"), false),
+        (Some("many"), false),
+        (None, false),
+    ] {
+        let headers: Vec<_> = left
+            .map(|n| ("x-ratelimit-remaining", n))
+            .into_iter()
+            .collect();
+        let result = super::super::fetch_latest(&client, |_| async {
+            Ok::<_, ()>(response(200, &headers, &release.to_string()))
+        })
+        .await;
+        assert_eq!(result.few_questions_left, few, "{left:?}");
+    }
+    let latest = |n| FetchResult {
+        few_questions_left: n < 3,
+        ..found("0.35.0")
+    };
+    let check = ReleaseCheck::default();
+    let (_, asked) = run(&check, 3600.0, 5 * 3600, latest, |_| None).await;
+    assert_eq!(asked, [2 * 3600]);
+    assert_eq!(check.snapshot().latest_release.as_deref(), Some("0.35.0"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_list_does_not_move_the_next_check() {
+    let check = ReleaseCheck::default();
+    let (_stop, receiver) = watch::channel(false);
+    let started = tokio::time::Instant::now();
+    let checks = RefCell::new(Vec::new());
+    let work = check.run_with_fetch(
+        60.0,
+        receiver,
+        "0.34.0",
+        || {
+            checks.borrow_mut().push(started.elapsed().as_secs());
+            std::future::ready(found("0.35.0"))
+        },
+        || async {
+            tokio::time::sleep(TIMEOUT).await;
+            None
+        },
+    );
+    let _ = tokio::time::timeout(Duration::from_secs(150), work).await;
+    assert_eq!(checks.into_inner(), [0, 60, 120]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn texts_that_fail_change_nothing_about_the_announced_release() {
     let check = ReleaseCheck::default();

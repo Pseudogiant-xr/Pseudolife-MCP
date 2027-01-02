@@ -214,25 +214,29 @@ impl ReleaseCheck {
         G: FnMut() -> TextsFut,
         TextsFut: std::future::Future<Output = Option<texts::Texts>>,
     {
-        let mut asked_for_texts: Option<(String, Instant)> = None;
+        let mut asked_for_texts: Vec<(String, Instant)> = Vec::new();
         loop {
             if *stop.borrow() {
                 return;
             }
             let result =
                 tokio::select! { _ = stop.changed() => return, result = fetch() => result };
-            let now = unix_seconds();
+            let (now, answered) = (unix_seconds(), Instant::now());
             let delay = result.delay(interval, self.snapshot().latest_release.is_some());
-            let announced = result.latest.clone();
+            let announced = result
+                .latest
+                .clone()
+                .filter(|latest| !result.few_questions_left && texts::newer(latest, running));
             self.record(result.latest, now);
             // Only now, so that nothing about the texts can hold up or change
             // what the line above says about a newer release.
-            if let Some(latest) = announced.filter(|latest| texts::newer(latest, running))
-                && !asked_for_texts.as_ref().is_some_and(|(version, at)| {
-                    *version == latest && at.elapsed() < texts::ASK_AGAIN_AFTER
-                })
+            asked_for_texts.retain(|(_, at)| at.elapsed() < texts::ASK_AGAIN_AFTER);
+            if let Some(latest) = announced
+                && !asked_for_texts
+                    .iter()
+                    .any(|(version, _)| *version == latest)
             {
-                asked_for_texts = Some((latest, Instant::now()));
+                asked_for_texts.push((latest, Instant::now()));
                 let texts =
                     tokio::select! { _ = stop.changed() => return, texts = fetch_texts() => texts };
                 if let Some(texts) = texts {
@@ -242,6 +246,8 @@ impl ReleaseCheck {
             let Ok(delay) = Duration::try_from_secs_f64(delay) else {
                 return;
             };
+            // The time the texts took counts as waiting.
+            let delay = delay.saturating_sub(answered.elapsed());
             tokio::select! { _ = stop.changed() => return, _ = tokio::time::sleep(delay) => {} }
         }
     }
@@ -253,6 +259,8 @@ struct FetchResult {
     // Incomplete publication and rate limits never use the initial-failure retry.
     normal_schedule: bool,
     retry_after: f64,
+    /// GitHub allows this address only a few more questions for now.
+    few_questions_left: bool,
 }
 
 impl FetchResult {
@@ -296,10 +304,23 @@ where
     if response.status() != reqwest::StatusCode::OK {
         return FetchResult::default();
     }
+    let few_questions_left = few_questions_left(response.headers());
     let Some(data) = capped_json(response, MAX_RELEASE_BODY).await else {
         return FetchResult::default();
     };
-    release_metadata(&data)
+    FetchResult {
+        few_questions_left,
+        ..release_metadata(&data)
+    }
+}
+
+/// GitHub counts its limit for each address, so these last questions are also
+/// what the next check and an update started by hand need.
+fn few_questions_left(headers: &reqwest::header::HeaderMap) -> bool {
+    headers
+        .get("x-ratelimit-remaining")
+        .and_then(|left| left.to_str().ok()?.parse::<u64>().ok())
+        .is_some_and(|left| left < 10)
 }
 
 /// The answer's JSON, or nothing when it fails, is not JSON or passes `limit`.

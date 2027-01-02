@@ -36,7 +36,7 @@ struct ReleaseText {
 #[derive(Default)]
 pub(super) struct Texts {
     releases: Vec<ReleaseText>,
-    /// GitHub's list went back as far as the daemon's own version.
+    /// GitHub's list went back to the daemon's own version or an older one.
     reaches_running: bool,
 }
 
@@ -74,7 +74,8 @@ fn read(list: &Value, running: &str) -> Option<Texts> {
         .iter()
         .filter_map(|data| Some((plain_version(data)?, data)))
         .collect();
-    // The list runs by date, so its last entry says how far back it goes.
+    // The list runs by date, so its last entry says how far back it goes, as
+    // long as versions come out in order.
     let reaches_running = list.len() < RELEASES
         || published
             .last()
