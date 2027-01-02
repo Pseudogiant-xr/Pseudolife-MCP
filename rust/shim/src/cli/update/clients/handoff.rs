@@ -38,6 +38,9 @@ pub const HANDOFF_RUNTIME_ENV: &str = "PSEUDOLIFE_UPDATE_HANDOFF_RUNTIME";
 /// Native parents pass the selected URL in the usual argument. This marker
 /// keeps a saved connection on the client path with redirects disabled.
 const SAVED_ORIGIN_ENV: &str = "PSEUDOLIFE_UPDATE_HANDOFF_SAVED_ORIGIN";
+/// The record the handing-off updater began, which the child goes on writing
+/// (`super::super::record`).
+pub const HANDOFF_RUN_ENV: &str = "PSEUDOLIFE_UPDATE_HANDOFF_RUN";
 /// `update <PROBE>` prints this binary's version, then the protocols it
 /// accepts, one line each (the shape of the Python probe's output).
 pub const PROBE: &str = "--client-handoff-protocols";
@@ -65,6 +68,8 @@ pub struct Inherited {
     pub from: Option<String>,
     pub report: Option<PathBuf>,
     pub saved_origin: bool,
+    /// The ID of the run that both updaters are one part of.
+    pub run: Option<String>,
 }
 
 /// Honoured only for an all-digit pid, as the Python child does.
@@ -81,6 +86,7 @@ pub fn inherited(
             from: Some(from),
             report: report.filter(|r| !r.is_empty()).map(PathBuf::from),
             saved_origin: saved.is_some_and(|v| v == "1"),
+            run: None,
         },
         None => Inherited::default(),
     }
@@ -94,11 +100,13 @@ pub fn take_environment() -> Inherited {
     let from = std::env::var_os(HANDOFF_ENV);
     let report = std::env::var_os(HANDOFF_REPORT_ENV);
     let saved = std::env::var_os(SAVED_ORIGIN_ENV);
+    let run = std::env::var(HANDOFF_RUN_ENV).ok();
     for key in [
         HANDOFF_ENV,
         HANDOFF_REPORT_ENV,
         HANDOFF_RUNTIME_ENV,
         SAVED_ORIGIN_ENV,
+        HANDOFF_RUN_ENV,
     ] {
         if std::env::var_os(key).is_some() {
             // SAFETY: called once from `update::run`, the update command's
@@ -107,7 +115,11 @@ pub fn take_environment() -> Inherited {
             unsafe { std::env::remove_var(key) };
         }
     }
-    inherited(from, report, saved)
+    let mut inherited = inherited(from, report, saved);
+    if inherited.from.is_some() {
+        inherited.run = run.filter(|id| crate::cli::update::record::is_id(id));
+    }
+    inherited
 }
 
 /// Whether this run hands the steps after the shim to a new runtime: only a

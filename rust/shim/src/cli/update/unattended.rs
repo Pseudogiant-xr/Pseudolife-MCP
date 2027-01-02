@@ -440,6 +440,21 @@ pub(crate) fn run_unattended(update: &mut Update) -> Result<u8> {
     let _guard = LogGuard;
     let script = (update.backup_job.script)();
     let result = run_inner(update, board_activity);
+    match &result {
+        Ok(code) => update.record_done(*code),
+        Err(error) => {
+            // It ended before it took the lock or began its record.
+            if update.record.is_none() && update.report.tier == "docker" {
+                if update.lock.is_none() {
+                    update.lock = update.own_lock().ok();
+                }
+                if update.lock.is_some() {
+                    update.record_begin_quietly();
+                }
+            }
+            update.record_failed(error);
+        }
+    }
     // Before the job: its first run may want the lock.
     update.lock = None;
     // Not after a run that held off: the next one looks again.
@@ -518,6 +533,7 @@ fn run_inner(
         }
         if update.interrupted_clients(&current) {
             let _lock = super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref())?;
+            update.record_begin();
             update.interrupted_clients_step(&current, Some(&health))?;
             return Ok(update.report.exit_code);
         }
@@ -598,6 +614,7 @@ fn run_inner(
         update.step("held off: updates.unattended_daemon is off after taking the update lock; nothing was changed");
         return Ok(4);
     }
+    update.record_begin_quietly();
     update.step(format!(
         "checking release {latest} for unattended update: no session is active on the board{}",
         if board.idle > 0 {
@@ -619,6 +636,7 @@ fn run_inner(
     );
     update.o.tag = requested_tag;
     if let Err(error) = deployed {
+        update.record_failed(&error);
         if error.attended_required {
             return Ok(attended_hold(update, Some(&latest), &error.message));
         }

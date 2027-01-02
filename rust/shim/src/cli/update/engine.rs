@@ -1366,12 +1366,24 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
             (old == "python").then_some(selected.as_path()),
             None,
         );
+        let bank = u.record_bank(Some(&pg), &running);
+        u.record_back(super::record::Back {
+            from: Some(running_version.to_owned()),
+            to: version.clone(),
+            commands: u.rollback_lines.clone(),
+            complete: false,
+            backup: backups.clone(),
+            bank,
+            schema_before: u.schema_before,
+            schema: Some(schema),
+        });
         u.rollback_lines.extend(u.schema_rollback_note());
         u.report.rollback =
             json!({"tag":rollback,"state":"tagged","overlay":rollback_file,"backup":backups});
         u.prune_rollbacks("pseudolife-daemon-python");
         u.prune_rollbacks("pseudolife-daemon-rust");
         let recreated = (|| -> Result<()> {
+            u.record_replacing(None);
             u.step(format!(
                 "recreating the {choice} daemon; rollback image {rollback}"
             ));
@@ -1397,6 +1409,7 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
                     fs::remove_file(&selected)?;
                 }
             }
+            u.record_accepted(&health);
             u.checkout_post_deploy(&repo, before["hooks_digest"].as_str(), &health)?;
             u.prune_cache(Some(&repo));
             Ok(())

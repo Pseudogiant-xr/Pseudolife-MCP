@@ -185,7 +185,7 @@ elif a[:1]==["inspect"]:
   elif "|" in f: out=s["running"]["Image"]+"|"+s["running"]["Config"]["Image"]
   elif f=="{{json .}}":out=json.dumps(s["running"])
   else: out=s["running"]["Id"]
- else: out=json.dumps([s["running"]] if a[-1]!="fixture-pg" else [{"Name":"/fixture-pg","NetworkSettings":{"Networks":{"fixture":{"Aliases":["pseudolife-pg"],"IPAddress":s.get("pg_address","")}}}}])
+ else: out=json.dumps([s["running"]] if a[-1]!="fixture-pg" else [{"Name":"/"+s.get("pg_name","fixture-pg"),"NetworkSettings":{"Networks":{"fixture":{"Aliases":["pseudolife-pg"],"IPAddress":s.get("pg_address","")}}}}])
 elif a[:2]==["image","inspect"] and a[-1] in s.get("orphaned",[]):code=1;out="Error: No such image: "+a[-1]
 elif a[:1] in (["run"],["create"]) and any(v in s.get("orphaned",[]) for v in a):
  # The containerd image store: an ID no name refers to any more no longer resolves.
@@ -470,7 +470,7 @@ volumes:
     state = {"calls": [], "deployed": False, "failure": failure, "images": {"pseudolife-daemon:0.21.0": "sha256:validated"},
              "rust_published": True,
              "volume_inspections": {"fixture-state": [{"Name": "fixture-state"}]},
-             "running": {"Id": "fixture-daemon", "Image": "sha256:validated", "State": {"Running": True},
+             "running": {"Id": "fixture-daemon", "Name": "/pseudolife-mcp-daemon", "Image": "sha256:validated", "State": {"Running": True},
                          "NetworkSettings": {"Networks": {"fixture": {"Aliases": ["pseudolife-pg"]}}},
                          "Mounts": [{"Destination": "/data", "Name": "fixture-state", "Type": "volume", "RW": True}],
                          "Config": {"Image": "pseudolife-daemon:0.21.0", "Labels": None,
@@ -526,7 +526,7 @@ volumes:
                     return
                 body = json.dumps({"tag_name": self.path.rsplit("/", 1)[-1], "draft": False}).encode()
             elif self.path == "/health":
-                if current.get("archived_python") and current.get("bridge_health_offline"):
+                if current.get("health_offline") or current.get("archived_python") and current.get("bridge_health_offline"):
                     self.send_response(503)
                     self.end_headers()
                     return
@@ -634,10 +634,54 @@ volumes:
     thread.start()
     try:
         yield repo, env, state_path
+        _nothing_private_in_the_record(env)
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def update_record(env):
+    """The record of this Docker's last update run, or None."""
+    found = list((Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update-engine").glob("update-run-*.json"))
+    assert len(found) <= 1, found
+    return json.loads(found[0].read_text(encoding="utf-8")) if found else None
+
+
+def way_back_text(env):
+    """The record's copy of the way back for people, or None."""
+    found = list((Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update-engine").glob("way-back-*.txt"))
+    assert len(found) <= 1, found
+    return found[0].read_text(encoding="utf-8") if found else None
+
+
+def _strings(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, str):
+        yield value
+
+
+def _nothing_private_in_the_record(env):
+    """After every case: no secret in the record, and no folder or address in
+    the part that may be shown to people."""
+    try:
+        record = update_record(env)
+    except ValueError:
+        return  # a case that damages the file itself
+    if record is None or record.get("format") != 1:
+        return
+    secrets = ("fixture-bearer", "fixture:fixture@")
+    for text in [*_strings(record), way_back_text(env) or ""]:
+        assert not any(secret in text for secret in secrets), text
+    home = env["HOME"]
+    for text in _strings(record["run"]):
+        assert not any(private in text for private in (home, home.replace("\\", "/"), "://127.0.0.1")), text
 
 
 # Since the Python freeze (14 November 2026) the transaction cases run the

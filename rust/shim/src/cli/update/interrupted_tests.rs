@@ -327,7 +327,30 @@ impl Host {
         engine.health = health;
         engine.refused = refused;
     }
+    /// What an update leaves that is cut off while it replaces a container:
+    /// its record and its note.
     fn note(&self, phase: Phase, postgres: bool) {
+        let mut update = self.update();
+        update.lock = Some(update.own_lock().unwrap());
+        update.record_begin();
+        update.record_back(record::Back {
+            from: Some("9.9.8".into()),
+            to: "9.9.9".into(),
+            commands: vec!["      docker compose THE-WAY-BACK".into()],
+            complete: false,
+            backup: json!({}),
+            bank: None,
+            schema_before: Some(59),
+            schema: Some(60),
+        });
+        update.record_replacing(
+            (phase == Phase::Postgres).then_some("docker compose THE-WAY-BACK-FOR-POSTGRESQL"),
+        );
+        drop(update);
+        self.note_alone(phase, postgres);
+    }
+    /// The same of an updater that kept no record.
+    fn note_alone(&self, phase: Phase, postgres: bool) {
         let mut update = self.update();
         update.interrupted = Some(note());
         if postgres {
@@ -358,6 +381,19 @@ impl Host {
     }
     fn calls(&self) -> Vec<String> {
         self.engine.lock().unwrap().calls.clone()
+    }
+    /// The repair's record: how it ended, what became of the server, and the
+    /// release that its way back leads back from.
+    fn record(&self) -> (String, String, Option<String>) {
+        let folder = self.data.join("update-engine");
+        let found = files(&folder, "update-run-");
+        let value: Value = serde_json::from_slice(&fs::read(&found[0]).unwrap()).unwrap();
+        assert!(value["run"]["ended_at"].is_i64(), "{value}");
+        let to = value["way_back"]["to"].as_str().map(str::to_owned);
+        // A way back that no longer applies leaves no file either.
+        assert_eq!(files(&folder, "way-back-").len(), usize::from(to.is_some()));
+        let text = |key: &str| value["run"][key].as_str().unwrap().to_owned();
+        (text("outcome"), text("server"), to)
     }
 }
 
@@ -464,6 +500,8 @@ fn every_cut_of_the_daemon_replacement_ends_with_one_running_server() {
             assert!(update.interrupted_clients("9.9.9"), "{cut}");
             assert!(!update.interrupted_clients("9.9.10"), "{cut}");
             assert_eq!(host.notes().len(), 1, "{cut}");
+            let ended = ("unfinished".into(), "accepted".into(), Some("9.9.9".into()));
+            assert_eq!(host.record(), ended, "{cut}");
         } else {
             assert!(
                 steps.contains("release 9.9.8 runs again. The update starts over"),
@@ -471,6 +509,8 @@ fn every_cut_of_the_daemon_replacement_ends_with_one_running_server() {
             );
             assert!(!accepted.exists(), "{cut}");
             assert!(host.notes().is_empty(), "{cut}");
+            let ended = ("undone".into(), "restored".into(), None);
+            assert_eq!(host.record(), ended, "{cut}");
         }
         // The next run after a settled one finds nothing more to do.
         let before = host.calls().len();
@@ -498,6 +538,11 @@ fn every_cut_of_the_postgresql_replacement_ends_with_one_running_server() {
             "{cut}"
         );
         assert!(host.notes().is_empty(), "{cut}");
+        // The daemon never moved: no way back from a release, but
+        // PostgreSQL's own line stays.
+        let (outcome, server, to) = host.record();
+        assert_eq!((outcome.as_str(), server.as_str()), ("undone", "restored"));
+        assert_eq!(to.as_deref(), Some("9.9.8"), "{cut}");
     }
 }
 
@@ -571,6 +616,9 @@ fn a_new_server_that_stays_unhealthy_is_refused_with_the_whole_way_back() {
         assert_eq!(host.names(), [format!("{DAEMON_CONTAINER} running")]);
         assert_eq!(host.notes().len(), 1);
         assert!(host.calls().is_empty());
+        // The new server is in place, so the way back from it is kept.
+        let ended = ("failed".into(), "replacing".into(), Some("9.9.9".into()));
+        assert_eq!(host.record(), ended);
     }
 }
 
@@ -649,8 +697,13 @@ fn a_scheduled_run_never_stops_a_server() {
         let before = host.names();
         let mut update = host.update();
         update.o.unattended = true;
+        // What the run that was cut off wrote down stays too.
+        let folder = host.data.join("update-engine");
+        let record = files(&folder, "update-run-").remove(0);
+        let written = fs::read(&record).unwrap();
         let error = update.settle_interrupted().unwrap_err();
         assert_eq!(error.exit_code, unattended::HELD_OFF, "{before:?}: {error}");
+        assert_eq!(fs::read(&record).unwrap(), written);
         assert!(
             error.message.contains("run pseudolife-mcp update yourself"),
             "{error}"
@@ -1206,6 +1259,112 @@ fn another_docker_engine_never_reads_this_ones_note() {
 }
 
 #[test]
+fn a_scheduled_repair_that_goes_ahead_is_written_down() {
+    let host = Host::new(vec![
+        (DAEMON_CONTAINER.into(), daemon(OLD, "exited")),
+        (temporary(OLD, DAEMON_CONTAINER), daemon(NEW, "created")),
+    ]);
+    host.note(Phase::Daemon, false);
+    let mut update = host.update();
+    update.o.unattended = true;
+    update.settle_interrupted().unwrap();
+    assert_eq!(host.record(), ("undone".into(), "restored".into(), None));
+}
+
+#[test]
+fn an_update_without_a_record_leaves_no_way_back_to_offer() {
+    let named = |host: &Host, running: Option<&str>| host.update().way_back_line(running);
+    // An earlier update that did keep one.
+    let earlier = |host: &Host| {
+        let mut update = host.update();
+        update.lock = Some(update.own_lock().unwrap());
+        update.record_begin();
+        update.record_back(record::Back {
+            from: Some("9.9.7".into()),
+            to: "9.9.8".into(),
+            commands: vec!["      docker compose BACK-TO-9.9.7".into()],
+            complete: false,
+            backup: json!({}),
+            bank: None,
+            schema_before: None,
+            schema: None,
+        });
+        update.record_replacing(None);
+        update.record_accepted(&Value::Null);
+        update.record_done(0);
+    };
+    // Finished: the older commands lead back from a release that is gone.
+    let host = Host::new(vec![(DAEMON_CONTAINER.into(), daemon(NEW, "running"))]);
+    earlier(&host);
+    assert!(named(&host, Some("9.9.8")).is_some());
+    host.note_alone(Phase::Daemon, false);
+    host.update().settle_interrupted().unwrap();
+    assert_eq!(named(&host, Some("9.9.9")), None);
+    assert_eq!(named(&host, None), None);
+    assert!(files(&host.data.join("update-engine"), "way-back-").is_empty());
+    // Undone: they hold again.
+    let host = Host::new(vec![
+        (DAEMON_CONTAINER.into(), daemon(OLD, "exited")),
+        (temporary(OLD, DAEMON_CONTAINER), daemon(NEW, "created")),
+    ]);
+    earlier(&host);
+    host.note_alone(Phase::Daemon, false);
+    host.update().settle_interrupted().unwrap();
+    assert!(named(&host, Some("9.9.8")).is_some());
+}
+
+#[test]
+fn the_note_is_the_same_whatever_became_of_the_record() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // The record asks first, and gets `answer`. The update runs on ENGINE:A.
+    let run = |answer: (i32, &'static str), in_the_way: &[String]| {
+        let host = Host::new(vec![(DAEMON_CONTAINER.into(), daemon(OLD, "running"))]);
+        let folder = host.data.join("update-engine");
+        for name in in_the_way {
+            fs::create_dir(folder.join(name)).unwrap();
+        }
+        let mut update = host.update();
+        let (engine, asked) = (host.engine.clone(), AtomicUsize::new(0));
+        update.command_script = Some(Box::new(move |args| {
+            if args[0] == "info" && asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                return (answer.0, answer.1.into());
+            }
+            engine.lock().unwrap().answer(args)
+        }));
+        update.lock = Some(update.own_lock().unwrap());
+        update.record_begin();
+        update.interrupted = Some(note());
+        assert!(update.interrupted_save(Phase::Daemon).unwrap());
+        update.record_replacing(None);
+        let path = host.notes().remove(0);
+        let records = files(&folder, "update-run-").into_iter();
+        let servers: Vec<_> = records
+            .filter_map(|path| fs::read(path).ok())
+            .map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap())
+            .map(|record| record["run"]["server"].as_str().unwrap().to_owned())
+            .collect();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        (name, fs::read(&path).unwrap(), servers)
+    };
+    let (name, body, servers) = run((0, "ENGINE:A"), &[]);
+    assert_eq!(servers, ["replacing"]);
+    let own = name.strip_prefix(PREFIX).unwrap();
+    let in_the_way = [format!("update-run-{own}")];
+    for (case, answer, in_the_way, servers) in [
+        ("no answer", (1, "the daemon is starting"), &[][..], &[][..]),
+        // Docker was switched to another engine meanwhile. What runs there
+        // is not for this record to say.
+        ("another Docker", (0, "ENGINE:B"), &[], &["unchanged"]),
+        ("cannot be written", (0, "ENGINE:A"), &in_the_way, &[]),
+    ] {
+        let found = run(answer, in_the_way);
+        assert_eq!(found.0, name, "{case}");
+        assert_eq!(found.1, body, "{case}");
+        assert_eq!(found.2, servers, "{case}");
+    }
+}
+
+#[test]
 fn check_says_that_an_interrupted_update_waits_and_changes_nothing() {
     let host = Host::new(vec![(
         temporary(OLD, DAEMON_CONTAINER),
@@ -1285,6 +1444,8 @@ fn files_a_cut_left_beside_the_note_go_with_it() {
     let mut left: Vec<_> = fs::read_dir(&folder)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
+        // The run's own record stays.
+        .filter(|name| !name.starts_with("update-run-"))
         .collect();
     left.sort();
     assert_eq!(
@@ -1435,7 +1596,7 @@ fn a_compose_that_outlived_its_updater_holds_the_lock() {
     // Nothing says that this is a leftover Compose: it may be the newer
     // release's updater, which goes on without the one that started it.
     assert!(refused().message.starts_with(LOCK_HELD));
-    host.note(Phase::Daemon, false);
+    host.note_alone(Phase::Daemon, false);
     assert!(refused().message.starts_with(LOCK_HELD));
     // The process that replaced the containers is gone as well.
     let note = host.notes().remove(0);

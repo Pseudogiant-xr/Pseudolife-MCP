@@ -13235,6 +13235,18 @@ PostgreSQL's image gets such a tag when the update recreates its container.
 Of both, the newest `--keep-rollbacks` (default 2) stay
 ([what is removed](../runbooks/docker-disk-retention.md)).
 
+The way back is also in a file, so you still have it when the terminal is
+closed: `~/.pseudolife-mcp/update-engine/way-back-<engine>.txt` (the last part
+stands for the Docker engine). It holds the commands for the server and then,
+when the update changed how the bank is stored, the command that restores the
+backup taken before it: run them in that order, and stop if one fails. The
+restore asks before it replaces the bank. `pseudolife-mcp update --check`
+and `pseudolife-mcp doctor` name the file while the release it leads back from
+is the one that runs. A later run that replaces nothing leaves the file as it
+is. Beside it, `update-run-<engine>.json` says what the last run did and how
+it ended. Neither file holds a password or a token. If they cannot be written,
+the update says so and goes on.
+
 **An interrupted update.** If a release update is cut short (Ctrl+C, a
 closed window, a power cut), or its new server fails the health check, run
 `pseudolife-mcp update` again. Before it replaces a container, the update

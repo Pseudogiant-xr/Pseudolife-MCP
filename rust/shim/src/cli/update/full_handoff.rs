@@ -349,7 +349,15 @@ impl Update {
             .ok()
             .and_then(|layout| crate::runtime::running_runtime(&layout))
             .map(|runtime| runtime.path);
-        let env = handoff::child_env(std::process::id(), &report_file, runtime_dir.as_deref());
+        // A scheduled run may still hold off, so its child begins the record.
+        if !self.o.unattended {
+            self.record_begin();
+        }
+        let run = self
+            .record_id()
+            .map_or_else(super::record::new_id, str::to_owned);
+        let mut env = handoff::child_env(std::process::id(), &report_file, runtime_dir.as_deref());
+        env.push((handoff::HANDOFF_RUN_ENV.into(), run.clone().into()));
         let argv = self.o.argv.clone();
         let child = Child {
             target: &target,
@@ -389,6 +397,7 @@ impl Update {
         if failure.is_some() || !ended {
             seams::set_cut_off(true);
         }
+        self.record_close(&run, code, &target);
         drop(lock);
         self.adopt(&target, code, report, failure, quiet);
         true
