@@ -1211,11 +1211,20 @@ have chosen or built stay, too.
 On a computer that uses a bank elsewhere, that bank is not touched.
 `--clients-only` does the same on the bank's own computer: the bank goes on
 running for your other computers, but without its daily backup, which needs
-the program. It is also the way when Docker does not
-answer, or when your `docker` command works on another computer or over a
-TCP port (`DOCKER_HOST`, `docker context`). If this computer has a bank of
-its own, switch to its own Docker first instead. A bank that a stack manager
-deployed stays as well; remove the stack there, and keep its volumes.
+the program. It is also the way when Docker does not answer.
+
+If your `docker` command works on another computer and shows a bank there, or
+this computer has records of one, uninstall changes nothing until you choose,
+because that bank can be the other computer's. That counts for every TCP
+address, also for one on this computer: Docker Desktop's
+`tcp://localhost:2375`, or an engine in WSL or a virtual machine that you
+reach by its IP address. If this computer runs the bank, switch to its own
+Docker first: unset `DOCKER_HOST`, or choose a context with `docker context
+ls` and `docker context use`. If another computer runs it, run the command
+there, and use `--clients-only` here.
+
+A bank that a stack manager deployed stays as well; remove the stack there,
+and keep its volumes.
 
 If the `pseudolife-mcp` command was already gone before you started, run
 the installer again first.
