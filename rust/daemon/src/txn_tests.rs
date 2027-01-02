@@ -566,6 +566,33 @@ async fn a_failed_commit_sets_the_commit_unknown_flag() {
     assert_eq!(seen, (true, true, false));
 }
 
+/// A re-read ends the doubt only once its stores are published, never by
+/// failing, and never a doubt that a COMMIT raised while it ran.
+#[tokio::test]
+async fn a_reread_ends_only_the_doubt_it_settles() {
+    let _test = TESTS.lock().await;
+    let started = || {
+        COMMIT_OUTCOME.store(REREADING, Ordering::SeqCst);
+        Reread { abandoned: false }
+    };
+    let during = {
+        let _reread = started();
+        commit_outcome_unknown()
+    };
+    let failed = commit_outcome_unknown();
+    started().published();
+    let published = commit_outcome_unknown();
+    let reread = started();
+    note_commit_outcome_unknown();
+    reread.published();
+    let raised_meanwhile = commit_outcome_unknown();
+    set_commit_outcome_unknown_for_test(false);
+    assert_eq!(
+        (during, failed, published, raised_meanwhile),
+        (true, true, false, true)
+    );
+}
+
 /// A transaction abandoned after its COMMIT was sent and before the answer:
 /// whether it committed is unknown, so dropping it sets the flag at once
 /// (no read waits for the next transaction to notice), and the next writer

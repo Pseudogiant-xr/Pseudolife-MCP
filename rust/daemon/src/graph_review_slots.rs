@@ -123,7 +123,7 @@ impl Store {
 }
 
 #[derive(Debug)]
-pub(super) enum SlotPlan {
+pub(crate) enum SlotPlan {
     Dismiss {
         store: String,
         a: (String, String),
@@ -158,7 +158,7 @@ pub(crate) fn slot_key_text(entity_norm: &str, attribute_norm: &str) -> String {
 
 /// The tool's argument checks for the two slot actions, in `mcp_server`'s
 /// order. `Err` is the answer Python returns before calling the service.
-pub(super) fn plan(action: &str, a: &Map<String, Value>) -> Result<SlotPlan, Value> {
+pub(crate) fn plan(action: &str, a: &Map<String, Value>) -> Result<SlotPlan, Value> {
     let text = |k: &str| a.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
     let (store, src) = (text("store"), text("src"));
     if action == "dismiss_slot_pair" {
@@ -193,7 +193,7 @@ pub(super) fn plan(action: &str, a: &Map<String, Value>) -> Result<SlotPlan, Val
 
 /// Run a planned slot action under the writer lock (`ws`), answering with
 /// `_noted(..., _REVIEW_NOTES)`.
-pub(super) async fn run(
+pub(crate) async fn run(
     svc: &Service,
     ready: &Ready,
     ws: &WriteState,

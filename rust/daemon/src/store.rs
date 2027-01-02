@@ -649,7 +649,7 @@ pub async fn memory_store(
     writes.spawn(task).await.map_err(internal)?
 }
 
-async fn store_body(
+pub(crate) async fn store_body(
     svc: &Service,
     ready: &Arc<Ready>,
     cfg: &MemoryConfig,
