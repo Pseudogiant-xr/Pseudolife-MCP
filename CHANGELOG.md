@@ -22,8 +22,22 @@ instructions before checking the installed bundle.
 ### Going back to 0.35.0
 
 The bank's schema moves from 62 to 63, and 0.35.0 does not open a bank at 63.
-To go back, restore the backup that the update makes first; what was written
-after it is not in there.
+To go back, first run the commands that the update printed under "Rolled-back
+deploy if ever needed", so keep that text. Then run
+`pseudolife-mcp restore --backup-file <dump> --state-archive <state.tgz>` with
+the two files that the update named when it made its backup. The restore alone
+is not enough: it starts 0.36.0 again, which moves the bank back to schema 63.
+What was stored after the update is then only in the safety backup that the
+restore makes. Keep the 0.36.0 program: `doctor` suggests the older one, but
+the daily backup does not run with it.
+
+### Before you run the installer again
+
+`pseudolife-mcp update` leaves your checkout at the release it was installed
+from. Move it to this release first (`git fetch --tags`, then
+`git checkout v0.36.0`): the installer of 0.35.0 would put the 0.35.0 program
+back, with which the daily backup fails. `pseudolife-mcp update --clients-only`
+repairs that.
 
 ### Fixed (2027-01-02 — The installer's end names a missing daily backup)
 
@@ -350,7 +364,7 @@ after it is not in there.
 - If the new server stays unhealthy, the run prints the full commands that bring the previous one back.
 - An update that was cut short while it updated this computer's apps, or whose apps' step failed, was taken for a finished one. The next run now finishes it.
 - `pseudolife-mcp update --check` and `pseudolife-mcp doctor` say when an unfinished update waits. For such a repair the scheduled update starts a server that is down, but never stops one that runs; it leaves that to `pseudolife-mcp update`.
-- This works from this release on. If the update to this release is itself interrupted and the next `pseudolife-mcp update` refuses, run the installer again.
+- This works from this release on. If the update to this release is itself interrupted and the next `pseudolife-mcp update` refuses, run the installer of this release: in your checkout, `git fetch --tags`, `git checkout v0.36.0`, then `ops/install.sh` (Windows: `ops\install.ps1`).
 
 ### Fixed (2026-12-31 — Forgetting a note keeps links stated independently) [#2609]
 - A link stated without a recorded note now survives forgetting a note that also supports it, even after merging names. The bank keeps the recorded sources alongside that independent support.

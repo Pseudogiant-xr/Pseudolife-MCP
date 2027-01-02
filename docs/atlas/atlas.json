@@ -4,7 +4,7 @@
   "note": "The atlas follows the native Rust implementation. The 0.36.0 check covered changes since v0.35.0, including a daily backup that install and update set up, a container that keeps the bank's volumes in use, one command that removes Pseudolife, the local model in a volume of its own, images for ARM64, corrections that a dream does not undo, and dreams that wait for their model.",
   "version": "0.36.0",
   "schema": 63,
-  "verified": "2027-01-03"
+  "verified": "2027-01-02"
  },
  "groups": {
   "clients": {
@@ -1068,7 +1068,7 @@
    "p": "ops/docker-compose.yml",
    "d": [
     "Pre-created, external: survives docker compose down -v",
-    "pseudolife-mcp-keep-volumes, a small container outside the stack that install and update start, keeps both volumes in use, so docker volume prune -a leaves them", "The 2026-06-11 bank-wipe incident is why this is external"
+    "pseudolife-mcp-keep-volumes, a small container outside the stack that install and update start, keeps both volumes in use, so docker volume prune -a leaves them; where it cannot start, the run says that the volumes are not protected", "The 2026-06-11 bank-wipe incident is why this is external"
    ]
   },
   {
@@ -1154,7 +1154,7 @@
     "Volumes → managed .env → Compose startup → hooks → MCP registration. For an existing managed PostgreSQL container, the installer checks whether it needs replacement. Before recreating it, the installer checks the definition and image compatibility, backs up the bank and tags the running image for rollback. It checks the cluster identity and reports how to restore the previous image under the current definition (cli/installer/postgres.rs).",
     "Providers: claude / claude-desktop / codex / gemini / antigravity / generic; per-provider writer ids",
     "Modes: sidecar / claude-* / openai-* / endpoint[-fallback] (-only and endpoint = ~6.5 GB lighter)",
-    "Ends with a per-agent [x]/[-]/[!] wiring ladder; /health poll", "A daemon install also starts the keep-volumes container and sets up the daily backup. A first install without a terminal, --yes or --extractor changes nothing, prints the questions and exits 2",
+    "Ends with a per-agent [x]/[-]/[!] wiring ladder; /health poll", "A daemon install also starts the keep-volumes container and sets up the daily backup. A first install of a bank on this computer without a terminal, --yes, --extractor or PSEUDOLIFE_UNATTENDED=1 changes nothing, prints the questions and exits 2",
     "Client-only mode: -DaemonUrl with -TokenFile / -ReadToken / -PairingCode wires clients to a remote daemon, no Docker, volumes or token minting",
     "-TestLogin / --test-login: also runs test-login create in the Postgres container (a failure warns, the install stands); a client-only install refuses it (exit 2)",
     "A daemon install with a token ends by offering maintainer setup: --check first (in place: says so), no terminal prints the command, else one y/N (default no), then maintainer setup --yes; a failure leaves the install complete",
@@ -1400,7 +1400,7 @@
    "d": [
     "The guards match the tag to the release version, every version field the cut writes and both native crate versions before build (pyproject.toml carries no version and server.json is deleted).",
     "Each native build reruns its cargo build under ops/codeql_depinfo.py, which fails if a non-test unit compiled a file the CodeQL test-only globs match. The five clients build at once, and rust-image-build and rust-image-build-arm64 build the Rust daemon image for both architectures beside them into workflow artifacts, published nowhere. The native jobs attach the archives, Compose bundle and SHA256SUMS; only then does the approve job wait for the maintainer in the protected release environment. No wheel, PyPI or MCP registry job since 0.27.0, the last wheel.",
-    "After the approval: the PostgreSQL image is built for amd64 and arm64, each build is checked against ops/pg-image-identity.json and the previous release's :18 (OS release, C and ICU libraries, PostgreSQL major; rust/ci/pg_image_identity.py) and only then are both published together as 18 and 18-<version> (no Python daemon image since 0.26.0), and the two Rust daemon images built before the approval are published unchanged under one tag on every release (rust/ci/release_image.py compares the digests). The attachment, the approval and both image jobs must succeed before RELEASE-READY.json is attached."
+    "After the approval: the PostgreSQL image is built for amd64 and arm64, each build is checked against ops/pg-image-identity.json and, where one exists for that architecture, the previous release's :18 (OS release, C and ICU libraries, PostgreSQL major; rust/ci/pg_image_identity.py) and only then are both published together as 18 and 18-<version> (no Python daemon image since 0.26.0), and the two Rust daemon images built before the approval are published unchanged under one tag on every release (rust/ci/release_image.py compares the digests). The attachment, the approval and both image jobs must succeed before RELEASE-READY.json is attached."
    ]
   },
   {
@@ -1444,7 +1444,7 @@
     "Native commands include update with the full hand-off to the target release's updater and the client-step hand-off, extractor-shim restart-autostart (0.28.1), backup (daily with --schedule) and restore for Docker banks, uninstall, connect, console, conductor-watch, doctor, the hook leaves and expose. Native move handles help, refusals, dry runs, the move and recovery.",
     "tunnel is retired (cli/tunnel.rs): every form changes nothing, exits 2 and prints the manual cleanup of an earlier setup; doctor and update name a non-empty ~/.pseudolife-mcp/tunnel as a retired pointer, from its listing alone",
     "Refuses a lite-tier bank, serve and embedded (cli/retired.rs); starts a local daemon only from PSEUDOLIFE_MCP_SERVE_COMMAND",
-    "The installers' only client, and a person's update moves a Python-client machine to it (with a recorded Python choice, run with PSEUDOLIFE_SHIM_ENGINE=native); updates that run without a person (scheduled and session-start) leave a Python-client machine as it is, and a tunnel autostart the Python client registered refuses the move, naming its removal. Install and update verify the platform archive before moving the client.", "uninstall shows what goes and asks once, then removes the apps' entries, the background jobs and the program; on the bank's computer it also makes a last backup and removes the containers and images, and the two volumes stay (cli/uninstall/)"
+    "The installers' only client, and a person's update moves a Python-client machine to it (with a recorded Python choice, run with PSEUDOLIFE_SHIM_ENGINE=native); updates that run without a person (scheduled and session-start) leave a Python-client machine as it is, and a tunnel autostart the Python client registered refuses the move, naming its removal. Install and update verify the platform archive before moving the client.", "uninstall shows what goes and asks once, then removes the apps' entries, the background jobs and the program; on the bank's computer it also tries a last backup, goes on without one if that fails, and removes the containers and images, and the two volumes stay (cli/uninstall/)"
    ]
   },
   {
@@ -1616,7 +1616,7 @@
    "d": [
     "Release mode: automatic discovery selects the latest eligible GitHub release with the native archives, Compose bundle, SHA256SUMS and RELEASE-READY.json (an explicit --tag bypasses discovery and the marker check) → refuse a downgrade → a Python daemon host moves to Rust → docker pull the GHCR Rust image (and the release's PostgreSQL image pseudolife-pg:18-<version> when the managed container's Compose config hash differs from the release's definition, so once per release; the pulled image's OS release, C and ICU libraries and PostgreSQL major must match the running server's, else, or when either is unreadable, PostgreSQL keeps its container with one line and the daemon update goes on) → backup → rollback tag <current>-pre-update-pl-<scope>-<stamp> → when it differs: PostgreSQL rollback tag and restore command, up --no-deps of that one service, healthy on the same cluster (pg_controldata system identifier); a failure restores the previous container and stops before the daemon moves (update/postgres.rs; 0.28.1) → compose up -d --no-deps --no-build pseudolife-daemon (rust-ghcr overlay from the verified Compose bundle) → health expecting that version → clients (not with --daemon-only) → older daemon and PostgreSQL rollback images pruned → keep-volumes container and daily backup job checked; an attended run with no newer release still applies a differing PostgreSQL definition when the daemon reports healthy first",
     "Checkout mode (--checkout; what ops/update.* run): clean-tree guard (--allow-dirty) → rollback tag → HEAD re-checked → compose build with git sha / dirty / build time stamped → backup → older rollback tags pruned → up -d --no-deps --no-build → health → clients only with --all → test-suite login (test-login create, never --rotate) when this account has no test-pg.env, the bundled Postgres runs here and the suite's test server (PSEUDOLIFE_TEST_PG_HOST_PORT, else ~/.config/pseudolife-suite/env, else 127.0.0.1:5433) is its published port; a default-only match asks y/N at a terminal and otherwise skips (--no-test-login skips; release mode never) → BuildKit cache prune",
-    "An update that was cut short leaves a note: the next run brings the previous server back and starts over, or checks the new one and finishes (update/interrupted.rs)", "Held under an OS update.lock in the data dir (busy = exit 2); backup is the checkout's backup script, else a built-in in-container pg_dump + /data tar; exit 1 daemon failure, 2 could not run, 3 current (--check), 4 needs an attended run, 5 client step failed",
+    "An update that was cut short leaves a note: the next run brings the previous server back and starts over, or checks the new one and finishes; if the new one stays unhealthy, it prints the commands for the previous one (update/interrupted.rs)", "Held under an OS update.lock in the data dir (busy = exit 2); backup is the checkout's backup script, else a built-in in-container pg_dump + /data tar; exit 1 daemon failure, 2 could not run, 3 current (--check), 4 needs an attended run, 5 client step failed",
     "Both Docker modes end (not with --clients-only) with one line naming pseudolife-mcp maintainer setup while a bearer-gated daemon has no valid coordination.maintainer name or no active passkey (maintainer setup --check); at a terminal it offers to run it (default no) after the update lock is released, passing --yes"
    ]
   },
