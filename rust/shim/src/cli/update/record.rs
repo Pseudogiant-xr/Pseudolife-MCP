@@ -9,10 +9,13 @@
 //!   full paths, so this part stays on this computer. It outlives its run:
 //!   only a run that replaces a container itself writes another one.
 //!   `way-back-<engine>.txt` beside the record is its copy for people,
-//!   because JSON escapes what a shell has to read.
+//!   because JSON escapes what a shell has to read. It carries a mark that is
+//!   made from `way_back` (`WayBack::mark`), and is named only when it is the
+//!   copy of what the record holds.
 //!
-//! The run that holds the update lock writes it, before each step. So a run
-//! whose `ended_at` is null while the lock is free was cut off. A record that
+//! The run that holds the update lock writes it, before each step; a scheduled
+//! run from its first replacement on. So a run whose `ended_at` is null while
+//! the lock is free was cut off. A record that
 //! cannot be written costs one line and never changes what the update does,
 //! and no repair reads it: that is the note's part.
 //!
@@ -26,6 +29,7 @@
 //! writes a new one in its place.
 use super::*;
 use serde_json::Map;
+use sha2::{Digest, Sha256};
 
 const PREFIX: &str = "update-run-";
 const TEXT_PREFIX: &str = "way-back-";
@@ -201,6 +205,9 @@ pub(super) struct Back {
     pub complete: bool,
     /// What the backup step returned; empty with `--no-backup`.
     pub backup: Value,
+    /// The options that lead `restore` to the bank that was backed up.
+    /// `None` when its containers have no name to give.
+    pub bank: Option<String>,
     pub schema_before: Option<i64>,
     pub schema: Option<i64>,
 }
@@ -254,22 +261,25 @@ impl Back {
         }
         let Some(dump) = self.backup["dump"].as_str() else {
             lines.push("# The older server may refuse the bank as it is now, and this update took no backup (--no-backup). Then restore one from before it:".into());
-            lines.push("# pseudolife-mcp restore --backup-file <dump> --yes".into());
+            lines.push("# pseudolife-mcp restore --backup-file <dump>".into());
             return lines;
         };
         lines.push(
             if moved == Some(true) {
-                "# Then the bank: the older server cannot open it as it is now. What was stored since the update is afterwards only in the safety backup that this command makes first."
+                "# Then the bank, only after every line above worked: the older server cannot open it as it is now. This command asks first. What was stored since the update is afterwards only in the safety backup that it makes."
             } else {
-                "# Then the bank, only if the older server says that its schema is newer than its own. What was stored since the update is afterwards only in the safety backup that this command makes first."
+                "# Then the bank, only after every line above worked, and only if the older server says that the bank's schema is newer than its own. This command asks first. What was stored since the update is afterwards only in the safety backup that it makes."
             }
             .into(),
         );
         let state = self.backup["state_archive"].as_str().map(Path::new);
-        lines.push(format!(
-            "{} --yes",
-            backup::restore_advice(Path::new(dump), state)
-        ));
+        let restore = backup::restore_advice(Path::new(dump), state);
+        lines.push(match &self.bank {
+            Some(bank) => format!("{restore}{bank}"),
+            None => {
+                format!("# {restore} --container <PostgreSQL's> --daemon-container <the server's>")
+            }
+        });
         lines.push("# (Backups are kept for 7 days at least, and removed some time after.)".into());
         lines
     }
@@ -301,6 +311,22 @@ impl WayBack {
         self
     }
 
+    /// What ties the text to the record: a write that failed or was cut off
+    /// can leave the text of another way back. A later release computes it
+    /// the same way.
+    fn mark(&self) -> String {
+        let of = json!([
+            self.run,
+            self.from,
+            self.to,
+            self.at,
+            self.lines,
+            self.postgres
+        ]);
+        let hash = format!("{:x}", Sha256::digest(of.to_string().as_bytes()));
+        format!("# (way back {})", &hash[..12])
+    }
+
     fn text(&self) -> String {
         let at = chrono::DateTime::from_timestamp(self.at, 0)
             .map(|at| at.with_timezone(&chrono::Local))
@@ -315,13 +341,14 @@ impl WayBack {
         let mut lines = vec![
             format!("# {what} (written by pseudolife-mcp update{at})."),
             format!(
-                "# Run the lines without # one after the other on this computer, in {}.",
+                "# Run the lines without # one after the other on this computer, in {}, and stop if one fails.",
                 if cfg!(windows) {
                     "PowerShell"
                 } else {
                     "a shell"
                 }
             ),
+            self.mark(),
             String::new(),
         ];
         lines.extend(self.lines.iter().cloned());
@@ -354,6 +381,25 @@ impl WayBack {
     }
 }
 
+/// The options that lead `restore` to the bank of these two containers, which
+/// Docker answers with their names: an ID is another one after the update.
+pub(super) fn bank_options(postgres: &Value, daemon: &Value) -> Option<String> {
+    let mut options = String::new();
+    for (container, option, own) in [
+        (postgres, "--container", PG_CONTAINER),
+        (daemon, "--daemon-container", DAEMON_CONTAINER),
+    ] {
+        let name = container["Name"].as_str()?.trim_start_matches('/');
+        if name.is_empty() {
+            return None;
+        }
+        if name != own {
+            options.push_str(&format!(" {option} {}", seams::quote(name)));
+        }
+    }
+    Some(options)
+}
+
 /// `text` for the `run` part: without folders, addresses and secrets, and not
 /// longer than `limit`. `places` are the folders that may hold a space.
 fn public(text: &str, places: &[PathBuf], limit: usize) -> String {
@@ -376,7 +422,23 @@ fn public(text: &str, places: &[PathBuf], limit: usize) -> String {
                 || path.strip_prefix('/').is_some_and(|p| p.contains('/'))
                 || path.get(1..3) == Some(":/")
         };
-        let shown = if core.contains("://") {
+        let host = core.rsplit_once(':').filter(|(host, port)| {
+            (2..=5).contains(&port.len())
+                && port.bytes().all(|b| b.is_ascii_digit())
+                && host.contains(|c: char| c.is_ascii_alphabetic() || c == '.')
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+        });
+        let address = core
+            .trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>()
+            .is_ok()
+            || core.parse::<std::net::SocketAddr>().is_ok()
+            || host.is_some();
+        let shown = if address {
+            "(address)"
+        } else if core.contains("://") {
             if core.starts_with("https://github.com/Pseudogiant-xr/") {
                 return word.to_owned();
             }
@@ -439,6 +501,10 @@ pub(crate) struct Recorder {
     replaced: bool,
     /// The one line about a record that cannot be written was shown.
     warned: bool,
+    /// A scheduled run may still hold off, which must not hide what the run
+    /// before it did: nothing is written before it replaces a container or
+    /// ends another way.
+    quiet: bool,
 }
 
 /// Where the way back from the release that runs is written, in one line.
@@ -447,7 +513,7 @@ pub(crate) struct Recorder {
 pub(crate) fn way_back(running: Option<&str>) -> Option<String> {
     let update = Update::new(Options::default());
     if !interrupted::files(&update.engine_dir(), PREFIX).is_empty() {
-        update.engine_name_within(5);
+        update.record_engine(5);
     }
     update.way_back_line(running)
 }
@@ -457,7 +523,7 @@ impl Update {
     /// which one it is: the file could then be another engine's. The note's
     /// own warning names that.
     fn record_paths(&self) -> Option<(PathBuf, PathBuf)> {
-        let engine = self.engine_name()?;
+        let engine = self.record_engine(60)?;
         let folder = self.engine_dir();
         Some((
             folder.join(format!("{PREFIX}{engine}.json")),
@@ -472,9 +538,15 @@ impl Update {
         let (path, text) = self.record_paths()?;
         let way = load(&path)?.way_back?;
         let to = way.to.as_deref();
-        if running.is_some_and(|running| to != Some(running)) || !text.is_file() {
+        if running.is_some_and(|running| to != Some(running)) || !replaceable(&text) {
             return None;
         }
+        let written = crate::board::state::read(&text, LIMIT).ok()?;
+        let mark = way.mark();
+        String::from_utf8_lossy(&written)
+            .lines()
+            .any(|line| line == mark)
+            .then_some(())?;
         Some(match way.from.as_deref() {
             Some(from) if Some(from) != to => format!(
                 "if you ever need release {from} back, the commands are in {}",
@@ -488,7 +560,7 @@ impl Update {
     }
 
     fn record_save(&mut self) {
-        let Some(mut recorder) = self.record.take() else {
+        let Some(mut recorder) = self.record.take_if(|recorder| !recorder.quiet) else {
             return;
         };
         let record = &mut recorder.record;
@@ -509,7 +581,12 @@ impl Update {
                 let same = replaceable(&text)
                     && crate::board::state::read(&text, LIMIT)
                         .is_ok_and(|found| found == wanted.as_bytes());
+                // A copy with other access rights is not replaced, but it is
+                // only a copy.
                 same || write(&text, wanted.as_bytes())
+                    || (replaceable(&text)
+                        && fs::remove_file(&text).is_ok()
+                        && write(&text, wanted.as_bytes()))
             });
             if recorder.replaced && record.way_back.is_none() && replaceable(&text) {
                 // What it leads back from was undone.
@@ -599,6 +676,7 @@ impl Update {
             back: None,
             replaced: false,
             warned,
+            quiet: self.o.unattended,
         });
         self.record_step(step::PREPARE);
     }
@@ -668,6 +746,7 @@ impl Update {
                 ),
             };
             recorder.replaced = true;
+            recorder.quiet = false;
             let mut way = match &recorder.back {
                 Some(back) => {
                     run.from = back.from.clone();
@@ -734,17 +813,22 @@ impl Update {
             }
             // The updater that was cut off kept no record of its own.
             let postgres_only = note.phase == interrupted::Phase::Postgres;
+            let schema_moved = note.schema_before.zip(note.schema).map(|(a, b)| b > a);
+            let mut lines = vec![];
+            if !postgres_only {
+                if schema_moved != Some(false) {
+                    lines.push("# The commands here bring back only the server. If it then says that the bank's schema is newer than its own, also restore the backup that is named below, with pseudolife-mcp restore.".into());
+                }
+                lines.extend(shell_lines(&note.go_back));
+            }
             let swap = note.postgres.as_ref().filter(|_| postgres_only);
             recorder.record.way_back = Some(WayBack {
                 run: run.id.clone(),
                 from: note.previous.clone(),
                 to: Some(note.target.clone()),
                 at: now(),
-                lines: if postgres_only {
-                    vec![]
-                } else {
-                    shell_lines(&note.go_back)
-                },
+                schema_moved,
+                lines,
                 postgres: swap.map(|swap| swap.restore.clone()).into_iter().collect(),
                 earlier: recorder.record.way_back.take().map(|mut way| {
                     way.earlier = None;
@@ -761,6 +845,7 @@ impl Update {
         use interrupted::Standing;
         let apps_left = self.interrupted.is_some();
         self.record_with(|recorder| {
+            recorder.quiet = false;
             let run = &mut recorder.record.run;
             let (server, outcome) = match how {
                 Standing::New(_) if apps_left => (server::ACCEPTED, outcome::UNFINISHED),
@@ -820,12 +905,20 @@ impl Update {
             let plain = crate::pg::resolution::plain_words(&quoted);
             said = said.replace(&quoted, plain.as_deref().unwrap_or("..."));
         }
-        let first = said
-            .lines()
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or_default();
+        let first = if self.held_off(error.exit_code, error.attended_required) {
+            // Its reason names the sessions that work here.
+            "held off: a session works here, or the board could not be read; it tries again at the next scheduled run"
+        } else {
+            said.lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or_default()
+        };
         let message = public(first, &self.record_places(), MESSAGE_LIMIT);
         self.record_end(error.exit_code, error.attended_required, Some(message));
+    }
+
+    fn held_off(&self, code: u8, attended_required: bool) -> bool {
+        self.o.unattended && code == unattended::HELD_OFF && !attended_required
     }
 
     fn record_places(&self) -> [PathBuf; 2] {
@@ -833,9 +926,13 @@ impl Update {
     }
 
     fn record_end(&mut self, code: u8, attended_required: bool, message: Option<String>) {
+        let idle = self.held_off(code, attended_required) || code == 3;
         let (Some(recorder), Some((path, _))) = (&self.record, self.record_paths()) else {
             return;
         };
+        if recorder.quiet && idle {
+            return;
+        }
         // Without the lock another run may have begun: then the record is its.
         let _own = match &self.lock {
             Some(_) => None,
@@ -873,6 +970,7 @@ impl Update {
         let Some(recorder) = self.record.as_mut() else {
             return;
         };
+        recorder.quiet = false;
         let run = &mut recorder.record.run;
         // The run ended in PostgreSQL's step, so the server never moved.
         if run.step == step::POSTGRES
@@ -907,12 +1005,23 @@ impl Update {
     /// The updater that this run started has ended: closes the record `id` if
     /// that one could not. Under the lock that it borrowed.
     pub(super) fn record_close(&mut self, id: &str, code: i32, target: &str) {
-        let Some(record) = self
+        let found = self
             .record_paths()
             .and_then(|(path, _)| load(&path))
-            .filter(|record| record.run.id == id)
-        else {
-            return;
+            .filter(|record| record.run.id == id);
+        let record = match found {
+            Some(record) => record,
+            // A scheduled one that died before it replaced anything.
+            None if self.o.unattended && !matches!(code, 0 | 3 | 4) => {
+                self.o.handoff.run = Some(id.to_owned());
+                self.record = None;
+                self.record_begin();
+                let Some(begun) = self.record.take() else {
+                    return;
+                };
+                begun.record
+            }
+            None => return,
         };
         let warned = self.record.as_ref().is_some_and(|own| own.warned);
         self.record = Some(Recorder {
@@ -920,6 +1029,7 @@ impl Update {
             back: None,
             replaced: false,
             warned,
+            quiet: false,
         });
         self.record_with(|recorder| {
             let run = &mut recorder.record.run;

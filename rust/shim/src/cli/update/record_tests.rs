@@ -82,6 +82,7 @@ impl Host {
             ],
             complete: false,
             backup: json!({"dump": self.data.join("dump.sql.gz"), "state_archive": null}),
+            bank: Some(String::new()),
             schema_before: Some(59),
             schema: Some(60),
         }
@@ -136,7 +137,7 @@ fn an_update_writes_its_steps_its_end_and_a_way_back_that_a_shell_takes() {
         ["unset PSEUDOLIFE_IMAGE_TAG", "docker compose BACK-TO-9.9.8"]
     );
     assert!(lines[2].starts_with("pseudolife-mcp restore --backup-file "));
-    assert!(lines[2].ends_with(" --yes"));
+    assert!(lines[2].starts_with("pseudolife-mcp restore ") && !lines[2].contains("--yes"));
     assert_eq!(lines.len(), 3, "{text}");
     assert!(text.starts_with("# The way back from release 9.9.9 to 9.9.8 "));
 }
@@ -262,9 +263,175 @@ fn the_restore_is_a_line_to_run_only_when_the_bank_needs_it() {
     back.backup = json!({});
     assert!(!runs(&back));
     assert!(back.lines().join("\n").contains("took no backup"));
+    assert!(!back.lines().join("\n").contains("--yes"));
     // An import's commands hold the restore themselves.
     back.complete = true;
     assert_eq!(back.lines(), shell_lines(&back.commands));
+}
+
+#[test]
+fn the_restore_asks_first_and_goes_to_the_bank_that_was_backed_up() {
+    let host = Host::new();
+    let mut back = host.back("9.9.8", "9.9.9");
+    let restore = |back: &Back| {
+        let lines = back.lines();
+        let at = lines
+            .iter()
+            .position(|l| l.contains("restore --backup-file"));
+        let at = at.unwrap();
+        // Lines that are pasted together do not reach it after a failure: it
+        // asks, and what follows it is no yes.
+        assert!(lines[at - 1].contains("only after every line above worked"));
+        assert!(!lines[at].contains("--yes"), "{lines:?}");
+        assert!(lines[at + 1].starts_with("# "), "{lines:?}");
+        lines[at].clone()
+    };
+    let plain = restore(&back);
+    assert!(plain.starts_with("pseudolife-mcp restore "), "{plain}");
+    assert!(!plain.contains("container"), "{plain}");
+    let named = |name: &str| json!({"Name": name});
+    let own = (
+        named("/pseudolife-mcp-postgres"),
+        named("/pseudolife-mcp-daemon"),
+    );
+    assert_eq!(bank_options(&own.0, &own.1).as_deref(), Some(""));
+    back.bank = bank_options(&named("/mine-pg-1"), &named("/mine-daemon-1"));
+    let quote = seams::quote;
+    assert_eq!(
+        restore(&back),
+        format!(
+            "{plain} --container {} --daemon-container {}",
+            quote("mine-pg-1"),
+            quote("mine-daemon-1")
+        )
+    );
+    // Not knowing which bank it was is no reason to offer another one.
+    back.bank = bank_options(&json!({}), &own.1);
+    assert_eq!(back.bank, None);
+    assert!(restore(&back).starts_with("# pseudolife-mcp restore "));
+}
+
+#[test]
+fn a_text_of_another_way_back_is_never_named() {
+    let host = Host::new();
+    host.updated("9.9.7", "9.9.8");
+    let old = host.text();
+    host.updated("9.9.8", "9.9.9");
+    let path = host.files(TEXT_PREFIX)[0].clone();
+    let line = || host.on("ENGINE:A").way_back_line(Some("9.9.9"));
+    assert!(line().is_some());
+    // The text could not be replaced, or the run was cut off before the
+    // record followed it.
+    fs::write(&path, &old).unwrap();
+    assert_eq!(line(), None);
+    // PostgreSQL's own line belongs to it too.
+    let record = host.record();
+    let mut other = record.clone();
+    other["way_back"]["postgres"] = json!(["docker compose PG"]);
+    host.run().record_done(3);
+    assert!(line().is_some(), "the next run repairs it");
+    fs::write(host.path(), other.to_string()).unwrap();
+    assert_eq!(line(), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_text_with_other_access_rights_is_written_anew() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Host::new();
+    host.updated("9.9.7", "9.9.8");
+    let path = host.files(TEXT_PREFIX)[0].clone();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    host.updated("9.9.8", "9.9.9");
+    assert!(host.text().contains("BACK-TO-9.9.8"));
+    let line = host.on("ENGINE:A").way_back_line(Some("9.9.9"));
+    assert!(line.is_some());
+}
+
+#[test]
+fn a_scheduled_run_that_holds_off_leaves_the_record_as_it_is() {
+    let host = Host::new();
+    host.updated("9.9.8", "9.9.9");
+    let mut failed = host.run();
+    failed.record_failed(&UpdateError::new("the image could not be pulled"));
+    drop(failed);
+    let before = fs::read(host.path()).unwrap();
+    let scheduled = || {
+        let mut update = host.on("ENGINE:A");
+        update.o.unattended = true;
+        update.lock = Some(update.own_lock().unwrap());
+        update.record_begin();
+        update.record_step(step::BACKUP);
+        update.record_back(host.back("9.9.9", "9.9.10"));
+        update
+    };
+    let held = UpdateError {
+        message:
+            "held off after the backup because 1 session(s) became active: W1 on box.example.com"
+                .into(),
+        exit_code: unattended::HELD_OFF,
+        attended_required: false,
+    };
+    let mut update = scheduled();
+    assert_eq!(
+        fs::read(host.path()).unwrap(),
+        before,
+        "it may still hold off"
+    );
+    update.record_failed(&held);
+    update.record_done(unattended::HELD_OFF);
+    assert_eq!(fs::read(host.path()).unwrap(), before);
+    drop(update);
+    let mut update = scheduled();
+    update.record_done(3);
+    assert_eq!(fs::read(host.path()).unwrap(), before);
+    drop(update);
+
+    // Every other end is written, with the steps that led to it.
+    let mut update = scheduled();
+    update.record_failed(&UpdateError::new("the backup failed"));
+    let record = host.record();
+    assert_eq!(record["run"]["started_by"], "schedule");
+    assert_eq!(names(&record), ["prepare", "backup"]);
+    assert_eq!(record["run"]["message"], "the backup failed");
+    assert_eq!(record["way_back"]["to"], "9.9.9");
+    drop(update);
+
+    // Once a container is replaced it is no longer a run that did nothing.
+    // Its message names no session.
+    let mut update = scheduled();
+    update.record_replacing(Some("docker compose PG"));
+    assert_eq!(host.record()["run"]["server"], "replacing");
+    update.record_failed(&held);
+    let record = host.record();
+    assert_eq!(record["run"]["outcome"], "needs_person");
+    let message = record["run"]["message"].as_str().unwrap();
+    assert!(message.starts_with("held off: "), "{message}");
+    assert!(
+        !message.contains("W1") && !message.contains("box"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_scheduled_updater_that_died_is_written_down_by_the_one_that_started_it() {
+    let host = Host::new();
+    host.updated("9.9.8", "9.9.9");
+    let before = fs::read(host.path()).unwrap();
+    let mut parent = host.on("ENGINE:A");
+    parent.o.unattended = true;
+    parent.lock = Some(parent.own_lock().unwrap());
+    let id = new_id();
+    for code in [0, 3, 4] {
+        parent.record_close(&id, code, "9.9.10");
+        assert_eq!(fs::read(host.path()).unwrap(), before, "{code}");
+    }
+    parent.record_close(&id, 137, "9.9.10");
+    let record = host.record();
+    assert_eq!(record["run"]["id"], *id);
+    assert_eq!(record["run"]["outcome"], "failed");
+    assert_eq!(record["run"]["exit_code"], 137);
+    assert_eq!(record["way_back"]["to"], "9.9.9");
 }
 
 #[test]
@@ -525,6 +692,21 @@ fn what_is_shown_to_people_holds_no_folder_address_or_secret() {
         ("run with --env-file={other}", "run with y.json"),
         ("postgres://u:p@h:5432/db refused", "(address) refused"),
         ("asked http://192.0.2.1:8765/health", "asked (address)"),
+        ("no answer from 192.0.2.1.", "no answer from (address)."),
+        ("no answer from 192.0.2.1:8765", "no answer from (address)"),
+        (
+            "no answer from [2001:db8::1]:8765",
+            "no answer from (address)",
+        ),
+        ("no answer from 2001:db8::1", "no answer from (address)"),
+        (
+            "no answer from db.example.com:5432",
+            "no answer from (address)",
+        ),
+        (
+            "release 9.9.9 at 12:30 exit: 4",
+            "release 9.9.9 at 12:30 exit: 4",
+        ),
         (
             "see https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues",
             "see https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues",

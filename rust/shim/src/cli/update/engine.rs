@@ -1366,12 +1366,16 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
             (old == "python").then_some(selected.as_path()),
             None,
         );
+        let bank = inspect(u, &pg)
+            .ok()
+            .and_then(|pg| super::record::bank_options(&pg, &running));
         u.record_back(super::record::Back {
             from: Some(running_version.to_owned()),
             to: version.clone(),
             commands: u.rollback_lines.clone(),
             complete: false,
             backup: backups.clone(),
+            bank,
             schema_before: u.schema_before,
             schema: Some(schema),
         });

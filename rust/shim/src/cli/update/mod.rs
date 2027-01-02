@@ -420,6 +420,8 @@ pub(crate) struct Update {
     quoted: std::cell::RefCell<Option<String>>,
     /// A hash of the Docker engine's ID, asked once.
     docker_engine: std::cell::OnceCell<Option<String>>,
+    /// The same as the record asked for it.
+    record_engine: std::cell::OnceCell<Option<String>>,
     /// What release discovery answered this run, asked once.
     discovered: Option<std::result::Result<Option<String>, (String, u8)>>,
     #[cfg(test)]
@@ -759,6 +761,7 @@ impl Update {
             record: None,
             quoted: std::cell::RefCell::new(None),
             docker_engine: std::cell::OnceCell::new(),
+            record_engine: std::cell::OnceCell::new(),
             discovered: None,
             #[cfg(test)]
             look_at_logins: false,

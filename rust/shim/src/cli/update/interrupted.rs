@@ -250,29 +250,36 @@ impl Update {
         UpdateLock::acquire_in(&self.data(), self.o.handoff.from.as_deref())
     }
 
-    /// This Docker engine in the names of its files. `None` when it does not
-    /// say which one it is (a socket proxy may refuse `docker info`): then a
-    /// file could be another engine's, so none is written and none is read.
-    pub(super) fn engine_name(&self) -> Option<&str> {
-        self.engine_name_within(60)
+    fn ask_engine(&self, seconds: u64) -> Option<String> {
+        let args = ["info", "--format", "{{.ID}}"].map(str::to_owned);
+        let (code, id) = self.command(&args, None, seconds, false);
+        let id = id.trim();
+        (code == 0 && !id.is_empty())
+            .then(|| format!("{:x}", Sha256::digest(id.as_bytes()))[..12].to_owned())
     }
 
-    /// The same for a caller that cannot wait long for a Docker that hangs.
-    pub(super) fn engine_name_within(&self, seconds: u64) -> Option<&str> {
-        self.docker_engine
-            .get_or_init(|| {
-                let args = ["info", "--format", "{{.ID}}"].map(str::to_owned);
-                let (code, id) = self.command(&args, None, seconds, false);
-                let id = id.trim();
-                (code == 0 && !id.is_empty())
-                    .then(|| format!("{:x}", Sha256::digest(id.as_bytes()))[..12].to_owned())
+    /// This Docker engine in the record's name. The record asks long before
+    /// the note does, so a Docker that did not answer then says nothing about
+    /// the note: that one asks again.
+    pub(super) fn record_engine(&self, seconds: u64) -> Option<&str> {
+        self.record_engine
+            .get_or_init(|| match self.docker_engine.get() {
+                Some(asked) => asked.clone(),
+                None => self.ask_engine(seconds),
             })
             .as_deref()
     }
 
-    /// This Docker's note file.
+    /// This Docker's note file. `None` when the engine does not say which one
+    /// it is (a socket proxy may refuse `docker info`): then a note could be
+    /// another engine's, so none is written and none is read.
     fn note_path(&self) -> Option<PathBuf> {
-        self.engine_name()
+        let engine = self.docker_engine.get_or_init(|| {
+            let known = self.record_engine.get().cloned().flatten();
+            known.or_else(|| self.ask_engine(60))
+        });
+        engine
+            .as_ref()
             .map(|engine| self.engine_dir().join(format!("{PREFIX}{engine}.json")))
     }
 
@@ -517,10 +524,12 @@ impl Update {
             self.step(format!(
                 "an unfinished update to {target} waits: run pseudolife-mcp update"
             ));
-            if self.o.check
-                && let Some(line) = self.way_back_line(None)
-            {
-                self.step(line);
+            if self.o.check && self.way_back_line(None).is_some() {
+                let health = self.daemon_health();
+                let running = health.as_ref().and_then(|h| h["version"].as_str());
+                if let Some(line) = self.way_back_line(running) {
+                    self.step(line);
+                }
             }
             return Ok(self.o.check);
         }

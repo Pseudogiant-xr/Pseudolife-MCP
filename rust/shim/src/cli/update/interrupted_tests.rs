@@ -674,8 +674,17 @@ fn a_scheduled_run_never_stops_a_server() {
         let before = host.names();
         let mut update = host.update();
         update.o.unattended = true;
+        // What the run that was cut off wrote down stays too.
+        let mut cut = host.update();
+        cut.lock = Some(cut.own_lock().unwrap());
+        cut.record_begin();
+        drop(cut);
+        let folder = host.data.join("update-engine");
+        let record = files(&folder, "update-run-").remove(0);
+        let written = fs::read(&record).unwrap();
         let error = update.settle_interrupted().unwrap_err();
         assert_eq!(error.exit_code, unattended::HELD_OFF, "{before:?}: {error}");
+        assert_eq!(fs::read(&record).unwrap(), written);
         assert!(
             error.message.contains("run pseudolife-mcp update yourself"),
             "{error}"
@@ -1228,6 +1237,59 @@ fn another_docker_engine_never_reads_this_ones_note() {
     assert!(!update.settle_interrupted().unwrap());
     assert!(update.report.steps[0].contains("waits on another Docker"));
     assert_eq!(host.notes().len(), 1);
+}
+
+#[test]
+fn a_docker_that_did_not_answer_the_record_is_asked_again_for_the_note() {
+    let host = Host::new(vec![(DAEMON_CONTAINER.into(), daemon(OLD, "running"))]);
+    let mut update = host.update();
+    let engine = host.engine.clone();
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    update.command_script = Some(Box::new(move |args| {
+        if args[0] == "info" && asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            return (1, "the daemon is starting".into());
+        }
+        engine.lock().unwrap().answer(args)
+    }));
+    update.lock = Some(update.own_lock().unwrap());
+    update.record_begin();
+    update.interrupted = Some(note());
+    assert!(update.interrupted_save(Phase::Daemon).unwrap());
+    assert_eq!(host.notes().len(), 1);
+    // The record does without for this run: it read none at its begin.
+    update.record_replacing(None);
+    let folder = host.data.join("update-engine");
+    assert!(files(&folder, "update-run-").is_empty());
+}
+
+#[test]
+fn check_names_the_way_back_only_from_the_server_that_runs() {
+    let host = Host::new(vec![(DAEMON_CONTAINER.into(), daemon(NEW, "running"))]);
+    host.note(Phase::Daemon, false);
+    let mut cut = host.update();
+    cut.lock = Some(cut.own_lock().unwrap());
+    cut.record_settle(&note());
+    drop(cut);
+    for (health, named) in [
+        (
+            (|| Some(json!({"status": "ok", "version": "9.9.8"}))) as fn() -> Option<Value>,
+            false,
+        ),
+        (|| Some(json!({"status": "ok", "version": "9.9.9"})), true),
+        (|| None, true),
+    ] {
+        let mut update = host.update();
+        update.o.check = true;
+        update.health_probe = Some(health);
+        assert!(update.settle_interrupted().unwrap());
+        let steps = update.report.steps;
+        let found = steps.iter().any(|s| s.contains("the commands are in"));
+        assert_eq!(found, named, "{steps:?}");
+    }
+    // Made from the note alone, it says what it does not do.
+    let folder = host.data.join("update-engine");
+    let text = fs::read_to_string(&files(&folder, "way-back-")[0]).unwrap();
+    assert!(text.contains("# The commands here bring back only the server."));
 }
 
 #[test]

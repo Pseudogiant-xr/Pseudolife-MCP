@@ -259,6 +259,27 @@ def test_an_update_writes_down_what_it_did_and_the_way_back(tmp_path):
         assert "the commands are in" not in checked.stdout, checked.stdout
 
 
+@pytest.mark.parametrize("known", [True, False], ids=["named", "unnamed"])
+def test_the_way_back_of_another_project_restores_that_projects_bank(tmp_path, known):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with host(tmp_path, mode="checkout") as (repo, env, state_path):
+        for name in ("backup.sh", "backup.ps1"):
+            (repo / "ops" / name).unlink(missing_ok=True)
+        _edit(state_path, lambda state: state.update(target_schema=59))
+        if known:
+            _edit(state_path, lambda state: state["running"].update(Name="/fixture-daemon-1"))
+        result = run_arm(repo, env, binary, ["--checkout", str(repo), "--json", "--no-test-login", "--no-cache-prune"])
+        assert result.returncode == 0, result.stdout + result.stderr
+        lines = [line for line in way_back_text(env).splitlines() if "restore --backup-file" in line]
+        assert len(lines) == 1, lines
+        # Without the names the command would take another bank, so it is no command.
+        assert lines[0].startswith("pseudolife-mcp restore " if known else "# pseudolife-mcp restore "), lines
+        if known:
+            assert lines[0].endswith(" --container 'fixture-pg' --daemon-container 'fixture-daemon-1'"), lines
+
+
 @pytest.mark.parametrize("damage", ["folder", "newer-format", "half", "unknown"])
 def test_a_record_that_cannot_be_used_never_changes_what_an_update_does(tmp_path, damage):
     binary = _native_binary()

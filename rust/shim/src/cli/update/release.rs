@@ -2278,6 +2278,7 @@ impl Update {
             commands,
             complete,
             backup: backups.clone(),
+            bank: Some(String::new()),
             schema_before: self.schema_before,
             schema,
         });
@@ -2652,6 +2653,7 @@ impl Update {
             engine::container(self, &compose, Some(&env), "pseudolife-pg")
         })?;
         self.disk_storage(&daemon, pg.as_deref(), running["Image"].as_str())?;
+        let service_container = running.clone();
         self.set_rollback_scope(&config, &running)?;
         provider_env::note_unused(self, std::slice::from_ref(&env_file));
         self.maintainer_context = Some((compose.clone(), env.clone()));
@@ -2759,6 +2761,10 @@ impl Update {
             let unset = provider_env::unset_lines(std::slice::from_ref(&env_file));
             self.rollback_lines.splice(at..at, unset);
         }
+        let bank = pg
+            .as_deref()
+            .and_then(|pg| engine::inspect(self, pg).ok())
+            .and_then(|pg| record::bank_options(&pg, &service_container));
         self.record_back(record::Back {
             from: before
                 .as_ref()
@@ -2771,6 +2777,7 @@ impl Update {
             commands: self.rollback_lines.clone(),
             complete: false,
             backup: backups,
+            bank,
             schema_before: self.schema_before,
             schema: None,
         });
