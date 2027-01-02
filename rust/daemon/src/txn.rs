@@ -35,13 +35,13 @@ static COMMIT_SENT: AtomicBool = AtomicBool::new(false);
 
 /// A writer transaction's `COMMIT` failed (any error, a lost reply or a
 /// server refusal alike) or was abandoned unanswered, so the bank may hold
-/// what the caller never published: [`UNKNOWN`]. The bank is re-read before
-/// anything is served again, and the doubt ends only once the re-read is
+/// what the caller never published: [`UNKNOWN`]. `Service::init` re-reads
+/// the bank before serving again, and the doubt ends only once a re-read is
 /// published (maintainer decision 2026-11-07: rehydrate after a
 /// commit-unknown error instead of Python's per-call recovery barriers).
 /// While that read runs it is [`REREADING`], which is still a doubt: a new
-/// call waits for the write lock the reader holds instead of being served
-/// from the old copy (#2778). One value, so that no check falls between the
+/// call's init waits for the write lock the reader holds instead of handing
+/// out the old copy (#2778). One value, so that no check falls between the
 /// two.
 static COMMIT_OUTCOME: AtomicU8 = AtomicU8::new(KNOWN);
 const KNOWN: u8 = 0;
