@@ -167,6 +167,40 @@ limit is shared by source IP (60 requests per hour); the minimum interval can
 consume that entire allowance. No ETag is stored: incomplete publication and
 the last accepted version remain separate, without conditional-response state.
 
+### The texts of new releases
+
+When the accepted release is newer than the running daemon, the same
+background task then reads `/releases?per_page=20` of the same repository
+(`rust/daemon/src/release_check/texts.rs`), with the same headers, no
+redirects and a 30-second timeout. It records the accepted release first, and
+no result of this second request changes that release, its `checked_at` or
+the configured interval.
+
+- It asks again for the same release only after six hours, also when the last
+  request failed, however short the configured interval is. That one request
+  counts against GitHub's limit for the source IP, as every check does.
+- It keeps published full releases with a plain version above the running one,
+  at most 20, in memory only. An answer over 1 MiB, one that is not a list and
+  one without a newer release are dropped, and the last good texts stay.
+- A release between the running one and the accepted one is kept without its
+  readiness marker, because the update brings its changes too. A release above
+  the accepted one is never served.
+- A text loses control characters (except line feed and tab) and the
+  characters that turn the reading direction. Over 64 KiB it is cut and marked
+  `text_cut`. Nothing else is changed: markup in it is data, and a reader shows
+  it as plain text.
+
+`GET /api/update` takes the login of the other read routes and returns
+`version`, `check_releases`, `latest_release`, `checked_at`, `new_releases`
+(newest version first: `version`, `published_at` in Unix seconds or null,
+`text`, `text_cut`) and `new_releases_complete`. That last field is true when
+the accepted release is not newer than the running version. Otherwise it is
+true when the list held the accepted release and was either shorter than 20
+entries, which is all of it, or went back to the running version or an older
+one. GitHub sorts by date, so a full list says nothing about a higher version
+that came out before all 20 entries. No tool, briefing, session notice or log
+carries a text.
+
 The existing `updates.check_releases: false` setting and
 `PSEUDOLIFE_RELEASE_CHECK=0` environment override still disable all checks.
 The marker closes the gap between native asset attachment and protected

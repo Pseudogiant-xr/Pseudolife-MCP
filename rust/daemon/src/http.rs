@@ -979,6 +979,7 @@ const SHADOW_SAFE_GETS: &[&str] = &[
     "/api/sources",
     "/api/stats",
     "/api/trace",
+    "/api/update",
     "/api/wiki",
     "/api/world",
 ];

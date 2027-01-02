@@ -3,7 +3,7 @@ use futures::FutureExt;
 use serde_json::json;
 
 // The transport is always injected. No test opens a socket or resolves a host.
-fn response(status: u16, headers: &[(&str, &str)], body: &str) -> reqwest::Response {
+pub(super) fn response(status: u16, headers: &[(&str, &str)], body: &str) -> reqwest::Response {
     let mut response = hyper::Response::builder().status(status);
     for (name, value) in headers {
         response = response.header(*name, *value);
@@ -246,10 +246,16 @@ async fn pending_fetch_does_not_block_readers_and_shutdown_cancels_it() {
     check.record(Some("0.25.0".into()), 100.0);
     let (stop, receiver) = watch::channel(false);
     let calls = std::cell::Cell::new(0);
-    let work = check.run_with_fetch(21600.0, receiver, || {
-        calls.set(calls.get() + 1);
-        std::future::pending::<FetchResult>()
-    });
+    let work = check.run_with_fetch(
+        21600.0,
+        receiver,
+        "0.24.0",
+        || {
+            calls.set(calls.get() + 1);
+            std::future::pending::<FetchResult>()
+        },
+        || async { unreachable!("the texts are asked for after the release") },
+    );
     tokio::pin!(work);
     assert!(futures::poll!(&mut work).is_pending());
     assert_eq!(calls.get(), 1);
