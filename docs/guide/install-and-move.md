@@ -1272,152 +1272,43 @@ in `pseudolife/hooks` (on Windows `pseudolife\\hooks`), and the folder
 
 ### Delete the memory
 
-Only when you are sure. Without a backup, nothing brings a deleted memory back.
-Use the Docker that the bank ran in, and on Windows run the commands in
-PowerShell. Put a name in the place of each `<...>`.
+Only when you are sure: **this cannot be undone.** Without a backup, nothing
+brings a deleted memory back.
 
-**First write down the names of the bank's two Docker volumes**, because later
-steps delete the files that hold them. They are in
-`~/.pseudolife-mcp/kept-bank/README.txt`, which `uninstall` leaves. That folder
-is not there if the bank's containers were gone before you ran `uninstall`, for
-example after `docker compose down`. The names are also in `ops/.env` in the
-checkout that you installed from: `PSEUDOLIFE_BANK_VOLUME` is the volume with
-the memories, `PSEUDOLIFE_STATE_VOLUME` the one with the server's files. A line
-there that starts with `#` does not count, and without such a line the names are
-`pseudolife-mcp-bank` and `pseudolife-mcp-state`. If the two files name
-different volumes, they can be about two banks: stop until you know which one
-you want to delete.
+**Follow `~/.pseudolife-mcp/kept-bank/README.txt`**, from "TO DELETE THE MEMORY
+FOR GOOD" on. `pseudolife-mcp uninstall` wrote that file. It names the two
+Docker volumes that the bank really used and gives the command that deletes
+them. Run it with the Docker that the bank ran in.
 
-1. If `ops/migrate-pg18.ps1` once moved the bank to PostgreSQL 18, delete the
-   older copy first:
-   [The volume from before PostgreSQL 18](#the-volume-from-before-postgresql-18).
-2. Delete [the bank's two volumes](#the-banks-two-volumes).
-3. **The notes and the password**, only when the volumes are gone: without the
-   password no install opens a bank that is still there. Delete these files in
-   `~/.pseudolife-mcp/kept-bank`: `ops.env` (the password), `bank.json`,
-   `engine.json`, `README.txt`, and each one whose name starts with
-   `.agent-state-` (`ls -A` lists those, too; in PowerShell `dir -Force`). Look
-   at anything else in there before you delete it. In the checkout, `ops/.env`
-   holds the password as well, beside your other settings for the installer,
-   and so does each file in `ops` whose name starts with `.env.crlf-` or
-   `.pseudolife-`.
-4. **The copies**, if you want none at all. Look into each folder first, also
-   at the dates: it can hold the only backup of another bank, for example one
-   that a restore replaced on this computer.
-   - `backups` and `moves` in `~/.pseudolife-mcp`, and `backups` in the folder
-     that `PSEUDOLIFE_MCP_DATA_DIR` names;
-   - `data/backups` and the folders `data/move-...` in the checkout;
-   - the folder named in `PSEUDOLIFE_BACKUP_MIRROR`, and any folder that you
-     gave a backup or a move yourself;
-   - files that `pseudolife-mcp export` wrote (`pseudolife-export-...zip`);
-   - the bank on the computer that you once moved it from.
+- **No such file, or you removed the containers yourself before you ran
+  `uninstall`**, for example with `docker compose down` (a file that is there
+  can then be about an older bank): do not guess the names. Run the installer
+  again from the checkout that has your `ops/.env`; it opens the bank that is in
+  the volumes. Look in the Console (`pseudolife-mcp console`) whether it is the
+  memory that you want to delete. Then run `pseudolife-mcp uninstall` (after
+  `pseudolife-mcp update` if it does not know that command), and the file is
+  there and about this bank. If the installer refuses, or you see an empty bank
+  or another memory, delete nothing.
+- **One volume is in use, or already gone:** the same command still deletes the
+  other one. If Docker says "in use", a container still uses the bank.
+- **After a move to PostgreSQL 18 with `ops/migrate-pg18.ps1`**, the volume from
+  before is still there, with the bank as it was then. The file does not name
+  it. If you do not know its name for certain, leave it alone.
+
+**Other copies.** Delete only what you know to be a copy of this bank; the only
+backup of another bank can be in the same folder. Places to look:
+
+- `backups` (`uninstall` puts a last one there) and `moves` in
+  `~/.pseudolife-mcp`, and `backups` in the folder that `PSEUDOLIFE_MCP_DATA_DIR`
+  names;
+- `data/backups` and `data/move-...` in the checkout, the folder that
+  `PSEUDOLIFE_BACKUP_MIRROR` names, and any other that you gave a backup;
+- exports, where you saved them, and the computer that you moved the bank from;
+- the password: in the env file that this install used, usually `ops/.env`, and
+  in files beside it whose names start with `.env.crlf-` or `.pseudolife-`;
+- [a lite bank](older-installs.md#a-lite-bank-the-pip-package-no-docker), also
+  after you moved it to Docker.
 
 `~/.pseudolife-mcp/documents` is no copy: it holds the files that you put there
-yourself, perhaps the only ones.
-
-#### The bank's two volumes
-
-1. See which volumes Pseudolife keeps in use. This changes nothing:
-
-   ```bash
-   docker ps --all --no-trunc --filter label=org.pseudolife.keeps-volumes --format '{{.Names}}: {{.Mounts}}'
-   ```
-
-   It shows the container `pseudolife-mcp-keep-volumes`, or the same name with a
-   number behind it, and the volumes that it keeps (commas can stand alone
-   there). They must be the two that you wrote down. If they are others, stop:
-   the bank ran on other volumes than you think. If it shows nothing, there is
-   no such container; go on.
-
-   If you found no names, and this shows nothing either, no name is proof. The
-   usual ones are those above, `pseudolife-mcp-bank-pg18` after a move to
-   PostgreSQL 18, and `ops_pseudolife_pgdata` with `ops_pseudolife_data` after
-   an early install. Delete such volumes only if you know that this Docker never
-   had another bank.
-
-2. Look at both volumes. This changes nothing either:
-
-   ```bash
-   docker volume ls
-   docker ps --all --filter volume=<bank-volume> --filter volume=<state-volume>
-   ```
-
-   Go on only if the first list has both names, and if the second shows no
-   container but the one from step 1.
-
-3. Look inside. Docker downloads a small image for this. Do it only after step
-   2, because for a name that does not exist Docker makes an empty volume:
-
-   ```bash
-   docker run --rm -v <bank-volume>:/bank:ro -v <state-volume>:/state:ro busybox ls /bank /state
-   ```
-
-   The volume with the memories shows one folder, `18`. If the bank never moved
-   from PostgreSQL 16, it shows PostgreSQL's own files instead, with
-   `PG_VERSION` among them. The other volume holds the server's own files, for
-   example `config.yaml`, `graph_snapshots`, `memory_state`, `chromadb` and
-   files whose names end in `.json`. It can also be empty. If you see files of
-   your own in either volume, stop.
-
-4. If step 1 showed a container, remove it. This deletes only that container.
-   It holds no memory, but it cannot be undone: from then on nothing keeps
-   `docker volume prune -a` from deleting the volumes.
-
-   ```bash
-   docker rm --force <container>
-   ```
-
-5. **This deletes every memory in the bank and every file that its server
-   kept. It cannot be undone.**
-
-   ```bash
-   docker volume rm <bank-volume> <state-volume>
-   ```
-
-   Docker prints each name that it removed. If it says that a volume is in use,
-   that volume is still there: step 2 shows by what.
-
-#### The volume from before PostgreSQL 18
-
-After `ops/migrate-pg18.ps1`, the volume with the bank as it was before is still
-there. Its name is usually `pseudolife-mcp-bank`, or `ops_pseudolife_pgdata`
-after an early install. The bank itself is then in another one, usually
-`pseudolife-mcp-bank-pg18`: the one that `PSEUDOLIFE_BANK_VOLUME` in `ops/.env`
-names. Never put that name in the place of `<old-volume>`.
-
-If you want to keep the memory, go on only if the move was completed: the script
-said `PG 18 cutover complete` or `the bank itself verified clean`, and you have
-found your memory in the bank since. A move that stopped earlier can have left
-the only whole bank in the old volume, also when `ops/.env` names the new one.
-
-1. Look at the volume. This changes nothing:
-
-   ```bash
-   docker volume ls
-   docker ps --all --filter volume=<old-volume>
-   ```
-
-   Go on only if the first list has the name, and if the second shows no
-   container.
-
-2. Read which PostgreSQL wrote it. Docker downloads a small image for this:
-
-   ```bash
-   docker run --rm -v <old-volume>:/old:ro busybox cat /old/PG_VERSION
-   ```
-
-   Go on only if it prints `16`. At a bank on PostgreSQL 18 it says that there
-   is no such file.
-
-3. **This deletes the bank as it was before the move. It cannot be undone.**
-
-   ```bash
-   docker volume rm <old-volume>
-   ```
-
-#### What older installs left
-
-What a retired lite install or the retired host-process daemon left on a
-machine: [An older install](older-installs.md#what-a-retired-install-left-behind).
-A lite bank still holds the memory, also after you moved it to Docker:
-[A lite bank](older-installs.md#a-lite-bank-the-pip-package-no-docker).
+yourself. What else an older install left is in
+[An older install](older-installs.md#what-a-retired-install-left-behind).
