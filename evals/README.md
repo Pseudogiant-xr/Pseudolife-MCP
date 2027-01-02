@@ -423,7 +423,7 @@ docker run -d --name pseudolife-mcp-extractor-bench -p 127.0.0.1:8081:8081 \
 
 **Gemma E4B** — stop the E2B container, then serve the E4B GGUF on the same
 port. The ladder's `gemma-e4b` rung is the QAT *base* model (the shipped
-default image bakes the v3 *fine-tune*, a different artifact — mount or bake
+default is the v3 *fine-tune*, a different artifact — mount or bake
 the base explicitly for a like-for-like rung):
 
 ```bash
@@ -435,7 +435,7 @@ docker run -d --name pseudolife-mcp-extractor-bench -p 127.0.0.1:8081:8081 \
   pseudolife-extractor:gemma4-e4b-base
 ```
 
-…or mount any GGUF over the baked default without a rebuild:
+…or mount any GGUF over the one in that image, without a rebuild:
 
 ```bash
 docker rm -f pseudolife-mcp-extractor-bench
