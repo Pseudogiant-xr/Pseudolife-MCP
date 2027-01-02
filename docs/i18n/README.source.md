@@ -61,8 +61,8 @@ Docker. Read the numbers for disk, memory and time before you install:
 
 You need Docker, git and at least one coding agent that speaks MCP. The
 machine that runs the memory bank must have a 64-bit Intel, AMD or ARM
-processor: [what it needs](../../README.md#what-it-needs). On Linux or
-macOS:
+processor (on Windows, Intel or AMD):
+[what it needs](../../README.md#what-it-needs). On Linux or macOS:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git

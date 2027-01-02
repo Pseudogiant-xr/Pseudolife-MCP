@@ -35,7 +35,7 @@ Pseudolife はバックグラウンドで、エージェントが保存したノ
 
 ## クイックスタート
 
-Docker、git、そして MCP に対応したコーディングエージェントが少なくともひとつ必要です。メモリバンクを動かすマシンには、64 ビットの Intel、AMD または ARM プロセッサが必要です: [必要なもの](../../README.md#what-it-needs)。Linux または macOS では:
+Docker、git、そして MCP に対応したコーディングエージェントが少なくともひとつ必要です。メモリバンクを動かすマシンには、64 ビットの Intel、AMD または ARM プロセッサ (Windows では Intel または AMD) が必要です: [必要なもの](../../README.md#what-it-needs)。Linux または macOS では:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
