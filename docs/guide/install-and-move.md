@@ -1212,7 +1212,8 @@ On a computer that uses a bank elsewhere, that bank is not touched.
 `--clients-only` does the same on the bank's own computer: the bank goes on
 running for your other computers, but without its daily backup, which needs
 the program. It is also the way when Docker does not
-answer. A bank that a stack manager deployed stays as well; remove the
+answer, or when your `docker` command works on another computer or over a
+TCP port (`DOCKER_HOST`, `docker context`). A bank that a stack manager deployed stays as well; remove the
 stack there, and keep its volumes.
 
 If the `pseudolife-mcp` command was already gone before you started, run

@@ -3388,9 +3388,9 @@ fn a_bank_in_the_docker_of_another_computer_stays_whole() {
     for (endpoint, said) in [
         (
             "tcp://192.0.2.7:2375",
-            "works on another computer (tcp://192.0.2.7:2375)",
+            "works at tcp://192.0.2.7:2375, which can be another computer",
         ),
-        ("ssh://someone@box.invalid", "works on another computer"),
+        ("ssh://someone@box.invalid", "which can be another computer"),
         // It can be a tunnel.
         (
             "tcp://127.0.0.1:2375",
@@ -3429,9 +3429,57 @@ fn a_bank_in_the_docker_of_another_computer_stays_whole() {
             assert!(text.contains(said), "{endpoint}: {text}");
             assert_eq!(in_docker(&home), before.0, "{endpoint}");
             assert!(!home.layout().launcher.exists());
+            assert_eq!(home.path(recorded).exists(), installed, "{endpoint}");
+            assert_eq!(home.read(".pseudolife-mcp/backups/1.dump"), "a backup");
             only_looked(&home);
         }
     }
+}
+
+/// An answer with an error is none, whatever it says.
+#[cfg(unix)]
+#[test]
+fn a_docker_that_fails_to_say_where_it_is_stops_it_first() {
+    let home = Home::with_a_bank();
+    home.docker(&DOCKER.replace(
+        "\"context inspect\") ",
+        "\"context inspect\") echo unix:///var/run/docker.sock; exit 1; ",
+    ));
+    refuses_what_is_in_docker(&home, "does not say that it works on this computer");
+}
+
+/// The question can wait for long. Docker is asked again before the last
+/// backup, which is the first thing to be done with the bank.
+#[cfg(unix)]
+#[test]
+fn a_docker_that_was_switched_after_the_list_gets_no_backup() {
+    let home = Home::with_a_bank();
+    home.docker(&DOCKER.replace(
+        "\"context inspect\") ",
+        "\"context inspect\") [ ! -e \"$s/asked\" ] || { echo tcp://192.0.2.7:2375; exit 0; }; touch \"$s/asked\"; ",
+    ));
+    refuses_what_is_in_docker(&home, "which can be another computer");
+    assert!(!home.read("stand-in/things/log").contains("last-backup"));
+}
+
+/// The notes of an earlier run say that there was a bank here. When Docker
+/// does not answer, nobody has asked yet whose Docker it is.
+#[cfg(unix)]
+#[test]
+fn a_docker_that_does_not_answer_beside_notes_stops_it_first() {
+    let home = Home::with_a_bank();
+    let (code, text) = home.run(&["--yes"]);
+    assert_eq!(code, 0, "{text}");
+    home.install();
+    home.write("stand-in/things/endpoint", "tcp://192.0.2.7:2375");
+    // Only the first call of a run fails.
+    home.docker(&DOCKER.replace(
+        "case \"$1 $2\" in\n",
+        "case \"$*\" in \"ps --all --format\"*) echo no answer >&2; exit 1 ;; esac\ncase \"$1 $2\" in\n",
+    ));
+    home.write("stand-in/things/log", "");
+    refuses_what_is_in_docker(&home, "Start Docker and run this again");
+    only_looked(&home);
 }
 
 /// A client whose Docker works elsewhere, with no bank in it, has nothing to
@@ -3474,7 +3522,7 @@ fn a_docker_elsewhere_does_not_prove_that_the_bank_is_gone() {
         let before = (in_docker(&home), home.files());
         let (code, text) = home.run(&["--yes"]);
         assert_eq!(code, 2, "{noted}: {text}");
-        assert!(text.contains("works on another computer"), "{text}");
+        assert!(text.contains("which can be another computer"), "{text}");
         assert!(before == (in_docker(&home), home.files()), "{text}");
         only_looked(&home);
     }

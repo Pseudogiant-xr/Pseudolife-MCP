@@ -81,7 +81,8 @@ pub(super) fn containers() -> Result<Option<Vec<String>>, String> {
 
 /// Why nobody can say that the Docker in use is this computer's own. Another
 /// computer's has containers and volumes of the same names as ours. The rule
-/// is that of the installers: a port can be a tunnel, a socket cannot.
+/// is that of the installers: a socket or a pipe is taken for ours, and a port,
+/// which can be a tunnel, is not.
 pub(super) fn docker_elsewhere() -> Option<String> {
     let (code, said) = docker(
         &["context", "inspect", "-f", "{{.Endpoints.docker.Host}}"],
@@ -90,7 +91,9 @@ pub(super) fn docker_elsewhere() -> Option<String> {
     let endpoint = said.trim();
     match crate::cli::entries::own_bank::on_this_machine(endpoint).filter(|_| code == 0) {
         Some(true) => None,
-        Some(false) => Some(format!("works on another computer ({endpoint})")),
+        Some(false) => Some(format!(
+            "works at {endpoint}, which can be another computer"
+        )),
         None => Some(format!(
             "does not say that it works on this computer (docker context inspect: {})",
             said.lines().last().unwrap_or_default().trim()

@@ -340,7 +340,7 @@ fn bank_goes(plan: &Plan, bank: Option<&Bank>, recorded: bool, stack: bool) -> b
 enum Bank {
     /// These containers, or none where only its record is left.
     Here(Vec<String>),
-    /// Its record is here, and Docker does not answer.
+    /// Its record or the notes about it are here, and Docker does not answer.
     Silent(String),
     /// Docker does not answer, and an app names this computer's own address,
     /// which can also lead to another computer.
@@ -360,7 +360,7 @@ impl Bank {
                 "your apps reach their memory bank at this computer's own address, and Docker does not answer ({why}), so this command cannot tell whether the bank runs here. If it does, start Docker and run this again. If the address leads to another computer, for example through an SSH tunnel, run: pseudolife-mcp uninstall --clients-only"
             )),
             Self::Elsewhere(why) => Some(format!(
-                "the docker command {why}, so the bank it shows can be another computer's. If this computer runs the bank, switch to its own Docker (docker context ls lists them; the variable DOCKER_HOST comes first) and run this again. If another computer does, run the command there. To remove only the apps' entries, the background jobs and the program here, run: pseudolife-mcp uninstall --clients-only"
+                "the docker command {why}, so a bank there can be another computer's. If this computer runs the bank, switch to its own Docker (docker context ls lists them; the variable DOCKER_HOST comes first) and run this again. If another computer does, run the command there. To remove only the apps' entries, the background jobs and the program here, run: pseudolife-mcp uninstall --clients-only"
             )),
         }
     }
@@ -395,9 +395,10 @@ fn bank(machine: &Machine) -> Option<Bank> {
             .join("docker-compose.release-accepted.json")
             .is_file()
     });
+    let noted = stack::recorded(machine).is_some();
     let found = files::containers();
     if let Ok(Some(names)) = &found
-        && (recorded || !names.is_empty() || stack::recorded(machine).is_some())
+        && (recorded || noted || !names.is_empty())
         && let Some(why) = files::docker_elsewhere()
     {
         return Some(Bank::Elsewhere(why));
@@ -409,7 +410,7 @@ fn bank(machine: &Machine) -> Option<Bank> {
         Ok(_) => None,
         // Without an answer from Docker its record says that there is one, or
         // an app that uses a bank at this computer's own address.
-        Err(why) if recorded => Some(Bank::Silent(why)),
+        Err(why) if recorded || noted => Some(Bank::Silent(why)),
         Err(why) => apps::local_bank().then_some(Bank::Perhaps(why)),
     }
 }
@@ -484,6 +485,13 @@ fn uninstall(options: &Options) -> u8 {
     }
     // Before the locks: a backup takes the update's lock itself.
     if found.backup {
+        // The question can have waited for long, and Docker can have been
+        // switched to another computer's.
+        if let Some(why) = files::docker_elsewhere() {
+            let why = Bank::Elsewhere(why).refusal().unwrap_or_default();
+            complain(&format!("nothing was changed, because {why}"));
+            return REFUSED;
+        }
         let of = stack::running_now();
         match stack::last_backup() {
             0 => *machine.backed_up.borrow_mut() = of,
