@@ -1272,19 +1272,46 @@ in `pseudolife/hooks` (on Windows `pseudolife\\hooks`), and the folder
 
 ### Delete the memory
 
-Only when you are sure. `~/.pseudolife-mcp/kept-bank/README.txt` holds the
-command with the names of your two volumes, and the files to delete in
-`~/.pseudolife-mcp/kept-bank` after it: `ops.env` (the password),
-`bank.json`, `engine.json`, `README.txt`, and each one whose name starts with
-`.agent-state-` (`ls -A` lists those, too; in PowerShell `dir -Force`). Look
-at anything else in there before you delete it.
+Only when you are sure: **this cannot be undone.**
 
-If you want no copy at all, delete `backups`, `moves` and `documents` beside
-that folder, too. Backups in other places hold the memory as well:
-`data/backups` in a checkout, the folder named in `PSEUDOLIFE_BACKUP_MIRROR`,
-and any folder that you gave a backup yourself.
-If `ops/migrate-pg18.ps1` once moved the bank to PostgreSQL 18, the volume
-with the bank as it was then is still there; `docker volume ls` lists it.
+**Follow `~/.pseudolife-mcp/kept-bank/README.txt`**, from "TO DELETE THE MEMORY
+FOR GOOD" on. `pseudolife-mcp uninstall` wrote that file. It names the Docker
+volumes that the bank really used and gives the command that deletes them. Run
+it with the Docker that the bank ran in.
 
-What a retired lite install or the retired host-process daemon left on a
-machine: [An older install](older-installs.md#what-a-retired-install-left-behind).
+- **No such file, or you removed the containers yourself before you ran
+  `uninstall`**, for example with `docker compose down`: do not guess the names,
+  and do not use a file that is there, because it can be about an older bank.
+  Run the installer again from the checkout that has your `ops/.env`; it opens
+  the bank that is in the volumes. Run `pseudolife-mcp console`, check that it
+  opens this computer's own address, and look whether it is the memory that you
+  want to delete. If the installer refuses, or you see an empty bank or another
+  memory, delete nothing. Otherwise run `pseudolife-mcp uninstall` (if it does
+  not know that command, `pseudolife-mcp update` first). If it refuses, do what
+  it says and run it again; use the file only after it went through.
+- **One volume is in use, or already gone:** the same command still deletes the
+  other one. If Docker says "in use", a container still uses the bank. Keep the
+  folder `kept-bank` until all its volumes are gone.
+- **After a move to PostgreSQL 18 with `ops/migrate-pg18.ps1`**, the volume from
+  before is still there, with the bank as it was then. The file does not name
+  it. If you do not know its name for certain, leave it alone.
+
+**Other copies.** Delete only what you know to be a copy of this bank; the only
+backup of another bank can be in the same folder. Places to look:
+
+- `backups` and `moves` in `~/.pseudolife-mcp`, and `backups` in the folder that
+  `PSEUDOLIFE_MCP_DATA_DIR` names;
+- `data/backups` and `data/move-...` in the checkout, the folder that
+  `PSEUDOLIFE_BACKUP_MIRROR` names, and any other that you gave a backup, a move
+  or, in a Compose file of your own, the bank's data;
+- exports, where you saved them, and each computer that you moved the bank from
+  or to;
+- the password: in the env file that this install used, usually `ops/.env`, and
+  in files beside it whose names start with `.env.crlf-` or `.pseudolife-`;
+- [a lite bank](older-installs.md#a-lite-bank-the-pip-package-no-docker); if you
+  moved it to Docker, also the folder beside its own whose name ends in
+  `.lite-pg-before-docker`, and the backup that you made for the move.
+
+`~/.pseudolife-mcp/documents` is no copy: it holds the files that you put there
+yourself. What else an older install left is in
+[An older install](older-installs.md#what-a-retired-install-left-behind).
