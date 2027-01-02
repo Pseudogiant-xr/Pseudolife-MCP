@@ -2411,6 +2411,13 @@ fn the_programs_of_a_bank_go_and_its_memory_stays() {
         "{read_me}"
     );
     assert!(!read_me.contains("p w") && !text.contains("p w"));
+    // The places that only the guide lists, at a heading that it has.
+    assert!(
+        read_me.contains("/docs/guide/install-and-move.md#delete-the-memory\n"),
+        "{read_me}"
+    );
+    let guide = include_str!("../../../../../docs/guide/install-and-move.md");
+    assert!(guide.lines().any(|line| line == "### Delete the memory"));
     let before = (home.files(), home.things("v"));
     let (code, text) = home.run(&["--yes"]);
     assert_eq!(code, 0, "{text}");

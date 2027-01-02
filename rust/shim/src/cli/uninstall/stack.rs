@@ -759,6 +759,9 @@ fn quoted(value: &str) -> Result<String, String> {
 
 const REPOSITORY: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP";
 
+/// The guide's list of everything that holds the memory.
+const COPIES: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/install-and-move.md#delete-the-memory";
+
 /// A path as one word for the shell that the printed commands are for.
 fn quote(path: &Path) -> String {
     let path = path.display().to_string();
@@ -909,7 +912,9 @@ fn read_me(machine: &Machine, record: &Record) -> Result<String, String> {
          ops.env holds the password. A run that was stopped can leave a copy of it in\n\
          a file of the last kind; \"{all}\" lists those, too. Anything else in\n\
          this folder is not from this command: look at it before you delete it.\n\
-         Backups are files of their own, in\n{}.\n\n{prune}",
+         Backups are files of their own, in\n{}.\n\
+         The guide lists where else copies of the memory and of the password can be:\n\
+         {COPIES}\n\n{prune}",
         volume(&record.bank, "the memories"),
         volume(&record.state, "the settings of the memory server"),
         way_back(machine, record),
