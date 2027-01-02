@@ -642,22 +642,29 @@ def _memory_status_steps() -> dict[int, str]:
 
 def test_memory_status_does_not_take_this_computer_for_the_banks():
     """On a client machine nothing answers at 127.0.0.1:8765, and the command
-    reported a daemon that ran on its own host as down (#2750)."""
+    reported a daemon that ran on its own host as down (#2750). A stopped
+    container does not show where the bank is either: a move leaves it."""
     steps = _memory_status_steps()
     assert "127.0.0.1" not in steps[1] + steps[6]
     assert steps[1].index("memory_stats()") < steps[1].index("`pseudolife-mcp doctor`")
-    assert steps[1].index("docker ps -a") < steps[1].index("the daemon is down and how to start")
-    # The address of the client comes before the default one.
+    # Where the bank runs is asked before "down" and the command that starts it,
+    # which stand only in the branch of a bank on this computer.
+    here, there = steps[1].index("- on this computer:"), steps[1].index("- on another computer:")
+    assert steps[1].index("Ask the user where the bank runs") < here
+    for said in ("the daemon is down.", "docker start "):
+        assert here < steps[1].index(said) < there and steps[1].count(said) == 1, said
+    # The default address is another bank's, if this session's is elsewhere.
     assert steps[4].index("PSEUDOLIFE_MCP_DAEMON_URL") < steps[4].index("127.0.0.1:8765")
+    assert "only if that bank runs on this computer" in steps[4]
 
 
-def test_memory_status_suggests_the_daily_backup_and_the_releases_that_have_it():
+def test_memory_status_suggests_what_the_banks_client_has():
     """Claude Code reads this file from master, so it also meets a client
     from before the daily backup, which refuses ``--schedule``."""
     step = _memory_status_steps()[5]
-    assert "`pseudolife-mcp backup --schedule`" in step
-    assert "need client 0.36.0 or newer" in step
     assert "cron" not in step
+    older, newer = step.index("- before 0.36.0:"), step.index("- 0.36.0 or newer:")
+    assert older < newer < step.index("--schedule")
     late = re.search(r"const LATE_HOURS: f64 = (\d+)", _read("rust/daemon/src/backup_notice.rs"))
     assert late and f"up to {late.group(1)} is normal" in step
 
