@@ -54,7 +54,8 @@
       "kind": "nullable",
       "inner": {
        "kind": "str",
-       "max_length": 240
+       "max_length": 240,
+       "leeway": 60
       }
      }
     },
